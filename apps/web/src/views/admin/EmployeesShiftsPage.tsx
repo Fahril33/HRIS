@@ -21,7 +21,7 @@ import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { BulkImportModal } from '@/features/admin-ops/BulkImportModal';
 import { EmployeeFormModal } from '@/features/admin-ops/EmployeeFormModal';
-import { formatPositionLabel, getInitials } from '@/features/admin-ops/format';
+import { formatEmployeeIdentityCode, formatPositionLabel, getInitials } from '@/features/admin-ops/format';
 import { ShiftsTabPanel } from '@/features/admin-ops/ShiftsTabPanel';
 import { RegistrationVerifyTabPanel } from '@/features/admin-ops/RegistrationVerifyTabPanel';
 import type { EmployeeWithRelations, WorkLocationWithRegion } from '@/features/admin-ops/types';
@@ -157,7 +157,7 @@ export function EmployeesShiftsPage() {
         accessorFn: (row) => row.full_name,
         cell: ({ row }) => {
           const emp = row.original;
-          const identityCode = emp.nik || emp.employee_code || '—';
+          const identityCode = formatEmployeeIdentityCode(emp);
           return (
             <div className="flex items-center gap-2.5 min-w-[180px]">
               <div className="w-8 h-8 rounded-full bg-surface-muted text-on-surface-muted border border-border flex items-center justify-center font-label text-label-sm shrink-0">
@@ -199,7 +199,16 @@ export function EmployeesShiftsPage() {
         accessorFn: (row) => formatPositionLabel(row.position, row.role),
         cell: ({ row }) => {
           const emp = row.original;
-          const normalizedRole = emp.role?.toLowerCase() as keyof typeof USER_ROLE_LABELS;
+          const rawRole = emp.role?.toUpperCase();
+          const normalizedRole = (
+            rawRole === 'HRD'
+              ? 'branch_admin'
+              : rawRole === 'SUPER_ADMIN'
+                ? 'super_admin'
+                : rawRole === 'EMPLOYEE'
+                  ? 'employee'
+                  : emp.role?.toLowerCase()
+          ) as keyof typeof USER_ROLE_LABELS;
           const roleLabel = USER_ROLE_LABELS[normalizedRole] ?? emp.role;
           return (
             <div className="flex flex-col">

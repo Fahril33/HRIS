@@ -6,17 +6,17 @@ import { ModuleLoader } from '@/components/ui';
 import { EmployeeMobileShell } from '@/layouts/EmployeeMobileShell';
 import { AdminDesktopShell } from '@/layouts/AdminDesktopShell';
 
-const LoginPage = lazy(() => import('@/pages/LoginPage'));
-const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
+const LoginPage = lazy(() => import('@/views/LoginPage'));
+const RegisterPage = lazy(() => import('@/views/RegisterPage'));
 
-const AttendanceHomePage = lazy(() => import('@/pages/mobile/AttendanceHomePage'));
-const AttendanceHistoryPage = lazy(() => import('@/pages/mobile/AttendanceHistoryPage'));
-const ProfilePage = lazy(() => import('@/pages/mobile/ProfilePage'));
+const AttendanceHomePage = lazy(() => import('@/views/mobile/AttendanceHomePage'));
+const AttendanceHistoryPage = lazy(() => import('@/views/mobile/AttendanceHistoryPage'));
+const ProfilePage = lazy(() => import('@/views/mobile/ProfilePage'));
 
-const DashboardPage = lazy(() => import('@/pages/admin/DashboardPage'));
-const RegionsGeofencingPage = lazy(() => import('@/pages/admin/RegionsGeofencingPage'));
-const EmployeesShiftsPage = lazy(() => import('@/pages/admin/EmployeesShiftsPage'));
-const AttendanceRecapPage = lazy(() => import('@/pages/admin/AttendanceRecapPage'));
+const DashboardPage = lazy(() => import('@/views/admin/DashboardPage'));
+const RegionsGeofencingPage = lazy(() => import('@/views/admin/RegionsGeofencingPage'));
+const EmployeesShiftsPage = lazy(() => import('@/views/admin/EmployeesShiftsPage'));
+const AttendanceRecapPage = lazy(() => import('@/views/admin/AttendanceRecapPage'));
 
 function FeatureDisabled({ title }: { title: string }) {
   return (
@@ -81,7 +81,9 @@ export function AppRoutes() {
         path="/m"
         element={
           <RequireAuth>
-            <EmployeeMobileShell />
+            <RequireRole roles={['employee']}>
+              <EmployeeMobileShell />
+            </RequireRole>
           </RequireAuth>
         }
       >

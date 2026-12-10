@@ -3,7 +3,13 @@ import { Camera, Clock, MapPin, ShieldAlert } from 'lucide-react';
 import { DEFAULT_TIMEZONE, STORAGE_BUCKETS, type Region } from '@hris/shared';
 import { Badge, Button, Modal } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
-import { formatAttendanceStatusLabel, formatDateShort, formatTimeOnly } from './format';
+import {
+  formatAttendanceStatusLabel,
+  formatDateShort,
+  formatEmployeeIdentityCode,
+  formatPositionLabel,
+  formatTimeOnly,
+} from './format';
 import { ATTENDANCE_STATUS_BADGE_VARIANT, type AttendanceWithRelations, type SignedUrlResponse } from './types';
 
 export interface SelfieInspectionModalProps {
@@ -48,18 +54,23 @@ export function SelfieInspectionModal({
 
     async function loadSignedUrls() {
       try {
+        const isDirectUrl = (val: string) => /^https?:\/\//i.test(val) || val.startsWith('/');
         const [inRes, outRes] = await Promise.all([
           inPath
-            ? apiClient.post<SignedUrlResponse>('/storage/signed-url', {
-                bucket: STORAGE_BUCKETS.attendancePhotos,
-                path: inPath,
-              })
+            ? isDirectUrl(inPath)
+              ? Promise.resolve({ signed_url: inPath, expires_in: 0 })
+              : apiClient.post<SignedUrlResponse>('/storage/signed-url', {
+                  bucket: STORAGE_BUCKETS.attendancePhotos,
+                  path: inPath,
+                })
             : Promise.resolve(null),
           outPath
-            ? apiClient.post<SignedUrlResponse>('/storage/signed-url', {
-                bucket: STORAGE_BUCKETS.attendancePhotos,
-                path: outPath,
-              })
+            ? isDirectUrl(outPath)
+              ? Promise.resolve({ signed_url: outPath, expires_in: 0 })
+              : apiClient.post<SignedUrlResponse>('/storage/signed-url', {
+                  bucket: STORAGE_BUCKETS.attendancePhotos,
+                  path: outPath,
+                })
             : Promise.resolve(null),
         ]);
 
@@ -100,7 +111,7 @@ export function SelfieInspectionModal({
       title="Inspeksi Foto Selfie & Lokasi Absensi"
       description={
         attendance
-          ? `${attendance.employee?.full_name ?? 'Karyawan'} (${attendance.employee?.employee_code ?? '-'}) • ${formatDateShort(attendance.attendance_date)}`
+          ? `${attendance.employee?.full_name ?? 'Karyawan'} (${formatEmployeeIdentityCode(attendance.employee, '-')}${attendance.employee?.position ? ` · ${formatPositionLabel(attendance.employee.position)}` : ''}) • ${formatDateShort(attendance.attendance_date)}`
           : undefined
       }
       footer={

@@ -8,13 +8,19 @@ interface SignedUrlResponse {
 }
 
 export function useSignedStorageUrl(bucket: StorageBucket, path: string | null | undefined, enabled = true) {
+  const isDirectUrl = Boolean(path && (/^https?:\/\//i.test(path) || path.startsWith('/')));
+
   return useQuery({
     queryKey: ['storage-signed-url', bucket, path],
-    queryFn: () =>
-      apiClient.post<SignedUrlResponse>('/storage/signed-url', {
+    queryFn: async () => {
+      if (isDirectUrl && path) {
+        return { signed_url: path, expires_in: 0 };
+      }
+      return apiClient.post<SignedUrlResponse>('/storage/signed-url', {
         bucket,
         path,
-      }),
+      });
+    },
     enabled: Boolean(enabled && path),
     staleTime: 4 * 60 * 1000,
     retry: 1,

@@ -40,6 +40,7 @@ import {
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
+import { getLocalTodayIso } from '@/features/admin-ops/format';
 import {
   formatDateRangeId,
   formatMediumDateId,
@@ -76,7 +77,7 @@ export function EssRequestPage() {
   } | null>(null);
 
   // Form state
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
   const [reqType, setReqType] = useState<EssType>('annual_leave');
   const [startDate, setStartDate] = useState<string>(todayIso);
   const [endDate, setEndDate] = useState<string>(todayIso);

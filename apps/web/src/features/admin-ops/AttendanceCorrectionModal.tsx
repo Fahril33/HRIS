@@ -11,7 +11,14 @@ import {
 } from '@hris/shared';
 import { Button, Input, Modal, Select, Textarea, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
-import { formatTimeInputValue } from './format';
+import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import { toBackendAttendanceStatus, toRfc3339InTimezone } from './attendanceAdapter';
+import {
+  formatEmployeeIdentityCode,
+  formatEmployeeOptionLabel,
+  formatTimeInputValue,
+  getLocalTodayIso,
+} from './format';
 import type { AttendanceWithRelations, EmployeeWithRelations } from './types';
 
 export interface AttendanceCorrectionModalProps {
@@ -47,6 +54,8 @@ export function AttendanceCorrectionModal({
 }: AttendanceCorrectionModalProps) {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { activeTimezone } = useRegionFilter();
+  const todayIso = getLocalTodayIso(activeTimezone);
 
   const {
     register,
@@ -56,7 +65,7 @@ export function AttendanceCorrectionModal({
   } = useForm<FormValues>({
     defaultValues: {
       employee_id: '',
-      attendance_date: defaultDate ?? new Date().toISOString().slice(0, 10),
+      attendance_date: defaultDate ?? todayIso,
       clock_in_time: '',
       clock_out_time: '',
       clock_out_next_day: false,
@@ -68,7 +77,7 @@ export function AttendanceCorrectionModal({
   useEffect(() => {
     if (!open) return;
     if (attendance) {
-      const tz = regionsMap.get(attendance.region_id)?.timezone ?? DEFAULT_TIMEZONE;
+      const tz = regionsMap.get(attendance.region_id)?.timezone ?? activeTimezone;
       reset({
         employee_id: attendance.employee_id,
         attendance_date: attendance.attendance_date,
@@ -81,7 +90,7 @@ export function AttendanceCorrectionModal({
     } else {
       reset({
         employee_id: defaultEmployeeId ?? employees[0]?.id ?? '',
-        attendance_date: defaultDate ?? new Date().toISOString().slice(0, 10),
+        attendance_date: defaultDate ?? todayIso,
         clock_in_time: '08:00',
         clock_out_time: '17:00',
         clock_out_next_day: false,
@@ -89,11 +98,11 @@ export function AttendanceCorrectionModal({
         notes: '',
       });
     }
-  }, [open, attendance, defaultDate, defaultEmployeeId, employees, regionsMap, reset]);
+  }, [open, attendance, defaultDate, defaultEmployeeId, employees, regionsMap, activeTimezone, todayIso, reset]);
 
   const mutation = useMutation({
     mutationFn: async (values: FormValues) => {
-      const payload: AttendanceCorrection = AttendanceCorrectionSchema.parse({
+      const validated = AttendanceCorrectionSchema.parse({
         attendance_id: attendance?.id,
         employee_id: values.employee_id,
         attendance_date: values.attendance_date,
@@ -103,6 +112,32 @@ export function AttendanceCorrectionModal({
         status: values.status,
         notes: values.notes,
       });
+
+      const emp = employees.find((e) => e.id === validated.employee_id);
+      const tz =
+        (attendance ? regionsMap.get(attendance.region_id)?.timezone : undefined) ??
+        (emp?.satker?.timezone as Region['timezone'] | undefined) ??
+        (emp?.region_id ? regionsMap.get(emp.region_id)?.timezone : undefined) ??
+        DEFAULT_TIMEZONE;
+
+      const payload = {
+        user_id: validated.employee_id,
+        attendance_date: validated.attendance_date,
+        status: toBackendAttendanceStatus(validated.status) ?? 'PRESENT',
+        work_mode: 'WFO',
+        clock_in_at: validated.clock_in_time
+          ? toRfc3339InTimezone(validated.attendance_date, validated.clock_in_time, tz, false)
+          : null,
+        clock_out_at: validated.clock_out_time
+          ? toRfc3339InTimezone(
+              validated.attendance_date,
+              validated.clock_out_time,
+              tz,
+              validated.clock_out_next_day,
+            )
+          : null,
+        correction_reason: validated.notes.trim(),
+      };
 
       return apiClient.post<AttendanceWithRelations>('/attendances/corrections', payload, {
         criticalOperation: 'mutation',
@@ -167,7 +202,7 @@ export function AttendanceCorrectionModal({
               {attendance.employee?.full_name ?? 'Karyawan'}
             </p>
             <p className="font-mono text-mono-sm text-outline">
-              NIK: {attendance.employee?.employee_code ?? '-'}
+              NIK / Kode: {formatEmployeeIdentityCode(attendance.employee, '-')}
             </p>
             <input type="hidden" {...register('employee_id')} />
           </div>
@@ -179,7 +214,7 @@ export function AttendanceCorrectionModal({
             error={errors.employee_id?.message}
             options={employees.map((e) => ({
               value: e.id,
-              label: `${e.employee_code} — ${e.full_name}`,
+              label: formatEmployeeOptionLabel(e),
             }))}
           />
         )}

@@ -7,7 +7,13 @@ const autoTable =
     ? autoTableImport
     : (autoTableImport as unknown as { default: typeof autoTableImport }).default;
 import { ATTENDANCE_STATUS_LABELS, DEFAULT_TIMEZONE, type Region } from '@hris/shared';
-import { downloadBlob, formatAttendanceStatusLabel, formatDateShort, formatTimeOnly } from './format';
+import {
+  downloadBlob,
+  formatAttendanceStatusLabel,
+  formatDateShort,
+  formatEmployeeIdentityCode,
+  formatTimeOnly,
+} from './format';
 import { ATTENDANCE_SHORT_CODE, type AttendanceWithRelations, type EmployeeWithRelations } from './types';
 
 export interface DailyExportMeta {
@@ -179,10 +185,10 @@ export async function exportMonthlyMatrixToExcel(
 
   for (const item of matrixRows) {
     summarySheet.addRow([
-      item.employee.employee_code,
+      formatEmployeeIdentityCode(item.employee, '-'),
       item.employee.full_name,
-      item.employee.region?.name ?? '-',
-      item.employee.work_location?.name ?? '-',
+      item.employee.region?.name ?? item.employee.satker?.name ?? '-',
+      item.employee.satker?.name ?? item.employee.work_location?.name ?? '-',
       item.present,
       item.late,
       item.leaveOrPermit,
@@ -208,7 +214,7 @@ export async function exportMonthlyMatrixToExcel(
       const att = item.byDay[i + 1];
       return att ? ATTENDANCE_SHORT_CODE[att.status] : '-';
     });
-    gridSheet.addRow([item.employee.employee_code, item.employee.full_name, ...dayCodes]);
+    gridSheet.addRow([formatEmployeeIdentityCode(item.employee, '-'), item.employee.full_name, ...dayCodes]);
   }
   gridSheet.getColumn(1).width = 16;
   gridSheet.getColumn(2).width = 24;
@@ -244,9 +250,9 @@ export function exportMonthlyMatrixToPdf(
     startY: 26,
     head: [['NIK', 'Nama Karyawan', 'Site', 'Hadir', 'Terlambat', 'Izin/Cuti/Sakit', 'Alpha', 'Luar Radius', 'Kehadiran']],
     body: matrixRows.map((item) => [
-      item.employee.employee_code,
+      formatEmployeeIdentityCode(item.employee, '-'),
       item.employee.full_name,
-      item.employee.work_location?.name ?? '-',
+      item.employee.satker?.name ?? item.employee.work_location?.name ?? '-',
       String(item.present),
       String(item.late),
       String(item.leaveOrPermit),

@@ -25,6 +25,12 @@ import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { AttendanceCorrectionModal } from '@/features/admin-ops/AttendanceCorrectionModal';
 import {
+  normalizeAttendanceRecord,
+  toBackendAttendanceStatus,
+  type BackendAttendanceDTO,
+  type NormalizedAttendance,
+} from '@/features/admin-ops/attendanceAdapter';
+import {
   exportDailyAttendanceToExcel,
   exportDailyAttendanceToPdf,
   exportMonthlyMatrixToExcel,
@@ -33,8 +39,13 @@ import {
 } from '@/features/admin-ops/exporters';
 import {
   formatAttendanceStatusLabel,
+  formatCurrencyIdr,
   formatDateShort,
+  formatEmployeeIdentityCode,
+  formatPositionLabel,
   formatTimeOnly,
+  getLocalMonthYear,
+  getLocalTodayIso,
   getMonthRange,
 } from '@/features/admin-ops/format';
 import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModal';
@@ -63,18 +74,22 @@ const MONTH_NAMES = [
   'Desember',
 ];
 
-async function fetchAllAttendances(query: Record<string, string | undefined>): Promise<AttendanceWithRelations[]> {
-  const first = await apiClient.getPaginated<AttendanceWithRelations[]>('/attendances', {
+async function fetchAllAttendances(
+  query: Record<string, string | undefined>,
+  regionsMap?: Map<string, Region>,
+  employeesMap?: Map<string, EmployeeWithRelations>,
+): Promise<NormalizedAttendance[]> {
+  const first = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
     query: { ...query, page: 1, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
   });
-  const combined = [...first.data];
+  const combined = first.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap));
   const totalPages = first.meta?.total_pages ?? 1;
 
   for (let p = 2; p <= totalPages && p <= 20; p++) {
-    const next = await apiClient.getPaginated<AttendanceWithRelations[]>('/attendances', {
+    const next = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
       query: { ...query, page: p, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
     });
-    combined.push(...next.data);
+    combined.push(...next.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap)));
   }
   return combined;
 }
@@ -97,9 +112,10 @@ async function fetchAllEmployees(query: Record<string, string | undefined>): Pro
 
 export function AttendanceRecapPage() {
   const toast = useToast();
-  const { regionId, regions, activeRegion } = useRegionFilter();
+  const { regionId, regions, activeRegion, activeTimezone } = useRegionFilter();
 
-  const now = new Date();
+  const localToday = useMemo(() => getLocalTodayIso(activeTimezone), [activeTimezone]);
+  const localMonthYear = useMemo(() => getLocalMonthYear(activeTimezone), [activeTimezone]);
   const [viewMode, setViewMode] = useState<ViewMode>('daily');
 
   // Shared filters
@@ -107,14 +123,14 @@ export function AttendanceRecapPage() {
   const [statusFilter, setStatusFilter] = useState<AttendanceStatus | ''>('');
 
   // Daily log filters + pagination
-  const initialRange = getMonthRange(now.getFullYear(), now.getMonth() + 1);
+  const initialRange = getMonthRange(localMonthYear.year, localMonthYear.month);
   const [dateFrom, setDateFrom] = useState(initialRange.dateFrom);
-  const [dateTo, setDateTo] = useState(now.toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(localToday);
   const [page, setPage] = useState(1);
 
   // Monthly matrix selector
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(localMonthYear.month);
+  const [selectedYear, setSelectedYear] = useState(localMonthYear.year);
   const [showDayGrid, setShowDayGrid] = useState(true);
 
   // Modals
@@ -141,31 +157,45 @@ export function AttendanceRecapPage() {
     queryKey: ['satkers', 'recap-filter', regionId],
     queryFn: () =>
       apiClient.getPaginated<WorkLocationWithRegion[]>('/satkers', {
-        query: { satker_id: regionId ?? undefined, limit: 200 },
+        query: { limit: APP_CONSTANTS.MAX_PAGE_SIZE },
       }),
     staleTime: 60_000,
   });
-  const sites = sitesRes?.data ?? [];
+  const sites = useMemo(() => {
+    const allSites = sitesRes?.data ?? [];
+    if (!regionId) return allSites;
+    return allSites.filter((s) => s.id === regionId);
+  }, [sitesRes?.data, regionId]);
 
-  // Employees for correction modal & monthly matrix
-  const { data: employees = [], isLoading: isLoadingEmployees } = useQuery({
+  // Employees (role = EMPLOYEE only, exclude SUPER_ADMIN / HRD) for correction modal, identity lookup & monthly matrix
+  const { data: rawEmployees = [], isLoading: isLoadingEmployees } = useQuery({
     queryKey: ['employees', 'recap-all', regionId, siteFilter],
     queryFn: () =>
       fetchAllEmployees({
         satker_id: siteFilter || regionId || undefined,
         account_status: 'ACTIVE',
+        role: 'EMPLOYEE',
       }),
     staleTime: 60_000,
   });
+  const employees = useMemo(
+    () => rawEmployees.filter((emp) => !emp.role || emp.role.toUpperCase() === 'EMPLOYEE'),
+    [rawEmployees],
+  );
+  const employeesMap = useMemo(() => {
+    const map = new Map<string, EmployeeWithRelations>();
+    employees.forEach((emp) => map.set(emp.id, emp));
+    return map;
+  }, [employees]);
 
   // Daily Log Paginated Query
   const { data: dailyRes, isLoading: isLoadingDaily } = useQuery({
     queryKey: ['attendances', 'daily-recap', regionId, siteFilter, statusFilter, dateFrom, dateTo, page],
     queryFn: () =>
-      apiClient.getPaginated<AttendanceWithRelations[]>('/attendances', {
+      apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
         query: {
           satker_id: siteFilter || regionId || undefined,
-          status: statusFilter || undefined,
+          status: toBackendAttendanceStatus(statusFilter),
           start_date: dateFrom || undefined,
           end_date: dateTo || undefined,
           page,
@@ -174,25 +204,56 @@ export function AttendanceRecapPage() {
       }),
     enabled: viewMode === 'daily',
   });
-  const dailyRows = dailyRes?.data ?? [];
+  const dailyRows = useMemo(
+    () =>
+      (dailyRes?.data ?? []).map((row) =>
+        normalizeAttendanceRecord(row, regionsMap, employeesMap),
+      ),
+    [dailyRes?.data, regionsMap, employeesMap],
+  );
   const dailyMeta = dailyRes?.meta;
 
   // Monthly Matrix Query (all attendances in selected month)
-  const { data: monthlyAttendances = [], isLoading: isLoadingMonthly } = useQuery({
+  const { data: rawMonthlyAttendances = [], isLoading: isLoadingMonthly } = useQuery({
     queryKey: ['attendances', 'monthly-matrix', regionId, siteFilter, statusFilter, monthRange.dateFrom, monthRange.dateTo],
     queryFn: () =>
-      fetchAllAttendances({
-        satker_id: siteFilter || regionId || undefined,
-        status: statusFilter || undefined,
-        start_date: monthRange.dateFrom,
-        end_date: monthRange.dateTo,
-      }),
+      fetchAllAttendances(
+        {
+          satker_id: siteFilter || regionId || undefined,
+          status: toBackendAttendanceStatus(statusFilter),
+          start_date: monthRange.dateFrom,
+          end_date: monthRange.dateTo,
+        },
+        regionsMap,
+        employeesMap,
+      ),
     enabled: viewMode === 'monthly',
   });
+  const monthlyAttendances = useMemo(
+    () =>
+      rawMonthlyAttendances.map((row) => ({
+        ...row,
+        employee:
+          row.employee && (row.employee.employee_code === '-' || !row.employee.employee_code)
+            ? {
+                ...row.employee,
+                employee_code:
+                  employeesMap.get(row.employee_id)?.nik ||
+                  employeesMap.get(row.employee_id)?.employee_code ||
+                  row.employee.employee_code,
+              }
+            : row.employee,
+      })),
+    [rawMonthlyAttendances, employeesMap],
+  );
 
   // Build monthly matrix rows per employee
-  const matrixRows = useMemo<MonthlyMatrixRow[]>(() => {
-    const attByEmp = new Map<string, AttendanceWithRelations[]>();
+  interface ExtendedMatrixRow extends MonthlyMatrixRow {
+    totalFineIdr: number;
+  }
+
+  const matrixRows = useMemo<ExtendedMatrixRow[]>(() => {
+    const attByEmp = new Map<string, NormalizedAttendance[]>();
     for (const row of monthlyAttendances) {
       const list = attByEmp.get(row.employee_id) ?? [];
       list.push(row);
@@ -207,6 +268,7 @@ export function AttendanceRecapPage() {
       let leaveOrPermit = 0;
       let alpha = 0;
       let outsideRadius = 0;
+      let totalFineIdr = 0;
 
       for (const att of rows) {
         const dayNum = Number(att.attendance_date.slice(8, 10));
@@ -214,6 +276,7 @@ export function AttendanceRecapPage() {
           byDay[dayNum] = att;
         }
         if (att.is_outside_radius) outsideRadius += 1;
+        totalFineIdr += att.fine_amount_idr ?? 0;
 
         switch (att.status) {
           case 'present':
@@ -249,12 +312,13 @@ export function AttendanceRecapPage() {
         alpha,
         outsideRadius,
         attendanceRatePct,
+        totalFineIdr,
         byDay,
       };
     });
   }, [employees, monthlyAttendances]);
 
-  const dailyColumns = useMemo<ColumnDef<AttendanceWithRelations, unknown>[]>(
+  const dailyColumns = useMemo<ColumnDef<NormalizedAttendance, unknown>[]>(
     () => [
       {
         id: 'employee',
@@ -268,7 +332,8 @@ export function AttendanceRecapPage() {
                 {item.employee?.full_name ?? 'Karyawan'}
               </span>
               <span className="font-mono text-mono-sm text-outline tabular-nums">
-                {item.employee?.employee_code ?? '-'}
+                {formatEmployeeIdentityCode(item.employee, '-')}
+                {item.employee?.position ? ` · ${formatPositionLabel(item.employee.position)}` : ''}
               </span>
             </div>
           );
@@ -333,6 +398,16 @@ export function AttendanceRecapPage() {
               <Badge variant={ATTENDANCE_STATUS_BADGE_VARIANT[item.status]} dot>
                 {formatAttendanceStatusLabel(item.status, item.late_minutes)}
               </Badge>
+              {item.work_mode && item.work_mode !== 'WFO' && (
+                <Badge variant="muted">
+                  {item.work_mode === 'BUSINESS_TRIP' ? 'Dinas Luar' : item.work_mode}
+                </Badge>
+              )}
+              {(item.fine_amount_idr ?? 0) > 0 && (
+                <Badge variant="warning">
+                  Denda {formatCurrencyIdr(item.fine_amount_idr)}
+                </Badge>
+              )}
               {item.is_outside_radius && (
                 <Badge variant="error" icon={<ShieldAlert className="w-3 h-3" />}>
                   Luar Radius
@@ -400,12 +475,16 @@ export function AttendanceRecapPage() {
 
     try {
       if (viewMode === 'daily') {
-        const allRows = await fetchAllAttendances({
-          satker_id: siteFilter || regionId || undefined,
-          status: statusFilter || undefined,
-          start_date: dateFrom || undefined,
-          end_date: dateTo || undefined,
-        });
+        const allRows = await fetchAllAttendances(
+          {
+            satker_id: siteFilter || regionId || undefined,
+            status: toBackendAttendanceStatus(statusFilter),
+            start_date: dateFrom || undefined,
+            end_date: dateTo || undefined,
+          },
+          regionsMap,
+          employeesMap,
+        );
         const meta = {
           title: 'Rekap Log Absensi Harian — AbsensiPro HRIS',
           regionLabel,
@@ -559,7 +638,7 @@ export function AttendanceRecapPage() {
                 label="Tahun"
                 value={String(selectedYear)}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                options={[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => ({
+                options={[localMonthYear.year - 1, localMonthYear.year, localMonthYear.year + 1].map((y) => ({
                   value: String(y),
                   label: String(y),
                 }))}
@@ -675,6 +754,7 @@ export function AttendanceRecapPage() {
                     <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Telat</th>
                     <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Izin/Cuti</th>
                     <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Alpha</th>
+                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Denda</th>
                     <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Kehadiran</th>
                     {showDayGrid &&
                       dayNumbers.map((d) => (
@@ -704,12 +784,13 @@ export function AttendanceRecapPage() {
                               {item.employee.full_name}
                             </span>
                             <span className="font-mono text-mono-sm text-outline tabular-nums">
-                              {item.employee.employee_code}
+                              {formatEmployeeIdentityCode(item.employee, '-')}
+                              {item.employee.position ? ` · ${formatPositionLabel(item.employee.position)}` : ''}
                             </span>
                           </div>
                         </td>
                         <td className="px-3 py-3 font-body text-body-sm text-on-surface-muted whitespace-nowrap">
-                          {item.employee.work_location?.name ?? 'Fleksibel'}
+                          {item.employee.satker?.name ?? item.employee.work_location?.name ?? 'Fleksibel'}
                         </td>
                         <td className="px-3 py-3 font-body text-body-md text-on-success-bg text-right tabular-nums">
                           {item.present}
@@ -722,6 +803,9 @@ export function AttendanceRecapPage() {
                         </td>
                         <td className="px-3 py-3 font-body text-body-md text-on-error-bg text-right tabular-nums">
                           {item.alpha}
+                        </td>
+                        <td className="px-3 py-3 font-mono text-mono-sm text-on-surface-muted text-right whitespace-nowrap tabular-nums">
+                          {item.totalFineIdr > 0 ? formatCurrencyIdr(item.totalFineIdr) : '—'}
                         </td>
                         <td className="px-3 py-3 text-right">
                           <Badge variant={rateVariant}>

@@ -11,8 +11,8 @@ Dokumen ini menjelaskan struktur folder, penempatan file, pola modular loading, 
 | `core/` | Infrastruktur lintas fitur (`auth/`, `connection/`, `region/`, `ui/`, `pwa/`) | Bebas dari UI spesifik halaman; menyediakan Provider, API client, dan state global |
 | `components/ui/` | Komponen UI atomik & reusable (`Button`, `Badge`, `Card`, `DataTable`, `Modal`, `ModuleLoader`, `YnLogo`, dll.) | Wajib diekspor melalui barrel `components/ui/index.ts`; tidak memanggil API secara langsung |
 | `layouts/` | Shell aplikasi persisten (`AdminDesktopShell.tsx`, `EmployeeMobileShell.tsx`) dan konfigurasi menu (`adminNavConfig.ts`) | Memegang navigasi, header, dan `<Suspense fallback={<ModuleLoader />}>` di sekitar `<Outlet />` |
-| `features/` | Modul domain spesifik (`admin-ops/`, `admin-hr/`, `mobile/`) — komponen, modal, tab panel, formatter, dan exporter | Setiap fitur dikelompokkan berdasarkan domainnya agar tidak menumpuk di `pages/` |
-| `pages/` | Halaman rute (`admin/`, `mobile/`, `LoginPage.tsx`, `RegisterPage.tsx`) | Hanya merangkai layout halaman & menghubungkan komponen `features/` |
+| `features/` | Modul domain spesifik (`admin-ops/`, `admin-hr/`, `mobile/`) — komponen, modal, tab panel, formatter, adapter DTO, dan exporter | Setiap fitur dikelompokkan berdasarkan domainnya agar tidak menumpuk di `views/` |
+| `views/` | Halaman rute (`admin/`, `mobile/`, `LoginPage.tsx`, `RegisterPage.tsx`) | Hanya merangkai layout halaman & menghubungkan komponen `features/` *(dipindah dari `pages/` agar tidak bentrok dengan Next.js Pages Router)* |
 | `lib/` | Utilitas teknis murni (`cn.ts`, `supabase.ts`, dll.) | Tanpa ketergantungan state UI |
 
 ---
@@ -27,9 +27,9 @@ Dokumen ini menjelaskan struktur folder, penempatan file, pola modular loading, 
 
 ## 3. Auth, Otorisasi & Fleksibilitas Tampilan
 
-- **Sinkronisasi Identitas (`AuthContext.tsx`):** fungsi `normalizeUserIdentity` menyamakan respons `/auth/login`, `/auth/refresh`, dan `/auth/me` dari backend (`SUPER_ADMIN` / `HRD` / `EMPLOYEE`) ke guard frontend.
-- **Scope Satker (`RegionFilterContext.tsx`):** `HRD` yang terikat `satker_id` terkunci pada Satker tugasnya; `SUPER_ADMIN` dan `HRD` pusat bebas memilih filter Satker global.
-- **Mode Tampilan (`LayoutPreferenceContext.tsx`):** pengguna dapat mengatur mode `Auto / Desktop / Mobile` dari header Admin maupun Karyawan (tersimpan di `localStorage`). Admin yang membuka `/m/absen` tetap memiliki bar khusus **Kembali ke Dashboard Admin**.
+- **Sinkronisasi Identitas & Sesi (`AuthContext.tsx`):** fungsi `normalizeUserIdentity` menyamakan respons `/auth/login`, `/auth/refresh`, dan `/auth/me` dari backend (`SUPER_ADMIN` / `HRD` / `EMPLOYEE`) ke guard frontend. Sesi kedaluwarsa otomatis dibersihkan dan `RequireRole` menegakkan isolasi ketat (`/m/*` khusus `employee`, `/admin/*` khusus `ADMIN_ROLES`, `/admin/audit` khusus `super_admin`).
+- **Scope Satker (`RegionFilterContext.tsx`):** `HRD` yang terikat `satker_id` terkunci pada Satker tugasnya; `SUPER_ADMIN` dan `HRD` pusat bebas memilih filter Satker global. Query `/satkers` hanya dijalankan setelah hidrasi autentikasi selesai.
+- **Mode Tampilan (`LayoutPreferenceContext.tsx`):** pengguna dapat mengatur mode `Auto / Desktop / Mobile` dari header Admin maupun Karyawan (tersimpan di `localStorage`).
 
 ---
 

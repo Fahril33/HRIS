@@ -26,8 +26,13 @@ import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { exportDailyAttendanceToExcel, exportDailyAttendanceToPdf } from '@/features/admin-ops/exporters';
 import {
+  normalizeAttendanceRecord,
+  type BackendAttendanceDTO,
+} from '@/features/admin-ops/attendanceAdapter';
+import {
   formatAttendanceStatusLabel,
   formatDateShort,
+  formatEmployeeIdentityCode,
   formatPositionLabel,
   formatShortShiftTime,
   formatTimeOnly,
@@ -72,7 +77,7 @@ export function DashboardPage() {
     );
   };
 
-  // Active employees total for live KPI
+  // Active employees (role = EMPLOYEE only, exclude SUPER_ADMIN / HRD) for live KPI & identity lookup
   const {
     data: activeEmployeesRes,
     isLoading: isLoadingActiveEmployees,
@@ -81,12 +86,29 @@ export function DashboardPage() {
     queryKey: ['employees', 'active-count', regionId],
     queryFn: () =>
       apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-        query: { satker_id: regionId ?? undefined, account_status: 'ACTIVE', limit: 1 },
+        query: {
+          satker_id: regionId ?? undefined,
+          account_status: 'ACTIVE',
+          role: 'EMPLOYEE',
+          limit: 100,
+        },
       }),
     staleTime: 60_000,
     retry: false,
   });
-  const totalActiveEmployees = activeEmployeesRes?.meta?.total ?? activeEmployeesRes?.data?.length ?? 0;
+  const activeEmployeesList = useMemo(
+    () =>
+      (activeEmployeesRes?.data ?? []).filter(
+        (emp) => !emp.role || emp.role.toUpperCase() === 'EMPLOYEE',
+      ),
+    [activeEmployeesRes?.data],
+  );
+  const employeesMap = useMemo(() => {
+    const map = new Map<string, EmployeeWithRelations>();
+    activeEmployeesList.forEach((emp) => map.set(emp.id, emp));
+    return map;
+  }, [activeEmployeesList]);
+  const totalActiveEmployees = activeEmployeesRes?.meta?.total ?? activeEmployeesList.length;
 
   // Pending employee registrations (PENDING_APPROVAL)
   const {
@@ -113,26 +135,43 @@ export function DashboardPage() {
   } = useQuery({
     queryKey: ['attendances', 'dashboard-feed', regionId, selectedDate],
     queryFn: () =>
-      apiClient.getPaginated<AttendanceWithRelations[]>('/attendances', {
+      apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
         query: {
           satker_id: regionId ?? undefined,
           start_date: selectedDate,
           end_date: selectedDate,
-          limit: 20,
+          limit: 100,
         },
       }),
     refetchInterval: 30_000,
   });
-  const liveAttendances = attendanceRes?.data ?? [];
-  const totalAttendanceToday = attendanceRes?.meta?.total ?? liveAttendances.length;
+  const allTodayAttendances = useMemo(
+    () =>
+      (attendanceRes?.data ?? []).map((row) =>
+        normalizeAttendanceRecord(row, regionsMap, employeesMap),
+      ),
+    [attendanceRes?.data, regionsMap, employeesMap],
+  );
+  const liveAttendances = allTodayAttendances.slice(0, 20);
+  const totalAttendanceToday = attendanceRes?.meta?.total ?? allTodayAttendances.length;
 
   const presentCount = useMemo(
-    () => liveAttendances.filter((row) => row.status === 'present' || row.status === 'late').length,
-    [liveAttendances],
+    () =>
+      allTodayAttendances.filter(
+        (row) =>
+          row.status === 'present' ||
+          row.status === 'late' ||
+          row.status === 'early_leave' ||
+          row.status === 'late_early_leave',
+      ).length,
+    [allTodayAttendances],
   );
   const lateCount = useMemo(
-    () => liveAttendances.filter((row) => row.status === 'late').length,
-    [liveAttendances],
+    () =>
+      allTodayAttendances.filter(
+        (row) => row.status === 'late' || row.status === 'late_early_leave',
+      ).length,
+    [allTodayAttendances],
   );
   const notYetCount = Math.max(0, totalActiveEmployees - totalAttendanceToday);
   const livePresentPct =
@@ -142,28 +181,23 @@ export function DashboardPage() {
 
   // Outside-radius entries alert
   const outsideRadiusRows = useMemo(
-    () => liveAttendances.filter((row) => row.is_outside_radius),
-    [liveAttendances],
+    () => allTodayAttendances.filter((row) => row.is_outside_radius),
+    [allTodayAttendances],
   );
 
-  // Expiring contracts (<= 30 days)
-  const { data: expiringContractsRes, isLoading: isLoadingContracts } = useQuery({
-    queryKey: ['employees', 'expiring-contracts', regionId],
-    queryFn: () =>
-      apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-        query: {
-          region_id: regionId ?? undefined,
-          contract_expiring: true,
-          page: 1,
-          page_size: 6,
-          sort_by: 'contract_end',
-          sort_dir: 'asc',
-        },
-      }),
-    staleTime: 60_000,
-  });
-  const expiringEmployees = expiringContractsRes?.data ?? [];
-  const expiringTotal = expiringContractsRes?.meta?.total ?? expiringEmployees.length;
+  // Expiring contracts (<= 30 days, EMPLOYEE only)
+  const expiringEmployees = useMemo(() => {
+    return activeEmployeesList
+      .filter((emp) => {
+        if (!emp.contract_end) return false;
+        const remaining = daysUntil(emp.contract_end, todayDefault);
+        return remaining >= 0 && remaining <= 30;
+      })
+      .sort((a, b) => (a.contract_end ?? '').localeCompare(b.contract_end ?? ''))
+      .slice(0, 6);
+  }, [activeEmployeesList, todayDefault]);
+  const isLoadingContracts = isLoadingActiveEmployees;
+  const expiringTotal = expiringEmployees.length;
 
   const handleRefreshAll = () => {
     void Promise.all([
@@ -177,15 +211,29 @@ export function DashboardPage() {
   const handleExport = async (kind: 'excel' | 'pdf') => {
     setExportingType(kind);
     try {
-      const exportRes = await apiClient.getPaginated<AttendanceWithRelations[]>('/attendances', {
+      const first = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
         query: {
           satker_id: regionId ?? undefined,
           start_date: selectedDate,
           end_date: selectedDate,
-          limit: 200,
+          page: 1,
+          limit: 100,
         },
       });
-      const rows = exportRes.data;
+      const rows = first.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap));
+      const totalPages = first.meta?.total_pages ?? 1;
+      for (let p = 2; p <= totalPages && p <= 10; p++) {
+        const next = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
+          query: {
+            satker_id: regionId ?? undefined,
+            start_date: selectedDate,
+            end_date: selectedDate,
+            page: p,
+            limit: 100,
+          },
+        });
+        rows.push(...next.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap)));
+      }
       const meta = {
         title: 'Ringkasan Kehadiran Harian — AbsensiPro HRIS',
         regionLabel: activeRegion ? `${activeRegion.name} (${activeRegion.code})` : 'Semua Wilayah',
@@ -391,7 +439,8 @@ export function DashboardPage() {
                                 {empName}
                               </span>
                               <span className="font-mono text-mono-sm text-outline tabular-nums">
-                                {row.employee?.employee_code ?? '-'}
+                                {formatEmployeeIdentityCode(row.employee, '-')}
+                                {row.employee?.position ? ` · ${formatPositionLabel(row.employee.position)}` : ''}
                               </span>
                             </div>
                           </div>
@@ -534,7 +583,7 @@ export function DashboardPage() {
                             {emp.full_name}
                           </span>
                           <span className="font-body text-body-sm text-outline truncate">
-                            {formatPositionLabel(emp.position, 'Karyawan')} • {emp.region?.name ?? '-'}
+                            {formatPositionLabel(emp.position, 'Karyawan')} • {emp.satker?.name ?? emp.region?.name ?? '-'}
                           </span>
                         </div>
                         <Badge variant={variant}>{remaining} Hari</Badge>

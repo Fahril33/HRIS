@@ -19,31 +19,28 @@ import {
   DEFAULT_TIMEZONE,
   REGION_TIMEZONE_ABBR,
   haversineMeters,
-  type ClockRpcResult,
-  type ServerTime,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, Modal, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Modal, Select, Textarea, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
+import {
+  normalizeAttendanceRecord,
+  normalizeAttendanceStatus,
+  type BackendAttendanceDTO,
+} from '@/features/admin-ops/attendanceAdapter';
 import { GeofenceMiniMap } from '@/features/mobile/GeofenceMiniMap';
 import {
   formatClockFull,
   formatFullDateId,
   formatTimeShort,
   getAttendanceBadgeVariant,
-  resolveTodayShift,
 } from '@/features/mobile/formatters';
 import {
   captureAndStampSelfie,
-  uploadAttendanceSelfie,
   type CapturedSelfie,
 } from '@/features/mobile/selfieCapture';
-import type {
-  AttendanceRecord,
-  AuthMeProfile,
-  EmployeeShiftRecord,
-} from '@/features/mobile/types';
+import type { AuthMeProfile } from '@/features/mobile/types';
 
 interface GpsReading {
   lat: number;
@@ -84,25 +81,65 @@ export function AttendanceHomePage() {
     staleTime: 2 * 60 * 1000,
   });
 
-  const { data: serverTimeData, dataUpdatedAt: serverTimeFetchedAt } = useQuery({
-    queryKey: ['attendances', 'server-time', user?.region_id],
+  const {
+    data: todayV2,
+    dataUpdatedAt: todayFetchedAt,
+    isLoading: loadingTodayAttendance,
+  } = useQuery({
+    queryKey: ['attendances', 'today-v2'],
     queryFn: () =>
-      apiClient.get<ServerTime>('/attendances/server-time', {
-        query: user?.region_id ? { region_id: user.region_id } : undefined,
-      }),
+      apiClient.get<{
+        server_time: string;
+        satker: {
+          id: string;
+          code: string;
+          name: string;
+          timezone: string;
+          latitude: number;
+          longitude: number;
+          radius_meters: number;
+          config?: { allow_wfh?: boolean; require_selfie?: boolean } | null;
+        } | null;
+        active_shift: {
+          id: string;
+          code: string;
+          name: string;
+          start_time: string;
+          end_time: string;
+        } | null;
+        available_shifts: Array<{
+          id: string;
+          code: string;
+          name: string;
+          start_time: string;
+          end_time: string;
+        }>;
+        is_location_locked: boolean;
+        is_shift_locked: boolean;
+        is_holiday: boolean;
+        holiday_name: string | null;
+        attendance: BackendAttendanceDTO | null;
+        can_clock_in: boolean;
+        can_clock_out: boolean;
+      }>('/attendances/today'),
     refetchInterval: 60_000,
+    retry: false,
   });
 
-  const rawTimeZone = profile?.region?.timezone ?? serverTimeData?.timezone ?? DEFAULT_TIMEZONE;
+  const rawTimeZone =
+    todayV2?.satker?.timezone ??
+    (profile as (AuthMeProfile & { satker?: { timezone?: string } | null }) | undefined)?.satker?.timezone ??
+    profile?.region?.timezone ??
+    DEFAULT_TIMEZONE;
   const timeZone = rawTimeZone;
   const tzAbbr =
     REGION_TIMEZONE_ABBR[rawTimeZone as keyof typeof REGION_TIMEZONE_ABBR] ?? 'WIB';
 
   const serverOffsetMs = useMemo(() => {
-    if (!serverTimeData?.server_time || !serverTimeFetchedAt) return 0;
-    const parsed = Date.parse(serverTimeData.server_time);
-    return Number.isNaN(parsed) ? 0 : parsed - serverTimeFetchedAt;
-  }, [serverTimeData?.server_time, serverTimeFetchedAt]);
+    if (!todayV2?.server_time || !todayFetchedAt) return 0;
+    const parsed = Date.parse(todayV2.server_time);
+    return Number.isNaN(parsed) ? 0 : parsed - todayFetchedAt;
+  }, [todayV2?.server_time, todayFetchedAt]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
@@ -115,57 +152,47 @@ export function AttendanceHomePage() {
   );
 
   const localDate = useMemo(() => {
-    if (serverTimeData?.local_date) return serverTimeData.local_date;
     return new Intl.DateTimeFormat('en-CA', {
       timeZone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
     }).format(currentServerDateObj);
-  }, [serverTimeData?.local_date, timeZone, currentServerDateObj]);
+  }, [timeZone, currentServerDateObj]);
 
-  const { data: todayV2 } = useQuery({
-    queryKey: ['attendances', 'today-v2'],
-    queryFn: () =>
-      apiClient.get<{
-        local_date: string;
-        is_off_day: boolean;
-        can_clock_in: boolean;
-        can_clock_out: boolean;
-        is_location_locked: boolean;
-        is_shift_locked: boolean;
-        shift?: { id: string; code: string; name: string } | null;
-      }>('/attendances/today'),
-    retry: false,
-  });
-
-  const { data: todayAttendances = [], isLoading: loadingTodayAttendance } = useQuery({
-    queryKey: ['attendances', 'today', localDate],
-    queryFn: () =>
-      apiClient.get<AttendanceRecord[]>('/attendances', {
-        query: { date_from: localDate, date_to: localDate, page_size: 5 },
-      }),
-    enabled: Boolean(localDate),
-  });
-
-  const { data: employeeShifts = [] } = useQuery({
-    queryKey: ['employee-shifts', 'today', localDate],
-    queryFn: () =>
-      apiClient.get<EmployeeShiftRecord[]>('/employee-shifts', {
-        query: { date_from: localDate, date_to: localDate },
-      }),
-    enabled: Boolean(localDate),
-  });
-
-  const todayAttendance = todayAttendances[0] ?? null;
-  const hasClockedIn = todayV2 ? todayV2.can_clock_out : Boolean(todayAttendance?.clock_in_at);
-  const hasClockedOut = todayV2 ? !todayV2.can_clock_in && !todayV2.can_clock_out : Boolean(todayAttendance?.clock_out_at);
-  const nextMode: 'in' | 'out' | null = !hasClockedIn ? 'in' : !hasClockedOut ? 'out' : null;
-
-  const todayShift = useMemo(
-    () => resolveTodayShift(employeeShifts, localDate),
-    [employeeShifts, localDate],
+  const todayAttendance = useMemo(
+    () => (todayV2?.attendance ? normalizeAttendanceRecord(todayV2.attendance) : null),
+    [todayV2?.attendance],
   );
+  const hasClockedIn = Boolean(todayAttendance?.clock_in_at);
+  const hasClockedOut = Boolean(todayAttendance?.clock_out_at);
+  const nextMode: 'in' | 'out' | null = todayV2
+    ? todayV2.can_clock_in
+      ? 'in'
+      : todayV2.can_clock_out
+        ? 'out'
+        : null
+    : !hasClockedIn
+      ? 'in'
+      : !hasClockedOut
+        ? 'out'
+        : null;
+
+  const todayShift = useMemo(() => {
+    if (!todayV2?.active_shift) return null;
+    const s = todayV2.active_shift;
+    return {
+      name: s.name,
+      timeRange: `${s.start_time.slice(0, 5)} – ${s.end_time.slice(0, 5)}`,
+    };
+  }, [todayV2?.active_shift]);
+
+  useEffect(() => {
+    if (!selectedShiftId && todayV2 && !todayV2.is_shift_locked) {
+      const preferred = todayV2.active_shift?.id ?? todayV2.available_shifts?.[0]?.id ?? '';
+      if (preferred) setSelectedShiftId(preferred);
+    }
+  }, [selectedShiftId, todayV2]);
 
   // Start live front camera via WebRTC (NO gallery upload allowed).
   const startCamera = useCallback(async () => {
@@ -288,8 +315,10 @@ export function AttendanceHomePage() {
     };
   }, []);
 
-  const workLocation = profile?.work_location ?? null;
-  const isFlexible = Boolean(profile?.is_flexible_location);
+  const workLocation = todayV2?.satker ?? profile?.work_location ?? null;
+  const isFlexible = todayV2 ? !todayV2.is_location_locked : Boolean(profile?.is_flexible_location);
+  const allowWfh = Boolean(todayV2?.satker?.config?.allow_wfh);
+  const bypassGeofenceForMode = workMode === 'WFH' || workMode === 'BUSINESS_TRIP';
 
   const distanceMeters = useMemo(() => {
     if (!gps || !workLocation) return null;
@@ -308,7 +337,7 @@ export function AttendanceHomePage() {
 
   const isOutsideRadius = Boolean(workLocation && distanceMeters !== null && !isWithinRadius);
   const accuracyTooLow = Boolean(gps && gps.accuracyM > APP_CONSTANTS.MAX_GPS_ACCURACY_M);
-  const notesRequired = Boolean(isFlexible && isOutsideRadius);
+  const notesRequired = Boolean(isFlexible && isOutsideRadius && !bypassGeofenceForMode);
 
   const canAttemptClock =
     Boolean(nextMode) &&
@@ -317,7 +346,7 @@ export function AttendanceHomePage() {
     Boolean(gps) &&
     Boolean(workLocation) &&
     !accuracyTooLow &&
-    (!isOutsideRadius || isFlexible);
+    (!isOutsideRadius || isFlexible || bypassGeofenceForMode);
 
   const handleCaptureForAction = async (mode: 'in' | 'out') => {
     if (isOffline) {
@@ -339,7 +368,7 @@ export function AttendanceHomePage() {
       );
       return;
     }
-    if (isOutsideRadius && !isFlexible) {
+    if (isOutsideRadius && !isFlexible && !bypassGeofenceForMode) {
       toast.error(
         'Di luar radius lokasi',
         `Jarak Anda ${distanceMeters}m dari ${workLocation.name} (maksimal ${workLocation.radius_meters}m).`,
@@ -440,9 +469,10 @@ export function AttendanceHomePage() {
       });
 
       const ts = result.clock_in_at ?? result.clock_out_at ?? new Date().toISOString();
+      const statusLabel = ATTENDANCE_STATUS_LABELS[normalizeAttendanceStatus(result.status)] ?? result.status;
       toast.success(
         pendingAction === 'in' ? 'Absen Masuk Berhasil' : 'Absen Pulang Berhasil',
-        `Tercatat pukul ${formatTimeShort(ts, timeZone)} ${tzAbbr} • Status: ${result.status}`,
+        `Tercatat pukul ${formatTimeShort(ts, timeZone)} ${tzAbbr} • Status: ${statusLabel}`,
       );
 
       setCaptured(null);
@@ -474,13 +504,20 @@ export function AttendanceHomePage() {
             {formatClockFull(currentServerDateObj, timeZone)}{' '}
             <span className="text-title-md font-title text-outline">{tzAbbr}</span>
           </p>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-muted text-on-surface-muted font-label text-label-md tabular-nums">
-            <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {todayShift
-                ? `${todayShift.name}: ${todayShift.timeRange}`
-                : 'Jadwal Shift Reguler'}
-            </span>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-muted text-on-surface-muted font-label text-label-md tabular-nums">
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {todayShift
+                  ? `${todayShift.name}: ${todayShift.timeRange}`
+                  : 'Jadwal Shift Reguler'}
+              </span>
+            </div>
+            {todayV2?.is_holiday && (
+              <Badge variant="warning">
+                Libur{todayV2.holiday_name ? `: ${todayV2.holiday_name}` : ''}
+              </Badge>
+            )}
           </div>
 
           {todayAttendance && (
@@ -699,24 +736,38 @@ export function AttendanceHomePage() {
 
           {nextMode === 'in' && (
             <Card>
-              <CardContent className="p-3.5 flex flex-col gap-2">
-                <span className="font-label text-label-md text-on-surface">Mode Kerja</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['WFO', 'WFH', 'BUSINESS_TRIP'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setWorkMode(mode)}
-                      className={`px-2.5 py-2 rounded border text-label-sm font-label transition-colors ${
-                        workMode === mode
-                          ? 'bg-primary text-on-primary border-primary'
-                          : 'bg-surface-card text-on-surface border-border hover:bg-surface-muted'
-                      }`}
-                    >
-                      {mode === 'WFO' ? 'WFO' : mode === 'WFH' ? 'WFH' : 'Dinas Luar'}
-                    </button>
-                  ))}
+              <CardContent className="p-3.5 flex flex-col gap-3">
+                <div className="flex flex-col gap-2">
+                  <span className="font-label text-label-md text-on-surface">Mode Kerja</span>
+                  <div className={`grid gap-2 ${allowWfh ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    {(['WFO', ...(allowWfh ? (['WFH'] as const) : []), 'BUSINESS_TRIP'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setWorkMode(mode)}
+                        className={`px-2.5 py-2 rounded border text-label-sm font-label transition-colors ${
+                          workMode === mode
+                            ? 'bg-primary text-on-primary border-primary'
+                            : 'bg-surface-card text-on-surface border-border hover:bg-surface-muted'
+                        }`}
+                      >
+                        {mode === 'WFO' ? 'WFO' : mode === 'WFH' ? 'WFH' : 'Dinas Luar'}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {todayV2 && !todayV2.is_shift_locked && todayV2.available_shifts.length > 0 && (
+                  <Select
+                    label="Pilih Shift"
+                    value={selectedShiftId}
+                    onChange={(e) => setSelectedShiftId(e.target.value)}
+                    options={todayV2.available_shifts.map((s) => ({
+                      value: s.id,
+                      label: `${s.name} (${s.start_time.slice(0, 5)}–${s.end_time.slice(0, 5)})`,
+                    }))}
+                  />
+                )}
               </CardContent>
             </Card>
           )}

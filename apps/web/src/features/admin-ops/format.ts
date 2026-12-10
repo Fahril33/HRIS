@@ -1,4 +1,10 @@
-import { DEFAULT_LOCALE, DEFAULT_TIMEZONE, type AttendanceStatus, ATTENDANCE_STATUS_LABELS } from '@hris/shared';
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_TIMEZONE,
+  toLocalDateString,
+  type AttendanceStatus,
+  ATTENDANCE_STATUS_LABELS,
+} from '@hris/shared';
 
 export function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -89,6 +95,46 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   anchor.click();
   document.body.removeChild(anchor);
   URL.revokeObjectURL(url);
+}
+
+export function getLocalTodayIso(timeZone: string = DEFAULT_TIMEZONE): string {
+  return toLocalDateString(new Date(), timeZone);
+}
+
+export function getLocalMonthYear(timeZone: string = DEFAULT_TIMEZONE): { year: number; month: number } {
+  const iso = getLocalTodayIso(timeZone);
+  const [y, m] = iso.split('-').map(Number);
+  return {
+    year: y || new Date().getFullYear(),
+    month: m || new Date().getMonth() + 1,
+  };
+}
+
+export function formatEmployeeIdentityCode(
+  emp: { nik?: string | null; employee_code?: string | null } | null | undefined,
+  fallback = '—',
+): string {
+  if (!emp) return fallback;
+  const nik = emp.nik?.trim();
+  const code = emp.employee_code?.trim();
+  if (nik && code && nik !== code && code !== '-') {
+    return `${nik} · ${code}`;
+  }
+  if (nik && nik !== '-') return nik;
+  if (code && code !== '-') return code;
+  return fallback;
+}
+
+export function formatEmployeeOptionLabel(emp: {
+  nik?: string | null;
+  employee_code?: string | null;
+  full_name: string;
+  satker?: { name?: string | null } | null;
+  work_location?: { name?: string | null } | null;
+}): string {
+  const idCode = formatEmployeeIdentityCode(emp, '-');
+  const site = emp.satker?.name ?? emp.work_location?.name;
+  return site ? `${idCode} — ${emp.full_name} (${site})` : `${idCode} — ${emp.full_name}`;
 }
 
 /**

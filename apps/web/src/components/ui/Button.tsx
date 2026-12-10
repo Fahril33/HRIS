@@ -60,7 +60,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={isDisabled}
         className={cn(
-          'inline-flex items-center justify-center font-label transition-all duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yn-blue focus-visible:ring-offset-2 disabled:bg-disabled-bg disabled:text-disabled-text disabled:border-transparent disabled:shadow-none disabled:pointer-events-none select-none',
+          'inline-flex items-center justify-center font-label transition-all duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-yn-blue focus-visible:ring-offset-2 disabled:bg-disabled-bg disabled:text-disabled-text disabled:border-border disabled:shadow-none disabled:pointer-events-none select-none',
           variantClasses[variant],
           sizeClasses[size],
           fullWidth && 'w-full',

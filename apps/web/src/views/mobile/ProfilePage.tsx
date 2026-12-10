@@ -23,10 +23,31 @@ import {
 import { Badge, Button, Card, CardContent, Input, Modal, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
-import { formatPositionLabel } from '@/features/admin-ops/format';
+import { formatEmployeeIdentityCode, formatPositionLabel } from '@/features/admin-ops/format';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { formatMediumDateId, formatMonthYear } from '@/features/mobile/formatters';
-import type { AuthMeProfile, MonthlyDeductionRecord } from '@/features/mobile/types';
+import { formatMediumDateId } from '@/features/mobile/formatters';
+import type { AuthMeProfile } from '@/features/mobile/types';
+
+interface BackendMeProfile extends AuthMeProfile {
+  nik?: string | null;
+  account_status?: string;
+  is_location_locked?: boolean;
+  is_shift_locked?: boolean;
+  join_date?: string | null;
+  satker?: {
+    id: string;
+    code: string;
+    name: string;
+    timezone?: string;
+  } | null;
+  default_shift?: {
+    id: string;
+    code: string;
+    name: string;
+    start_time: string;
+    end_time: string;
+  } | null;
+}
 
 function getInitials(name: string): string {
   return name
@@ -60,16 +81,8 @@ export function ProfilePage() {
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
-    queryFn: () => apiClient.get<AuthMeProfile>('/auth/me'),
+    queryFn: () => apiClient.get<BackendMeProfile>('/auth/me'),
     staleTime: 2 * 60 * 1000,
-  });
-
-  const { data: latestDeductions = [] } = useQuery({
-    queryKey: ['deductions', 'monthly', 'latest-profile'],
-    queryFn: () =>
-      apiClient.get<MonthlyDeductionRecord[]>('/deductions/monthly', {
-        query: { page_size: 1 },
-      }),
   });
 
   useEffect(() => {
@@ -79,9 +92,16 @@ export function ProfilePage() {
     }
   }, [phoneModalOpen, profile?.phone]);
 
-  const latestSlip = latestDeductions[0] ?? null;
-  const tz = profile?.region?.timezone ?? DEFAULT_TIMEZONE;
-  const tzAbbr = REGION_TIMEZONE_ABBR[tz];
+  const satkerName = profile?.satker?.name ?? profile?.work_location?.name ?? profile?.region?.name ?? null;
+  const tz = (profile?.satker?.timezone ?? profile?.region?.timezone ?? DEFAULT_TIMEZONE) as keyof typeof REGION_TIMEZONE_ABBR;
+  const tzAbbr = REGION_TIMEZONE_ABBR[tz] ?? 'WIB';
+  const isFlexibleLocation =
+    typeof profile?.is_location_locked === 'boolean'
+      ? !profile.is_location_locked
+      : Boolean(profile?.is_flexible_location);
+  const isAccountActive = profile?.account_status
+    ? profile.account_status === 'ACTIVE'
+    : profile?.is_active !== false;
   const displayName = profile?.full_name ?? user?.full_name ?? 'Karyawan';
 
   const handleSavePhone = async (e: FormEvent) => {
@@ -170,15 +190,15 @@ export function ProfilePage() {
               <h2 className="font-title text-title-md text-on-surface-card truncate">
                 {displayName}
               </h2>
-              <Badge variant={profile?.is_active === false ? 'error' : 'success'} size="sm">
-                {profile?.is_active === false ? 'Nonaktif' : 'Aktif'}
+              <Badge variant={isAccountActive ? 'success' : 'error'} size="sm">
+                {isAccountActive ? 'Aktif' : profile?.account_status ?? 'Nonaktif'}
               </Badge>
             </div>
             <span className="font-mono text-mono-sm text-outline tabular-nums">
-              NIK: {profile?.employee_code ?? user?.employee_code ?? '-'}
+              NIK / Kode: {formatEmployeeIdentityCode(profile ?? user, '-')}
             </span>
             <span className="font-body text-body-sm text-on-surface-muted truncate">
-              {profile?.region?.name ?? 'Wilayah Aktif'} •{' '}
+              {satkerName ?? 'Wilayah Aktif'} •{' '}
               {formatPositionLabel(profile?.position, user ? USER_ROLE_LABELS[user.role] : 'Karyawan')}
             </span>
           </div>
@@ -191,24 +211,37 @@ export function ProfilePage() {
           <h3 className="font-title text-title-md text-on-surface-card">Informasi Penempatan</h3>
           <div className="divide-y divide-border">
             <div className="py-2 flex items-center justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">Lokasi Site</span>
+              <span className="font-body text-body-sm text-outline">Lokasi Site / Satker</span>
               <span className="font-label text-label-md text-on-surface-card text-right">
-                {profile?.work_location?.name ?? 'Belum Ditetapkan'}
-                {profile?.is_flexible_location ? ' (Fleksibel)' : ''}
+                {satkerName ?? 'Belum Ditetapkan'}
+                {isFlexibleLocation ? ' (Fleksibel)' : ''}
               </span>
             </div>
             <div className="py-2 flex items-center justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">Wilayah &amp; Zona</span>
+              <span className="font-body text-body-sm text-outline">Zona Waktu</span>
               <span className="font-label text-label-md text-on-surface-card text-right">
-                {profile?.region?.name ?? '-'} ({tzAbbr})
+                {profile?.satker?.code ? `${profile.satker.code} · ` : ''}
+                {tzAbbr}
               </span>
             </div>
             <div className="py-2 flex items-center justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">Masa Kontrak</span>
+              <span className="font-body text-body-sm text-outline">Shift Default</span>
+              <span className="font-label text-label-md text-on-surface-card tabular-nums text-right">
+                {profile?.default_shift
+                  ? `${profile.default_shift.name} (${profile.default_shift.start_time.slice(0, 5)}–${profile.default_shift.end_time.slice(0, 5)})`
+                  : 'Jadwal Reguler'}
+              </span>
+            </div>
+            <div className="py-2 flex items-center justify-between gap-2">
+              <span className="font-body text-body-sm text-outline">
+                {profile?.contract_start || profile?.contract_end ? 'Masa Kontrak' : 'Tanggal Bergabung'}
+              </span>
               <span className="font-label text-label-md text-on-surface-card tabular-nums text-right">
                 {profile?.contract_start || profile?.contract_end
                   ? `${formatMediumDateId(profile?.contract_start)} — ${formatMediumDateId(profile?.contract_end)}`
-                  : 'Kontrak Aktif'}
+                  : profile?.join_date
+                    ? formatMediumDateId(profile.join_date)
+                    : 'Aktif'}
               </span>
             </div>
             <div className="py-2 flex items-center justify-between gap-2">
@@ -256,14 +289,11 @@ export function ProfilePage() {
                 Slip Gaji &amp; Rincian Potongan
               </span>
               <span className="font-body text-body-sm text-outline truncate">
-                {latestSlip
-                  ? `Periode ${formatMonthYear(latestSlip.period_month, latestSlip.period_year)} tersedia`
-                  : 'Lihat rincian pendapatan & potongan bulanan'}
+                Lihat rincian pendapatan &amp; potongan bulanan
               </span>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {latestSlip && <Badge variant="success">Terbit</Badge>}
             <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
           </div>
         </Link>

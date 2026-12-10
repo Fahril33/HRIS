@@ -5,6 +5,10 @@ import { ATTENDANCE_STATUS_LABELS, DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR } from
 import { Badge, Card, CardContent, EmptyState, Modal } from '@/components/ui';
 import { apiClient } from '@/core/connection/apiClient';
 import {
+  normalizeAttendanceRecord,
+  type BackendAttendanceDTO,
+} from '@/features/admin-ops/attendanceAdapter';
+import {
   formatMonthYear,
   formatRupiah,
   formatShortDateId,
@@ -17,7 +21,6 @@ import { SignedAttendanceThumb, useSignedStorageUrl } from '@/features/mobile/Si
 import type {
   AttendanceRecord,
   AuthMeProfile,
-  MonthlyDeductionRecord,
 } from '@/features/mobile/types';
 
 export function AttendanceHistoryPage() {
@@ -26,7 +29,7 @@ export function AttendanceHistoryPage() {
     month: initialDate.getMonth() + 1,
     year: initialDate.getFullYear(),
   });
-  const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<HistoryRecordItem | null>(null);
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -34,43 +37,45 @@ export function AttendanceHistoryPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const timeZone = profile?.region?.timezone ?? DEFAULT_TIMEZONE;
-  const tzAbbr = REGION_TIMEZONE_ABBR[timeZone];
+  const timeZone =
+    ((profile as (AuthMeProfile & { satker?: { timezone?: string } | null }) | undefined)?.satker
+      ?.timezone as keyof typeof REGION_TIMEZONE_ABBR | undefined) ??
+    profile?.region?.timezone ??
+    DEFAULT_TIMEZONE;
+  const tzAbbr = REGION_TIMEZONE_ABBR[timeZone] ?? 'WIB';
   const { dateFrom, dateTo } = useMemo(
     () => getMonthDateRange(period.month, period.year),
     [period.month, period.year],
   );
 
-  const { data: attendances = [], isLoading: loadingAttendances } = useQuery({
+  const { data: attendanceRows = [], isLoading: loadingAttendances } = useQuery({
     queryKey: ['attendances', 'history', period.year, period.month],
     queryFn: () =>
-      apiClient.get<AttendanceRecord[]>('/attendances', {
+      apiClient.get<BackendAttendanceDTO[]>('/attendances', {
         query: {
-          date_from: dateFrom,
-          date_to: dateTo,
-          page_size: 100,
-          sort_dir: 'desc',
+          start_date: dateFrom,
+          end_date: dateTo,
+          limit: 100,
         },
       }),
   });
 
-  const { data: monthlyDeductions = [] } = useQuery({
-    queryKey: ['deductions', 'monthly', 'employee', period.year, period.month],
-    queryFn: () =>
-      apiClient.get<MonthlyDeductionRecord[]>('/deductions/monthly', {
-        query: {
-          period_month: period.month,
-          period_year: period.year,
-          page_size: 5,
-        },
-      }),
-  });
+  const attendances = useMemo(
+    () =>
+      attendanceRows.map((row) => ({
+        ...normalizeAttendanceRecord(row),
+        fine_amount_idr: row.fine_amount_idr ?? 0,
+      })),
+    [attendanceRows],
+  );
+  type HistoryRecordItem = (typeof attendances)[number];
 
   const summary = useMemo(() => {
     let presentCount = 0;
     let lateCount = 0;
     let lateMinutesTotal = 0;
     let leaveOrPermitCount = 0;
+    let fineTotalIdr = 0;
 
     for (const item of attendances) {
       if (
@@ -93,18 +98,11 @@ export function AttendanceHistoryPage() {
       ) {
         leaveOrPermitCount += 1;
       }
+      fineTotalIdr += item.fine_amount_idr ?? 0;
     }
 
-    return { presentCount, lateCount, lateMinutesTotal, leaveOrPermitCount };
+    return { presentCount, lateCount, lateMinutesTotal, leaveOrPermitCount, fineTotalIdr };
   }, [attendances]);
-
-  const currentDeduction = monthlyDeductions[0] ?? null;
-  const totalDeduction = currentDeduction
-    ? Math.max(
-        0,
-        Number(currentDeduction.total_deduction_amount) + Number(currentDeduction.manual_adjustment),
-      )
-    : null;
 
   const { data: clockInPhoto } = useSignedStorageUrl(
     'attendance-photos',
@@ -177,17 +175,11 @@ export function AttendanceHistoryPage() {
 
         <article className="bg-warning-bg border border-warning/40 rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
           <span className="font-body text-body-sm text-on-warning-bg">
-            {currentDeduction ? 'Potongan Final' : 'Estimasi Potongan'}
+            Estimasi Denda Telat
           </span>
-          {totalDeduction !== null ? (
-            <span className="font-title text-title-lg text-on-error-bg tabular-nums">
-              {formatRupiah(totalDeduction)}
-            </span>
-          ) : (
-            <span className="font-label text-label-md text-on-warning-bg">
-              Belum Diterbitkan
-            </span>
-          )}
+          <span className="font-title text-title-lg text-on-error-bg tabular-nums">
+            {formatRupiah(summary.fineTotalIdr)}
+          </span>
         </article>
       </section>
 
@@ -282,9 +274,18 @@ export function AttendanceHistoryPage() {
         {selectedRecord && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
-              <Badge variant={getAttendanceBadgeVariant(selectedRecord.status)} size="md">
-                {ATTENDANCE_STATUS_LABELS[selectedRecord.status]}
-              </Badge>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={getAttendanceBadgeVariant(selectedRecord.status)} size="md">
+                  {selectedRecord.status === 'late' && selectedRecord.late_minutes > 0
+                    ? `Terlambat ${selectedRecord.late_minutes}m`
+                    : ATTENDANCE_STATUS_LABELS[selectedRecord.status]}
+                </Badge>
+                {selectedRecord.corrected_at && (
+                  <Badge variant="accent" size="sm">
+                    Hasil Koreksi Admin
+                  </Badge>
+                )}
+              </div>
               {selectedRecord.is_outside_radius && (
                 <Badge variant="warning" size="md">
                   Di Luar Radius
@@ -305,6 +306,22 @@ export function AttendanceHistoryPage() {
                   {formatTimeShort(selectedRecord.clock_out_at, timeZone)} {tzAbbr}
                 </span>
               </div>
+              {selectedRecord.shift?.name && (
+                <div>
+                  <span className="text-outline block">Shift</span>
+                  <span className="font-label text-label-sm text-on-surface">
+                    {selectedRecord.shift.name}
+                  </span>
+                </div>
+              )}
+              {(selectedRecord.fine_amount_idr ?? 0) > 0 && (
+                <div>
+                  <span className="text-outline block">Denda Keterlambatan</span>
+                  <span className="font-mono text-mono-sm text-on-error-bg tabular-nums">
+                    {formatRupiah(selectedRecord.fine_amount_idr ?? 0)}
+                  </span>
+                </div>
+              )}
               {selectedRecord.work_location?.name && (
                 <div className="col-span-2 flex items-center gap-1.5 text-on-surface-muted pt-1 border-t border-border">
                   <MapPin className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />

@@ -41,7 +41,7 @@ const config: Config = {
         'table-hover': '#EDF2F8',
         outline: '#5B677A',
         'disabled-bg': '#DCE3EC',
-        'disabled-text': '#8A96A8',
+        'disabled-text': '#475569',
 
         // Semantic Attendance & Verification Statuses
         success: '#1E7E5A',

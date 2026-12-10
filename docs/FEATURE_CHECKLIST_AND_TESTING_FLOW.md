@@ -90,9 +90,9 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
    ```bash
    set -a && source .env && set +a && GOTOOLCHAIN=local go run ./cmd/api
    ```
-3. Jalankan FE (`Absensi/`):
+3. Jalankan FE (`HRIS/`):
    ```bash
-   pnpm --filter @hris/web dev
+   pnpm dev:web
    ```
 4. Buka `http://localhost:3000`.
 

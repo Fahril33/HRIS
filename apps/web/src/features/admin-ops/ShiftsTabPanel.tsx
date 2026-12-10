@@ -5,7 +5,14 @@ import type { Region } from '@hris/shared';
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
-import { formatDateShort, formatShortShiftTime } from './format';
+import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import {
+  formatDateShort,
+  formatEmployeeIdentityCode,
+  formatEmployeeOptionLabel,
+  formatShortShiftTime,
+  getLocalTodayIso,
+} from './format';
 import type { EmployeeWithRelations, ShiftWithRegion } from './types';
 
 interface EmployeeSchedulesData {
@@ -47,6 +54,8 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user, isSuperAdmin } = useAuth();
+  const { activeTimezone } = useRegionFilter();
+  const localToday = getLocalTodayIso(activeTimezone);
 
   // Master Shift modal state
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
@@ -77,7 +86,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
   const [overrideModalOpen, setOverrideModalOpen] = useState(false);
   const [overrideForm, setOverrideForm] = useState({
     employee_id: '',
-    specific_date: new Date().toISOString().slice(0, 10),
+    specific_date: localToday,
     shift_id: '',
     is_off_day: false,
     note: '',
@@ -448,7 +457,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                   ? [{ value: '', label: 'Tidak ada karyawan' }]
                   : employees.map((e) => ({
                       value: e.id,
-                      label: `${e.nik ?? e.employee_code ?? '-'} — ${e.full_name}`,
+                      label: formatEmployeeOptionLabel(e),
                     }))
               }
             />
@@ -499,7 +508,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                 const matchingShifts = targetEmp ? getShiftsForEmployee(targetEmp.id) : shifts;
                 setOverrideForm({
                   employee_id: targetEmp?.id ?? '',
-                  specific_date: new Date().toISOString().slice(0, 10),
+                  specific_date: localToday,
                   shift_id: matchingShifts[0]?.id ?? '',
                   is_off_day: false,
                   note: '',
@@ -830,7 +839,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             }}
             options={employees.map((e) => ({
               value: e.id,
-              label: `${e.nik ?? e.employee_code ?? '-'} — ${e.full_name}`,
+              label: formatEmployeeOptionLabel(e),
             }))}
           />
           <Select
@@ -893,7 +902,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             }}
             options={employees.map((e) => ({
               value: e.id,
-              label: `${e.nik ?? e.employee_code ?? '-'} — ${e.full_name}`,
+              label: formatEmployeeOptionLabel(e),
             }))}
           />
           <Input
@@ -1031,7 +1040,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                       </span>
                     </span>
                     <span className="font-mono text-mono-sm text-outline shrink-0">
-                      {emp.nik ?? emp.employee_code ?? '-'}
+                      {formatEmployeeIdentityCode(emp, '-')}
                     </span>
                   </label>
                 );
@@ -1077,7 +1086,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             onChange={(e) => setWeeklyForm((p) => ({ ...p, employee_id: e.target.value }))}
             options={employees.map((e) => ({
               value: e.id,
-              label: `${e.nik ?? e.employee_code ?? '-'} — ${e.full_name}`,
+              label: formatEmployeeOptionLabel(e),
             }))}
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AuthSessionSchema,
   isAdminRole,
@@ -20,6 +21,19 @@ import {
 import { ApiClientError, apiClient, configureApiClient } from '../connection/apiClient';
 
 const SESSION_STORAGE_KEY = 'absensipro.auth.session';
+const REFRESH_LEEWAY_SECONDS = 60;
+
+function nowEpochSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function isSessionExpired(session: AuthSession): boolean {
+  return session.expires_at <= nowEpochSeconds();
+}
+
+function isSessionExpiringSoon(session: AuthSession): boolean {
+  return session.expires_at <= nowEpochSeconds() + REFRESH_LEEWAY_SECONDS;
+}
 
 function readStoredSession(): AuthSession | null {
   try {
@@ -27,6 +41,10 @@ function readStoredSession(): AuthSession | null {
     if (!raw) return null;
     const parsed = AuthSessionSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    if (isSessionExpired(parsed.data) && !parsed.data.refresh_token) {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
       return null;
     }
@@ -82,7 +100,7 @@ function mapV2Role(role: string): UserRole {
   if (role === 'super_admin' || role === 'branch_admin' || role === 'employee') {
     return role;
   }
-  return 'employee';
+  throw new Error(`Unsupported user role: ${role}`);
 }
 
 function normalizeUserIdentity(raw: AuthUser | RawV2User): AuthUser {
@@ -104,16 +122,25 @@ function normalizeUserIdentity(raw: AuthUser | RawV2User): AuthUser {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [session, setSession] = useState<AuthSession | null>(() => readStoredSession());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const sessionRef = useRef<AuthSession | null>(session);
   const refreshFlightRef = useRef<Promise<AuthSession | null> | null>(null);
 
-  const commitSession = useCallback((next: AuthSession | null) => {
-    sessionRef.current = next;
-    setSession(next);
-    writeStoredSession(next);
-  }, []);
+  const commitSession = useCallback(
+    (next: AuthSession | null) => {
+      const prevUserId = sessionRef.current?.user.id ?? null;
+      const prevRole = sessionRef.current?.user.role ?? null;
+      sessionRef.current = next;
+      setSession(next);
+      writeStoredSession(next);
+      if (!next || next.user.id !== prevUserId || next.user.role !== prevRole) {
+        queryClient.clear();
+      }
+    },
+    [queryClient],
+  );
 
   const logout = useCallback(async () => {
     const token = sessionRef.current?.access_token;
@@ -129,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshSession = useCallback(async (): Promise<AuthSession | null> => {
     const current = sessionRef.current;
     if (!current?.refresh_token) {
+      commitSession(null);
       return null;
     }
 
@@ -156,7 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           updatedSession = {
             access_token: next.access_token,
             refresh_token: next.refresh_token,
-            expires_at: Math.floor(Date.now() / 1000) + ('expires_in' in next ? (next.expires_in ?? 900) : 900),
+            expires_at: nowEpochSeconds() + ('expires_in' in next ? (next.expires_in ?? 900) : 900),
             user: current.user,
           };
         }
@@ -169,12 +197,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const synced: AuthSession = { ...updatedSession, user: normalizeUserIdentity(freshRaw) };
           commitSession(synced);
           return synced;
-        } catch {
+        } catch (meErr) {
+          if (meErr instanceof ApiClientError && (meErr.status === 401 || meErr.status === 403)) {
+            commitSession(null);
+            return null;
+          }
           return updatedSession;
         }
       } catch (err) {
-        if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
-          await logout();
+        if (
+          (err instanceof ApiClientError && (err.status === 400 || err.status === 401 || err.status === 403 || err.status === 404)) ||
+          isSessionExpired(current)
+        ) {
+          commitSession(null);
         }
         return null;
       } finally {
@@ -184,17 +219,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     refreshFlightRef.current = promise;
     return promise;
-  }, [commitSession, logout]);
+  }, [commitSession]);
 
   useEffect(() => {
     configureApiClient({
       getAccessToken: () => sessionRef.current?.access_token ?? null,
       onUnauthorized: async () => {
         const renewed = await refreshSession();
+        if (!renewed) {
+          commitSession(null);
+        }
         return renewed?.access_token ?? null;
       },
     });
-  }, [refreshSession]);
+  }, [commitSession, refreshSession]);
 
   useEffect(() => {
     let active = true;
@@ -206,9 +244,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const nowEpochS = Math.floor(Date.now() / 1000);
-      if (stored.expires_at <= nowEpochS + 60) {
-        await refreshSession();
+      if (isSessionExpiringSoon(stored)) {
+        const renewed = await refreshSession();
+        if (!renewed && isSessionExpired(stored)) {
+          commitSession(null);
+        }
       } else {
         try {
           const freshRaw = await apiClient.get<AuthUser | RawV2User>('/auth/me');
@@ -216,8 +256,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             commitSession({ ...sessionRef.current, user: normalizeUserIdentity(freshRaw) });
           }
         } catch (err) {
-          if (err instanceof ApiClientError && err.status === 401) {
-            await logout();
+          if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+            commitSession(null);
           }
         }
       }
@@ -229,7 +269,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [commitSession, logout, refreshSession]);
+  }, [commitSession, refreshSession]);
+
+  useEffect(() => {
+    if (!session) return;
+    const msUntilRefresh = Math.max(5_000, (session.expires_at - REFRESH_LEEWAY_SECONDS - nowEpochSeconds()) * 1000);
+    const timer = window.setTimeout(() => {
+      void refreshSession();
+    }, msUntilRefresh);
+    return () => window.clearTimeout(timer);
+  }, [session, refreshSession]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_STORAGE_KEY) return;
+      const next = readStoredSession();
+      sessionRef.current = next;
+      setSession(next);
+      if (!next) {
+        queryClient.clear();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [queryClient]);
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthUser> => {
@@ -281,10 +344,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasRole = useCallback(
     (...roles: UserRole[]) => {
-      if (!user) return false;
+      if (!session || !user || isSessionExpired(session)) return false;
       return roles.includes(user.role);
     },
-    [user],
+    [session, user],
   );
 
   const value = useMemo<AuthContextValue>(
@@ -293,11 +356,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       accessToken: session?.access_token ?? null,
       isLoading,
-      isAuthenticated: Boolean(session && user),
-      isAdmin: isAdminRole(user?.role),
-      isSuperAdmin: user?.role === 'super_admin',
-      isBranchAdmin: user?.role === 'branch_admin',
-      isEmployee: user?.role === 'employee',
+      isAuthenticated: Boolean(!isLoading && session && user && !isSessionExpired(session)),
+      isAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && isAdminRole(user.role)),
+      isSuperAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'super_admin'),
+      isBranchAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'branch_admin'),
+      isEmployee: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'employee'),
       hasRole,
       login,
       logout,

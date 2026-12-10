@@ -1,0 +1,37 @@
+# Changelog Frontend (`@hris/web`)
+
+Seluruh perubahan tercatat sejak sinkronisasi dengan `hris-attendance-api` (Go backend).
+
+---
+
+## [2026-12-11] — Sinkronisasi Penuh Tahap 1, Stabilitas Sesi, & UX
+
+### Fixed
+- **Next.js App vs Pages Router Conflict:** Memindahkan `apps/web/src/pages/` menjadi `apps/web/src/views/` serta memperbarui import di `src/routes.tsx` dan `src/__tests__/pages-render.test.tsx` agar `next dev` berjalan normal tanpa error `` `pages` and `app` directories should be under the same folder ``.
+- **Koneksi Proxy Backend:** Menyelaraskan `API_ORIGIN=http://localhost:8080` pada `apps/web/.env` agar Next.js rewrite `/api/v1/*` mengarah ke `hris-attendance-api`.
+- **State Login Expired & Keamanan Sesi (`src/core/auth/AuthContext.tsx`):**
+  - Menahan `isAuthenticated`, `isAdmin`, `isSuperAdmin`, `isBranchAdmin`, `isEmployee`, dan `hasRole` bernilai `false` selama `isLoading` atau ketika `session.expires_at` sudah kedaluwarsa.
+  - Membersihkan `localStorage` dan cache React Query (`queryClient.clear()`) secara otomatis saat refresh token gagal (`400`/`401`/`403`/`404`), `/auth/me` ditolak (`401`/`403`), atau saat logout.
+  - Menambahkan auto-refresh proaktif 60 detik sebelum token kedaluwarsa dan sinkronisasi antar-tab via `storage` event.
+- **Kontras Teks Tombol (`src/lib/cn.ts`, `src/components/ui/Button.tsx`, `tailwind.config.ts`):**
+  - Mengonfigurasi `extendTailwindMerge` di `cn.ts` untuk mengenali token `fontSize` kustom (`text-label-md`, `text-label-lg`, `text-body-sm`, dll.) agar `tailwind-merge` tidak lagi menghapus class warna teks (`text-on-primary`, `text-on-accent`) pada tombol `dark` dan `primary`.
+  - Memperjelas kontras tombol nonaktif (`disabled-text: #475569` dan `disabled:border-border`).
+- **Halaman Absensi Mobile (`/m/absen`, `/m/riwayat`, `/m/profil`):**
+  - Menghapus request 404 ke `/attendances/server-time`, `/employee-shifts`, `/deductions/monthly`, dan `/storage/signed-url`.
+  - Menghubungkan `AttendanceHomePage.tsx` langsung ke `GET /attendances/today` (`TodayAttendanceData`): membaca `satker`, `active_shift`, `available_shifts`, `is_location_locked`, `is_shift_locked`, `is_holiday`, `holiday_name`, serta `can_clock_in` / `can_clock_out`.
+  - Menambahkan dropdown **Pilih Shift** saat `!is_shift_locked`, filter mode `WFH` sesuai `satker.config.allow_wfh`, dan pelonggaran radius geofence untuk mode `WFH` / `BUSINESS_TRIP`.
+  - Memperbaiki parameter filter `GET /attendances` di `AttendanceHistoryPage.tsx` (`start_date`, `end_date`, `limit`), menghitung estimasi denda keterlambatan dari `fine_amount_idr`, serta melengkapi detail modal (shift, denda, status koreksi, dan selfie presigned URL).
+  - Menyelaraskan `ProfilePage.tsx` dengan `GET /auth/me` Go backend (`nik`, `satker`, `position`, `default_shift`, `is_location_locked`, `join_date`, `account_status`).
+- **Halaman Rekap & Dashboard Admin (`DashboardPage.tsx`, `AttendanceRecapPage.tsx`):**
+  - Membuat adapter `src/features/admin-ops/attendanceAdapter.ts` untuk menormalisasi `AttendanceDTO` Go backend (`user_id`, `employee_name`, `employee_code`, `satker_name`, `shift_name`, `clock_in_selfie_url`, status uppercase, denda, mode kerja) dan format koreksi RFC3339.
+  - Memperbaiki `SelfieInspectionModal.tsx` agar langsung menggunakan presigned URL dari Go backend, serta `AttendanceCorrectionModal.tsx` agar mengirim payload `CorrectionRequest` Go backend.
+  - Memperbaiki tampilan `NIK / Kode` di Dashboard dan Rekap (Log Harian & Matriks Bulanan) dengan fallback reaktif ke `employeesMap`.
+  - Mengecualikan akun `SUPER_ADMIN` dan `HRD` dari KPI Karyawan Aktif, peringatan kontrak, dan tabel Matriks Bulanan (`role: 'EMPLOYEE'`).
+  - Memperbaiki `limit: 200` menjadi `limit: 100` (`MAX_PAGE_SIZE`) pada query `/satkers` dan export Dashboard.
+  - Menambahkan kolom **Denda** pada Tab Matriks Bulanan dan badge **Mode Kerja / Denda** pada Tab Log Harian.
+- **Penanggalan Timezone Lokal (`src/features/admin-ops/format.ts`):**
+  - Menambahkan `getLocalTodayIso(timeZone)` dan `getLocalMonthYear(timeZone)` berbasis `toLocalDateString`, menggantikan seluruh `toISOString().slice(0, 10)` (UTC) pada datepicker dan form default.
+
+### Security & Access Control
+- Menambahkan `<RequireRole roles={['employee']}>` pada rute `/m/*` di `src/routes.tsx` sehingga admin tidak dapat mengakses shell karyawan.
+- Menolak role tak dikenal pada `mapV2Role()` di `AuthContext.tsx` dan memetakan role `HRD` → `Admin Wilayah` pada daftar karyawan di `EmployeesShiftsPage.tsx`.
