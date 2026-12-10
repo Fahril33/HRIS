@@ -1,0 +1,368 @@
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { CalendarOff, ChevronLeft, ChevronRight, Clock, MapPin } from 'lucide-react';
+import { ATTENDANCE_STATUS_LABELS, DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR } from '@hris/shared';
+import { Badge, Card, CardContent, EmptyState, Modal } from '@/components/ui';
+import { apiClient } from '@/core/connection/apiClient';
+import {
+  formatMonthYear,
+  formatRupiah,
+  formatShortDateId,
+  formatTimeShort,
+  getAttendanceBadgeVariant,
+  getMonthDateRange,
+  shiftMonthYear,
+} from '@/features/mobile/formatters';
+import { SignedAttendanceThumb, useSignedStorageUrl } from '@/features/mobile/SignedStorageImage';
+import type {
+  AttendanceRecord,
+  AuthMeProfile,
+  MonthlyDeductionRecord,
+} from '@/features/mobile/types';
+
+export function AttendanceHistoryPage() {
+  const initialDate = useMemo(() => new Date(), []);
+  const [period, setPeriod] = useState<{ month: number; year: number }>({
+    month: initialDate.getMonth() + 1,
+    year: initialDate.getFullYear(),
+  });
+  const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
+
+  const { data: profile } = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: () => apiClient.get<AuthMeProfile>('/auth/me'),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const timeZone = profile?.region?.timezone ?? DEFAULT_TIMEZONE;
+  const tzAbbr = REGION_TIMEZONE_ABBR[timeZone];
+  const { dateFrom, dateTo } = useMemo(
+    () => getMonthDateRange(period.month, period.year),
+    [period.month, period.year],
+  );
+
+  const { data: attendances = [], isLoading: loadingAttendances } = useQuery({
+    queryKey: ['attendances', 'history', period.year, period.month],
+    queryFn: () =>
+      apiClient.get<AttendanceRecord[]>('/attendances', {
+        query: {
+          date_from: dateFrom,
+          date_to: dateTo,
+          page_size: 100,
+          sort_dir: 'desc',
+        },
+      }),
+  });
+
+  const { data: monthlyDeductions = [] } = useQuery({
+    queryKey: ['deductions', 'monthly', 'employee', period.year, period.month],
+    queryFn: () =>
+      apiClient.get<MonthlyDeductionRecord[]>('/deductions/monthly', {
+        query: {
+          period_month: period.month,
+          period_year: period.year,
+          page_size: 5,
+        },
+      }),
+  });
+
+  const summary = useMemo(() => {
+    let presentCount = 0;
+    let lateCount = 0;
+    let lateMinutesTotal = 0;
+    let leaveOrPermitCount = 0;
+
+    for (const item of attendances) {
+      if (
+        item.status === 'present' ||
+        item.status === 'late' ||
+        item.status === 'early_leave' ||
+        item.status === 'late_early_leave'
+      ) {
+        presentCount += 1;
+      }
+      if (item.status === 'late' || item.status === 'late_early_leave' || item.late_minutes > 0) {
+        lateCount += 1;
+        lateMinutesTotal += item.late_minutes;
+      }
+      if (
+        item.status === 'leave' ||
+        item.status === 'sick' ||
+        item.status === 'permit' ||
+        item.status === 'unpaid_leave'
+      ) {
+        leaveOrPermitCount += 1;
+      }
+    }
+
+    return { presentCount, lateCount, lateMinutesTotal, leaveOrPermitCount };
+  }, [attendances]);
+
+  const currentDeduction = monthlyDeductions[0] ?? null;
+  const totalDeduction = currentDeduction
+    ? Math.max(
+        0,
+        Number(currentDeduction.total_deduction_amount) + Number(currentDeduction.manual_adjustment),
+      )
+    : null;
+
+  const { data: clockInPhoto } = useSignedStorageUrl(
+    'attendance-photos',
+    selectedRecord?.clock_in_photo_path,
+    Boolean(selectedRecord?.clock_in_photo_path),
+  );
+
+  const { data: clockOutPhoto } = useSignedStorageUrl(
+    'attendance-photos',
+    selectedRecord?.clock_out_photo_path,
+    Boolean(selectedRecord?.clock_out_photo_path),
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Month Selector */}
+      <div className="flex items-center justify-between bg-surface-card border border-border rounded-full px-3 py-2 shadow-sm">
+        <button
+          type="button"
+          aria-label="Bulan sebelumnya"
+          onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, -1))}
+          className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change"
+        >
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+        </button>
+        <span className="font-label text-label-lg text-on-surface">
+          {formatMonthYear(period.month, period.year)}
+        </span>
+        <button
+          type="button"
+          aria-label="Bulan berikutnya"
+          onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, 1))}
+          className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change"
+        >
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Summary Grid (2x2 compact cards) */}
+      <section aria-label="Ringkasan Kehadiran" className="grid grid-cols-2 gap-3 items-stretch">
+        <Card>
+          <CardContent className="p-3.5 flex flex-col justify-between gap-1">
+            <span className="font-body text-body-sm text-outline">Hadir</span>
+            <span className="font-headline text-headline-lg-mobile text-on-success-bg tabular-nums">
+              {summary.presentCount}
+            </span>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-3.5 flex flex-col justify-between gap-1">
+            <span className="font-body text-body-sm text-outline">Terlambat</span>
+            <span className="font-headline text-headline-lg-mobile text-on-warning-bg tabular-nums">
+              {summary.lateCount}{' '}
+              <span className="font-body text-body-sm text-outline">
+                ({summary.lateMinutesTotal}m)
+              </span>
+            </span>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-3.5 flex flex-col justify-between gap-1">
+            <span className="font-body text-body-sm text-outline">Izin / Cuti</span>
+            <span className="font-headline text-headline-lg-mobile text-on-surface-card tabular-nums">
+              {summary.leaveOrPermitCount}
+            </span>
+          </CardContent>
+        </Card>
+
+        <article className="bg-warning-bg border border-warning/40 rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
+          <span className="font-body text-body-sm text-on-warning-bg">
+            {currentDeduction ? 'Potongan Final' : 'Estimasi Potongan'}
+          </span>
+          {totalDeduction !== null ? (
+            <span className="font-title text-title-lg text-on-error-bg tabular-nums">
+              {formatRupiah(totalDeduction)}
+            </span>
+          ) : (
+            <span className="font-label text-label-md text-on-warning-bg">
+              Belum Diterbitkan
+            </span>
+          )}
+        </article>
+      </section>
+
+      {/* Daily Attendance List */}
+      <section aria-label="Daftar Absensi Harian" className="flex flex-col gap-2.5">
+        <h2 className="font-title text-title-md text-on-surface">Log Kehadiran Harian</h2>
+
+        {loadingAttendances ? (
+          <div className="flex flex-col gap-2.5">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="h-16 rounded-md border border-border bg-surface-card animate-pulse"
+              />
+            ))}
+          </div>
+        ) : attendances.length === 0 ? (
+          <Card>
+            <EmptyState
+              title="Belum Ada Catatan Absensi"
+              description={`Tidak ada log kehadiran pada ${formatMonthYear(period.month, period.year)}.`}
+            />
+          </Card>
+        ) : (
+          attendances.map((item) => {
+            const isAbsenceType =
+              item.status === 'leave' ||
+              item.status === 'sick' ||
+              item.status === 'permit' ||
+              item.status === 'unpaid_leave' ||
+              item.status === 'holiday' ||
+              item.status === 'off';
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSelectedRecord(item)}
+                className="w-full text-left bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3 hover:border-accent/40 transition-colors duration-state-change"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {item.clock_in_photo_path ? (
+                    <SignedAttendanceThumb
+                      path={item.clock_in_photo_path}
+                      alt={`Selfie ${item.attendance_date}`}
+                      className="w-10 h-10 rounded-full object-cover border border-border shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-accent-bg text-on-accent-bg flex items-center justify-center shrink-0">
+                      {isAbsenceType ? (
+                        <CalendarOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Clock className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-label text-label-lg text-on-surface-card">
+                      {formatShortDateId(item.attendance_date)}
+                    </span>
+                    <span className="font-body text-body-sm text-outline tabular-nums truncate">
+                      {item.clock_in_at
+                        ? `${formatTimeShort(item.clock_in_at, timeZone)} — ${formatTimeShort(item.clock_out_at, timeZone)}`
+                        : item.notes ?? ATTENDANCE_STATUS_LABELS[item.status]}
+                    </span>
+                  </div>
+                </div>
+
+                <Badge variant={getAttendanceBadgeVariant(item.status)} className="shrink-0">
+                  {item.status === 'late' && item.late_minutes > 0
+                    ? `Terlambat ${item.late_minutes}m`
+                    : ATTENDANCE_STATUS_LABELS[item.status]}
+                </Badge>
+              </button>
+            );
+          })
+        )}
+      </section>
+
+      {/* Attendance Detail & Signed Selfie Modal */}
+      <Modal
+        open={Boolean(selectedRecord)}
+        onClose={() => setSelectedRecord(null)}
+        title={
+          selectedRecord
+            ? `Detail Kehadiran — ${formatShortDateId(selectedRecord.attendance_date)}`
+            : 'Detail Kehadiran'
+        }
+        size="md"
+      >
+        {selectedRecord && (
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <Badge variant={getAttendanceBadgeVariant(selectedRecord.status)} size="md">
+                {ATTENDANCE_STATUS_LABELS[selectedRecord.status]}
+              </Badge>
+              {selectedRecord.is_outside_radius && (
+                <Badge variant="warning" size="md">
+                  Di Luar Radius
+                </Badge>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded border border-border bg-surface p-3 text-body-sm">
+              <div>
+                <span className="text-outline block">Jam Masuk</span>
+                <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                  {formatTimeShort(selectedRecord.clock_in_at, timeZone)} {tzAbbr}
+                </span>
+              </div>
+              <div>
+                <span className="text-outline block">Jam Pulang</span>
+                <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                  {formatTimeShort(selectedRecord.clock_out_at, timeZone)} {tzAbbr}
+                </span>
+              </div>
+              {selectedRecord.work_location?.name && (
+                <div className="col-span-2 flex items-center gap-1.5 text-on-surface-muted pt-1 border-t border-border">
+                  <MapPin className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                  <span>{selectedRecord.work_location.name}</span>
+                  {selectedRecord.clock_in_distance_m !== null && (
+                    <span className="font-mono text-mono-sm text-outline">
+                      ({Math.round(selectedRecord.clock_in_distance_m)}m)
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {(selectedRecord.clock_in_photo_path || selectedRecord.clock_out_photo_path) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {selectedRecord.clock_in_photo_path && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="font-label text-label-sm text-outline">Selfie Masuk</span>
+                    {clockInPhoto?.signed_url ? (
+                      <img
+                        src={clockInPhoto.signed_url}
+                        alt="Selfie absen masuk"
+                        className="w-full rounded border border-border object-cover aspect-[4/3]"
+                      />
+                    ) : (
+                      <div className="w-full aspect-[4/3] rounded border border-border bg-surface-muted animate-pulse" />
+                    )}
+                  </div>
+                )}
+
+                {selectedRecord.clock_out_photo_path && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="font-label text-label-sm text-outline">Selfie Pulang</span>
+                    {clockOutPhoto?.signed_url ? (
+                      <img
+                        src={clockOutPhoto.signed_url}
+                        alt="Selfie absen pulang"
+                        className="w-full rounded border border-border object-cover aspect-[4/3]"
+                      />
+                    ) : (
+                      <div className="w-full aspect-[4/3] rounded border border-border bg-surface-muted animate-pulse" />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedRecord.notes && (
+              <div className="rounded border border-border px-3 py-2 text-body-sm">
+                <span className="font-label text-label-sm text-outline block">Catatan</span>
+                <p className="text-on-surface mt-0.5">{selectedRecord.notes}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+export default AttendanceHistoryPage;

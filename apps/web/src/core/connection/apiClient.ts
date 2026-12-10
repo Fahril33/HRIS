@@ -1,0 +1,358 @@
+import {
+  APP_CONSTANTS,
+  DEFAULT_TIMEZONE,
+  RPC_ERROR_MESSAGES,
+  isApiError,
+  type ApiSuccess,
+  type PaginationMeta,
+  type RpcErrorCode,
+} from '@hris/shared';
+import { env } from '@/env';
+import { getConnectionStatus } from './connectionState';
+
+export type CriticalOperation = 'clock_in' | 'clock_out' | 'mutation';
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: unknown;
+
+  constructor(message: string, options: { status?: number; code?: string; details?: unknown } = {}) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = options.status ?? 0;
+    this.code = options.code ?? 'INTERNAL_ERROR';
+    this.details = options.details;
+  }
+}
+
+interface ApiClientConfig {
+  getAccessToken: () => string | null;
+  getTimezone: () => string;
+  onUnauthorized?: () => Promise<string | null> | void;
+}
+
+let clientConfig: ApiClientConfig = {
+  getAccessToken: () => null,
+  getTimezone: () => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
+    } catch {
+      return DEFAULT_TIMEZONE;
+    }
+  },
+};
+
+export function configureApiClient(next: Partial<ApiClientConfig>): void {
+  clientConfig = { ...clientConfig, ...next };
+}
+
+const inFlightLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Prevents concurrent duplicate execution for the same operation key (e.g. double tap on clock_in).
+ */
+export function withInFlightLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
+  const existing = inFlightLocks.get(lockKey);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const promise = task().finally(() => {
+    inFlightLocks.delete(lockKey);
+  });
+
+  inFlightLocks.set(lockKey, promise);
+  return promise;
+}
+
+export function isLockActive(lockKey: string): boolean {
+  return inFlightLocks.has(lockKey);
+}
+
+export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  query?: Record<string, string | number | boolean | null | undefined>;
+  timeoutMs?: number;
+  /** Skip Authorization header (for public endpoints such as /api/recruitment/public/*). */
+  skipAuth?: boolean;
+  /** Optional in-flight lock key to deduplicate concurrent identical requests. */
+  lockKey?: string;
+  /** Optional Idempotency-Key header for safe retries / duplicate click protection. */
+  idempotencyKey?: string;
+  /** Marks critical mutations (clock_in / clock_out / mutation) that must be blocked when offline. */
+  criticalOperation?: CriticalOperation;
+  /** Override offline blocking (default: blocks all non-GET mutations when offline). */
+  allowOffline?: boolean;
+  /** Override timezone header for this specific request. */
+  timezone?: string;
+}
+
+function buildUrl(
+  path: string,
+  query?: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const base = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '');
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const fullPath = cleanPath.startsWith(base) ? cleanPath : `${base}${cleanPath}`;
+
+  if (!query) return fullPath;
+
+  const params = new URLSearchParams();
+  for (const [key, val] of Object.entries(query)) {
+    if (val !== undefined && val !== null && val !== '') {
+      params.set(key, String(val));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${fullPath}?${qs}` : fullPath;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function resolveOfflineMessage(op?: CriticalOperation): string {
+  if (op === 'clock_in' || op === 'clock_out') {
+    return 'Absensi tidak dapat dilakukan saat offline. Pastikan perangkat terhubung ke internet lalu coba lagi.';
+  }
+  return 'Koneksi internet terputus. Permintaan ini tidak dapat diproses saat offline.';
+}
+
+function resolveRpcOrApiMessage(code: string, fallback: string): string {
+  if (code in RPC_ERROR_MESSAGES) {
+    return RPC_ERROR_MESSAGES[code as RpcErrorCode];
+  }
+  return fallback;
+}
+
+async function executeFetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const externalSignal = init.signal;
+
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      ctrl.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+async function performRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {},
+  hasRetriedUnauthorized = false,
+): Promise<ApiSuccess<T>> {
+  const method = (options.method ?? 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const offline =
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    getConnectionStatus() === 'offline';
+
+  if (!isGet && !options.allowOffline && offline) {
+    throw new ApiClientError(resolveOfflineMessage(options.criticalOperation), {
+      status: 0,
+      code: 'OFFLINE_BLOCKED',
+    });
+  }
+
+  const url = buildUrl(path, options.query);
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  const headers = new Headers(options.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+  headers.set('X-Request-Locale', env.NEXT_PUBLIC_DEFAULT_LOCALE);
+  headers.set('X-Request-Timezone', options.timezone ?? clientConfig.getTimezone());
+
+  if (options.idempotencyKey) {
+    headers.set('Idempotency-Key', options.idempotencyKey);
+  }
+
+  if (!options.skipAuth) {
+    const token = clientConfig.getAccessToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
+
+  let requestBody: BodyInit | undefined;
+  if (options.body !== undefined) {
+    if (
+      options.body instanceof FormData ||
+      options.body instanceof Blob ||
+      typeof options.body === 'string'
+    ) {
+      requestBody = options.body;
+    } else {
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      requestBody = JSON.stringify(options.body);
+    }
+  }
+
+  const fetchInit: RequestInit = {
+    method,
+    headers,
+    body: requestBody,
+    signal: options.signal,
+    cache: isGet ? 'no-store' : undefined,
+  };
+
+  const maxAttempts = isGet ? 1 + APP_CONSTANTS.API_GET_MAX_RETRIES : 1;
+  let lastNetworkError: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await executeFetchWithTimeout(url, fetchInit, timeoutMs);
+
+      if (response.status === 401 && !options.skipAuth && !hasRetriedUnauthorized && clientConfig.onUnauthorized) {
+        const refreshedToken = await clientConfig.onUnauthorized();
+        if (refreshedToken) {
+          return performRequest<T>(path, options, true);
+        }
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      const isJson = contentType.includes('application/json');
+      const payload: unknown = isJson ? await response.json().catch(() => null) : await response.text().catch(() => '');
+
+      if (!response.ok) {
+        if (
+          typeof payload === 'object' &&
+          payload !== null &&
+          'success' in payload &&
+          (payload as { success?: unknown }).success === false &&
+          'error_code' in payload
+        ) {
+          const v2Err = payload as { error_code: string; message?: string; errors?: Record<string, string> };
+          throw new ApiClientError(resolveRpcOrApiMessage(v2Err.error_code, v2Err.message ?? 'Permintaan gagal'), {
+            status: response.status,
+            code: v2Err.error_code,
+            details: v2Err.errors,
+          });
+        }
+
+        if (isApiError(payload)) {
+          throw new ApiClientError(resolveRpcOrApiMessage(payload.error.code, payload.error.message), {
+            status: response.status,
+            code: payload.error.code,
+            details: payload.error.details,
+          });
+        }
+
+        const fallbackMsg =
+          typeof payload === 'object' && payload !== null && 'message' in payload
+            ? String((payload as { message: unknown }).message)
+            : `Permintaan gagal (HTTP ${response.status})`;
+
+        throw new ApiClientError(fallbackMsg, {
+          status: response.status,
+          code: response.status === 401 ? 'UNAUTHORIZED' : 'HTTP_ERROR',
+          details: payload,
+        });
+      }
+
+      if (typeof payload === 'object' && payload !== null && 'success' in payload) {
+        const typed = payload as ApiSuccess<T>;
+        return typed;
+      }
+
+      return { success: true, data: payload as T };
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        throw err;
+      }
+
+      if (options.signal?.aborted) {
+        throw new ApiClientError('Permintaan dibatalkan.', { status: 0, code: 'ABORTED' });
+      }
+
+      lastNetworkError = err;
+      const canRetry = isGet && attempt < maxAttempts - 1;
+      if (canRetry) {
+        const backoffMs = 400 * Math.pow(2, attempt);
+        await sleep(backoffMs);
+        continue;
+      }
+    }
+  }
+
+  const isTimeout = lastNetworkError instanceof DOMException && lastNetworkError.name === 'AbortError';
+  throw new ApiClientError(
+    isTimeout
+      ? 'Waktu tunggu koneksi ke server habis. Periksa koneksi internet Anda dan coba lagi.'
+      : 'Gagal terhubung ke server. Periksa koneksi internet Anda dan coba lagi.',
+    {
+      status: 0,
+      code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+      details: lastNetworkError,
+    },
+  );
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const exec = async () => {
+    const res = await performRequest<T>(path, options);
+    return res.data;
+  };
+
+  if (options.lockKey) {
+    return withInFlightLock(options.lockKey, exec);
+  }
+  return exec();
+}
+
+export async function apiRequestWithMeta<T>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<{ data: T; meta?: PaginationMeta }> {
+  const exec = async () => {
+    const res = await performRequest<T>(path, options);
+    return { data: res.data, meta: res.meta };
+  };
+
+  if (options.lockKey) {
+    return withInFlightLock(options.lockKey, exec);
+  }
+  return exec();
+}
+
+export const apiClient = {
+  get: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequest<T>(path, { ...options, method: 'GET' }),
+
+  getPaginated: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequestWithMeta<T>(path, { ...options, method: 'GET' }),
+
+  post: <T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequest<T>(path, { ...options, method: 'POST', body }),
+
+  patch: <T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequest<T>(path, { ...options, method: 'PATCH', body }),
+
+  put: <T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequest<T>(path, { ...options, method: 'PUT', body }),
+
+  del: <T>(path: string, options?: Omit<ApiRequestOptions, 'method'>) =>
+    apiRequest<T>(path, { ...options, method: 'DELETE' }),
+};

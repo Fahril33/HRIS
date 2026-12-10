@@ -1,0 +1,200 @@
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Settings2, UserCheck, XCircle } from 'lucide-react';
+import { Badge, Button, Card, CardContent, Input, useToast } from '@/components/ui';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+
+interface RegistrationWindow {
+  is_open: boolean;
+  ends_at?: string | null;
+  require_hrd_approval: boolean;
+}
+
+interface PendingEmployee {
+  id: string;
+  nik?: string | null;
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  account_status?: string;
+  satker?: { id: string; code?: string; name: string } | null;
+  position?: { id: string; code?: string; name: string } | null;
+  created_at: string;
+}
+
+export function RegistrationVerifyTabPanel() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+
+  const { data: regWindow } = useQuery({
+    queryKey: ['settings', 'registration'],
+    queryFn: () => apiClient.get<RegistrationWindow>('/settings/registration'),
+  });
+
+  const [isOpen, setIsOpen] = useState(true);
+  const [endsAt, setEndsAt] = useState('');
+  const [requireApproval, setRequireApproval] = useState(true);
+
+  useEffect(() => {
+    if (regWindow) {
+      setIsOpen(regWindow.is_open);
+      setEndsAt(regWindow.ends_at ? regWindow.ends_at.slice(0, 16) : '');
+      setRequireApproval(regWindow.require_hrd_approval);
+    }
+  }, [regWindow]);
+
+  const saveWindowMutation = useMutation({
+    mutationFn: () =>
+      apiClient.put<RegistrationWindow>('/settings/registration', {
+        is_open: isOpen,
+        ends_at: endsAt ? new Date(endsAt).toISOString() : null,
+        require_hrd_approval: requireApproval,
+      }),
+    onSuccess: () => {
+      toast.success('Pengaturan jendela registrasi disimpan');
+      void queryClient.invalidateQueries({ queryKey: ['settings', 'registration'] });
+    },
+    onError: (err) => {
+      toast.error('Gagal menyimpan pengaturan', err instanceof ApiClientError ? err.message : 'Terjadi kesalahan.');
+    },
+  });
+
+  const { data: pendingRes, isLoading } = useQuery({
+    queryKey: ['employees', 'pending-approval-list'],
+    queryFn: () =>
+      apiClient.getPaginated<PendingEmployee[]>('/employees', {
+        query: { account_status: 'PENDING_APPROVAL', limit: 50 },
+      }),
+  });
+  const pendingList = pendingRes?.data ?? [];
+
+  const verifyMutation = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'APPROVE' | 'REJECT' }) =>
+      apiClient.patch(`/employees/${id}/verify`, {
+        action,
+        is_location_locked: true,
+        is_shift_locked: true,
+      }),
+    onSuccess: (_data, vars) => {
+      toast.success(vars.action === 'APPROVE' ? 'Pendaftar disetujui' : 'Pendaftar ditolak');
+      void queryClient.invalidateQueries({ queryKey: ['employees'] });
+    },
+    onError: (err) => {
+      toast.error('Verifikasi gagal', err instanceof ApiClientError ? err.message : 'Terjadi kesalahan.');
+    },
+  });
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardContent className="p-5 flex flex-col gap-4">
+          <div className="flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-accent" />
+            <h2 className="font-title text-title-md text-on-surface-card">Pengaturan Jendela Registrasi Mandiri</h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface">
+              <input type="checkbox" checked={isOpen} onChange={(e) => setIsOpen(e.target.checked)} />
+              Buka Pendaftaran Mandiri (`/register`)
+            </label>
+            <Input
+              label="Batas Akhir (Opsional)"
+              type="datetime-local"
+              value={endsAt}
+              onChange={(e) => setEndsAt(e.target.value)}
+            />
+            <div className="flex items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={requireApproval}
+                  onChange={(e) => setRequireApproval(e.target.checked)}
+                />
+                Wajib Verifikasi HRD
+              </label>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={saveWindowMutation.isPending}
+                onClick={() => saveWindowMutation.mutate()}
+              >
+                Simpan
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-accent" />
+              <h2 className="font-title text-title-md text-on-surface-card">Antrean Verifikasi Pendaftar</h2>
+            </div>
+            <Badge variant={pendingList.length > 0 ? 'warning' : 'muted'}>
+              {pendingList.length} Menunggu
+            </Badge>
+          </div>
+
+          {isLoading ? (
+            <div className="h-24 rounded bg-surface-muted animate-pulse" />
+          ) : pendingList.length === 0 ? (
+            <p className="font-body text-body-sm text-outline py-6 text-center">
+              Tidak ada pendaftar yang menunggu verifikasi.
+            </p>
+          ) : (
+            <div className="flex flex-col divide-y divide-border">
+              {pendingList.map((emp) => (
+                <div key={emp.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-label text-label-md text-on-surface">{emp.full_name}</span>
+                      {emp.nik && (
+                        <span className="font-mono text-mono-sm text-outline bg-surface-muted px-1.5 py-0.5 rounded">
+                          NIK: {emp.nik}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      {emp.email}
+                      {emp.phone ? ` • ${emp.phone}` : ''}
+                    </span>
+                    <span className="font-body text-body-sm text-outline">
+                      {emp.satker ? `${emp.satker.code ? `${emp.satker.code} — ` : ''}${emp.satker.name}` : 'Satker belum dipilih'}
+                      {emp.position?.name ? ` • ${emp.position.name}` : ''}
+                      {emp.created_at ? ` • Daftar: ${new Date(emp.created_at).toLocaleDateString('id-ID')}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<CheckCircle2 className="w-4 h-4" />}
+                      disabled={verifyMutation.isPending}
+                      loading={verifyMutation.isPending && verifyMutation.variables?.id === emp.id && verifyMutation.variables?.action === 'APPROVE'}
+                      onClick={() => verifyMutation.mutate({ id: emp.id, action: 'APPROVE' })}
+                    >
+                      Setujui
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      leftIcon={<XCircle className="w-4 h-4" />}
+                      disabled={verifyMutation.isPending}
+                      loading={verifyMutation.isPending && verifyMutation.variables?.id === emp.id && verifyMutation.variables?.action === 'REJECT'}
+                      onClick={() => verifyMutation.mutate({ id: emp.id, action: 'REJECT' })}
+                    >
+                      Tolak
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

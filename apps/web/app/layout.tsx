@@ -1,0 +1,26 @@
+import type { Metadata, Viewport } from 'next';
+import '../src/index.css';
+
+export const metadata: Metadata = {
+  title: 'Yudha Nusantara HRIS',
+  description: 'Sistem Kehadiran & HRIS Multi-Satker Yudha Nusantara',
+  manifest: '/manifest.webmanifest',
+  icons: {
+    icon: '/assets/LOGO HRIS.png',
+    apple: '/assets/LOGO HRIS.png',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#FFFFFF',
+  width: 'device-width',
+  initialScale: 1,
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="id">
+      <body>{children}</body>
+    </html>
+  );
+}

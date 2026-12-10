@@ -1,0 +1,503 @@
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  ChevronRight,
+  Globe,
+  Lock,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import { REGION_TIMEZONE_ABBR, USER_ROLE_LABELS } from '@hris/shared';
+import { cn } from '@/lib/cn';
+import { useAuth } from '@/core/auth/AuthContext';
+import { apiClient } from '@/core/connection/apiClient';
+import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
+import { useConnection } from '@/core/connection/ConnectionProvider';
+import { ModuleLoader, YnLogo } from '@/components/ui';
+import {
+  ADMIN_NAV_ITEMS,
+  NAV_GROUP_LABELS,
+  NAV_GROUP_ORDER,
+  type AdminNavItem,
+  type NavGroupId,
+} from './adminNavConfig';
+
+export { ADMIN_NAV_ITEMS };
+
+const SIDEBAR_COLLAPSED_KEY = 'absensipro.sidebar.collapsed';
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function BrandLogo({ compact = false }: { compact?: boolean }) {
+  return <YnLogo variant={compact ? 'icon' : 'full'} size={compact ? 'md' : 'lg'} />;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  const second = parts[1];
+  if (!first) return 'AD';
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
+}
+
+export function AdminDesktopShell() {
+  const { user, logout, hasRole, isAuthenticated } = useAuth();
+  const { status: connectionStatus, latencyMs } = useConnection();
+  const { regionId, setRegionId, regions, activeRegion, activeTimezone, isRegionLocked } =
+    useRegionFilter();
+
+  const connectionRingClass =
+    connectionStatus === 'online'
+      ? 'ring-2 ring-[#1E7E5A]'
+      : connectionStatus === 'degraded'
+        ? 'ring-2 ring-[#B87A14]'
+        : 'ring-2 ring-[#D92638]';
+  const connectionTitle =
+    connectionStatus === 'online'
+      ? `Terhubung ke server${latencyMs ? ` (${latencyMs} ms)` : ''}`
+      : connectionStatus === 'degraded'
+        ? 'Koneksi ke server lambat'
+        : 'Perangkat sedang offline';
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [collapsed, setCollapsed] = useState<boolean>(() => readSidebarCollapsed());
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  const visibleNavItems = useMemo(
+    () => ADMIN_NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles)),
+    [hasRole],
+  );
+
+  const groupedNav = useMemo(() => {
+    return NAV_GROUP_ORDER.map((groupId) => ({
+      id: groupId,
+      label: NAV_GROUP_LABELS[groupId],
+      items: visibleNavItems.filter((item) => item.group === groupId),
+    })).filter((g) => g.items.length > 0);
+  }, [visibleNavItems]);
+
+  const currentNav =
+    visibleNavItems.find((item) => location.pathname.startsWith(item.to)) ??
+    visibleNavItems[0] ??
+    ADMIN_NAV_ITEMS[0]!;
+
+  // Pending ESS count badge in sidebar matching Stitch D1/D2
+  const { data: pendingEssMeta } = useQuery({
+    queryKey: ['ess', 'pending-nav-count', regionId],
+    queryFn: async () => {
+      const res = await apiClient.getPaginated<unknown[]>('/ess', {
+        query: { status: 'pending', region_id: regionId ?? undefined, page: 1, page_size: 1 },
+      });
+      return res.meta?.total ?? 0;
+    },
+    enabled: false,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const pendingEssCount = pendingEssMeta ?? 0;
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [userMenuOpen]);
+
+  const buildNavTarget = (to: string) => {
+    if (!regionId) return to;
+    return `${to}?region_id=${encodeURIComponent(regionId)}`;
+  };
+
+  const handleLogout = async () => {
+    setUserMenuOpen(false);
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  const renderSidebarContent = (isCompact: boolean, isMobileDrawer = false) => (
+    <div className="flex flex-col h-full min-h-0 bg-surface-card text-on-surface">
+      {/* Brand Bar (64px fixed height to align flush with top workspace header) */}
+      <div
+        className={cn(
+          'h-16 shrink-0 flex items-center border-b border-border',
+          isCompact ? 'px-2 justify-center' : 'px-4 justify-between gap-2',
+        )}
+      >
+        <Link
+          to={buildNavTarget('/admin/dashboard')}
+          className="flex items-center min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+        >
+          <BrandLogo compact={isCompact} />
+        </Link>
+
+        {isMobileDrawer ? (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Tutup menu"
+            className="p-1.5 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-muted transition-colors duration-state-change"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : (
+          !isCompact && (
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-label="Perkecil sidebar"
+              title="Perkecil sidebar"
+              className="hidden lg:inline-flex p-1.5 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-muted transition-colors duration-state-change shrink-0"
+            >
+              <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )
+        )}
+      </div>
+
+      {/* Scrollable Navigation Groups */}
+      <nav
+        aria-label="Menu Admin HRIS"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 flex flex-col gap-4"
+      >
+        {groupedNav.map((group, groupIdx) => (
+          <div
+            key={group.id}
+            className={cn(
+              'flex flex-col gap-1',
+              isCompact && groupIdx > 0 && 'pt-2 border-t border-border',
+            )}
+          >
+            {!isCompact && (
+              <span className="px-3 pb-1 font-label text-label-sm uppercase tracking-wider text-outline select-none">
+                {group.label}
+              </span>
+            )}
+            {group.items.map(({ to, shortLabel, label, icon: Icon, disabled, disabledReason }) => {
+              if (disabled) {
+                return (
+                  <div
+                    key={to}
+                    aria-disabled="true"
+                    title={disabledReason ?? `${label} belum tersedia di API`}
+                    className={cn(
+                      'relative flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md text-[#8A96A8] cursor-not-allowed select-none',
+                      isCompact && 'justify-center px-2',
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    {!isCompact && (
+                      <>
+                        <span className="flex-1 truncate">{shortLabel}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#EDF2F8] text-[#8A96A8] font-label text-[10px]">
+                          Segera
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              }
+              const showEssBadge = to === '/admin/ess' && pendingEssCount > 0;
+              return (
+                <NavLink
+                  key={to}
+                  to={buildNavTarget(to)}
+                  title={isCompact ? label : undefined}
+                  aria-label={isCompact ? label : undefined}
+                  className={({ isActive }) =>
+                    cn(
+                      'relative flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md transition-colors duration-state-change ease-state-change',
+                      isCompact && 'justify-center px-2',
+                      isActive
+                        ? 'bg-[#0022B8] text-white shadow-sm'
+                        : 'text-[#5B677A] hover:bg-[#EDF2F8] hover:text-[#162032]',
+                    )
+                  }
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  {!isCompact && (
+                    <span className="flex-1 truncate">{shortLabel}</span>
+                  )}
+                  {showEssBadge &&
+                    (isCompact ? (
+                      <span
+                        className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-warning"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span className="inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-full bg-accent-bg text-brand-yn-blue font-label text-label-sm tabular-nums">
+                        {pendingEssCount > 99 ? '99+' : pendingEssCount}
+                      </span>
+                    ))}
+                </NavLink>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* Pinned Bottom User Profile Card + Account Menu */}
+      <div className="relative shrink-0 border-t border-border bg-surface-card" ref={userMenuRef}>
+        {userMenuOpen && (
+          <div
+            role="menu"
+            className="absolute bottom-full left-2 right-2 mb-2 bg-surface-card border border-border rounded-md shadow-lg py-1.5 z-50"
+          >
+            <div className="px-3.5 py-2 border-b border-border">
+              <p className="font-label text-label-md text-on-surface truncate">
+                {user?.full_name}
+              </p>
+              <p className="font-mono text-mono-sm text-outline truncate mt-0.5">
+                {user?.email ?? user?.employee_code}
+              </p>
+            </div>
+            <Link
+              to="/m/absen"
+              role="menuitem"
+              onClick={() => {
+                setUserMenuOpen(false);
+                setMobileOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3.5 py-2 font-label text-label-md text-on-surface hover:bg-surface-muted transition-colors duration-state-change"
+            >
+              <Smartphone className="w-4 h-4 text-outline shrink-0" aria-hidden="true" />
+              <span className="truncate">Mode Absensi Mobile</span>
+            </Link>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleLogout()}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 font-label text-label-md text-on-error-bg hover:bg-error-bg transition-colors duration-state-change"
+            >
+              <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setUserMenuOpen((prev) => !prev)}
+          aria-expanded={userMenuOpen}
+          aria-haspopup="menu"
+          title={connectionTitle}
+          className={cn(
+            'w-full p-3 flex items-center gap-3 hover:bg-surface-muted transition-colors duration-state-change text-left',
+            isCompact && 'justify-center px-2',
+          )}
+        >
+          <span
+            className={cn(
+              'w-9 h-9 rounded-full bg-[#EBF0FF] text-[#0022B8] flex items-center justify-center font-label text-label-md shrink-0',
+              connectionRingClass,
+            )}
+          >
+            {getInitials(user?.full_name ?? 'Admin')}
+          </span>
+          {!isCompact && (
+            <>
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="font-label text-label-md text-on-surface truncate">
+                  {user?.full_name ?? 'Admin HRIS'}
+                </span>
+                <span className="font-body text-body-sm text-on-surface-muted truncate">
+                  {user ? USER_ROLE_LABELS[user.role] : 'Administrator'}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  'w-4 h-4 text-outline shrink-0 transition-transform',
+                  userMenuOpen && 'rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-surface-admin overflow-x-clip">
+      {/* Sticky Full-Height Desktop Sidebar (#FFFFFF surface for crisp full logo without border/background box) */}
+      <aside
+        className={cn(
+          'hidden lg:flex lg:sticky lg:top-0 lg:h-screen shrink-0 bg-surface-card text-on-surface flex-col border-r border-border transition-[width] duration-surface-enter ease-surface-enter z-40',
+          collapsed ? 'w-[72px]' : 'w-64',
+        )}
+      >
+        {renderSidebarContent(collapsed, false)}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-primary/50 backdrop-blur-[1px]"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative w-64 max-w-[85vw] h-full bg-surface-card text-on-surface border-r border-border flex flex-col z-10 shadow-xl">
+            {renderSidebarContent(false, true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Sticky Banner + Top Header Container */}
+        <div className="sticky top-0 z-30 shrink-0">
+          <ConnectionBanner />
+
+          <header className="min-h-16 bg-surface-card border-b border-border px-4 lg:px-6 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {/* Mobile drawer trigger + YN monogram on pure white top bar */}
+              <button
+                type="button"
+                onClick={() => setMobileOpen(true)}
+                aria-label="Buka navigasi admin"
+                className="lg:hidden p-2 rounded border border-border text-on-surface hover:bg-surface-muted shrink-0"
+              >
+                <Menu className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <YnLogo variant="icon" size="sm" className="lg:hidden" />
+
+              {/* Desktop expand/collapse trigger always accessible in header when collapsed */}
+              {collapsed && (
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label="Perluas sidebar"
+                  title="Perluas sidebar"
+                  className="hidden lg:inline-flex p-2 rounded border border-border text-on-surface hover:bg-surface-muted shrink-0 transition-colors duration-state-change"
+                >
+                  <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
+              <div className="flex flex-col min-w-0">
+                <nav
+                  aria-label="Breadcrumb"
+                  className="flex items-center gap-1.5 text-outline font-label text-label-sm"
+                >
+                  <span className="shrink-0">Admin HRIS</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="text-on-surface-muted truncate">{currentNav.label}</span>
+                </nav>
+                <h1 className="font-headline text-headline-lg-mobile lg:text-[22px] lg:leading-[28px] text-on-surface truncate">
+                  {currentNav.label}
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+              {/* Persistent Global Region Filter (?region_id=) */}
+              <div className="flex items-center">
+                {isRegionLocked ? (
+                  <div
+                    title="HRD / Admin Satker terkunci ke Satker tugasnya"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-surface-muted border border-border text-on-surface font-label text-label-md"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-outline shrink-0" aria-hidden="true" />
+                    <span className="max-w-[160px] truncate">
+                      {activeRegion ? activeRegion.name : 'Satker Terkunci'}
+                    </span>
+                    <span className="text-outline font-mono text-mono-sm">
+                      ({REGION_TIMEZONE_ABBR[activeTimezone]})
+                    </span>
+                  </div>
+                ) : (
+                  <label className="relative inline-flex items-center">
+                    <Globe
+                      className="w-4 h-4 text-outline pointer-events-none absolute left-3"
+                      aria-hidden="true"
+                    />
+                    <select
+                      aria-label="Filter Satker global"
+                      value={regionId ?? ''}
+                      onChange={(e) => setRegionId(e.target.value || null)}
+                      className="appearance-none rounded border border-border bg-surface-card pl-9 pr-8 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 max-w-[220px]"
+                    >
+                      <option value="">
+                        Semua Satker{regions.length > 0 ? ` (${regions.length})` : ''}
+                      </option>
+                      {regions.map((region) => (
+                        <option key={region.id} value={region.id}>
+                          {region.name} ({REGION_TIMEZONE_ABBR[region.timezone]})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-4 h-4 text-outline pointer-events-none absolute right-2.5"
+                      aria-hidden="true"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+          </header>
+        </div>
+
+        {/* Centered Main Content Workspace */}
+        <main className="flex-1 min-w-0 p-4 lg:p-6 flex flex-col">
+          <div className="w-full max-w-[1600px] mx-auto flex-1 min-w-0 flex flex-col gap-5 lg:gap-6">
+            <Suspense fallback={<ModuleLoader className="min-h-[280px]" />}>
+              <Outlet />
+            </Suspense>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

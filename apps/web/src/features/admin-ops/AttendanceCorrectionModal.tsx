@@ -1,0 +1,248 @@
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  ATTENDANCE_STATUSES,
+  ATTENDANCE_STATUS_LABELS,
+  AttendanceCorrectionSchema,
+  DEFAULT_TIMEZONE,
+  type AttendanceCorrection,
+  type Region,
+} from '@hris/shared';
+import { Button, Input, Modal, Select, Textarea, useToast } from '@/components/ui';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { formatTimeInputValue } from './format';
+import type { AttendanceWithRelations, EmployeeWithRelations } from './types';
+
+export interface AttendanceCorrectionModalProps {
+  open: boolean;
+  attendance: AttendanceWithRelations | null;
+  defaultDate?: string;
+  defaultEmployeeId?: string;
+  employees: EmployeeWithRelations[];
+  regionsMap: Map<string, Region>;
+  onClose: () => void;
+  onSuccess?: () => void;
+}
+
+interface FormValues {
+  employee_id: string;
+  attendance_date: string;
+  clock_in_time: string;
+  clock_out_time: string;
+  clock_out_next_day: boolean;
+  status: (typeof ATTENDANCE_STATUSES)[number];
+  notes: string;
+}
+
+export function AttendanceCorrectionModal({
+  open,
+  attendance,
+  defaultDate,
+  defaultEmployeeId,
+  employees,
+  regionsMap,
+  onClose,
+  onSuccess,
+}: AttendanceCorrectionModalProps) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<FormValues>({
+    defaultValues: {
+      employee_id: '',
+      attendance_date: defaultDate ?? new Date().toISOString().slice(0, 10),
+      clock_in_time: '',
+      clock_out_time: '',
+      clock_out_next_day: false,
+      status: 'present',
+      notes: '',
+    },
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    if (attendance) {
+      const tz = regionsMap.get(attendance.region_id)?.timezone ?? DEFAULT_TIMEZONE;
+      reset({
+        employee_id: attendance.employee_id,
+        attendance_date: attendance.attendance_date,
+        clock_in_time: formatTimeInputValue(attendance.clock_in_at, tz),
+        clock_out_time: formatTimeInputValue(attendance.clock_out_at, tz),
+        clock_out_next_day: false,
+        status: attendance.status,
+        notes: attendance.notes ?? '',
+      });
+    } else {
+      reset({
+        employee_id: defaultEmployeeId ?? employees[0]?.id ?? '',
+        attendance_date: defaultDate ?? new Date().toISOString().slice(0, 10),
+        clock_in_time: '08:00',
+        clock_out_time: '17:00',
+        clock_out_next_day: false,
+        status: 'present',
+        notes: '',
+      });
+    }
+  }, [open, attendance, defaultDate, defaultEmployeeId, employees, regionsMap, reset]);
+
+  const mutation = useMutation({
+    mutationFn: async (values: FormValues) => {
+      const payload: AttendanceCorrection = AttendanceCorrectionSchema.parse({
+        attendance_id: attendance?.id,
+        employee_id: values.employee_id,
+        attendance_date: values.attendance_date,
+        clock_in_time: values.clock_in_time ? values.clock_in_time : null,
+        clock_out_time: values.clock_out_time ? values.clock_out_time : null,
+        clock_out_next_day: values.clock_out_next_day,
+        status: values.status,
+        notes: values.notes,
+      });
+
+      return apiClient.post<AttendanceWithRelations>('/attendances/corrections', payload, {
+        criticalOperation: 'mutation',
+      });
+    },
+    onSuccess: () => {
+      toast.success('Koreksi absensi disimpan', 'Perubahan tercatat di audit log.');
+      void queryClient.invalidateQueries({ queryKey: ['attendances'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-kpi'] });
+      onSuccess?.();
+      onClose();
+    },
+    onError: (err) => {
+      const message =
+        err instanceof ApiClientError ? err.message : 'Gagal menyimpan koreksi absensi';
+      toast.error('Koreksi gagal', message);
+    },
+  });
+
+  const onSubmit = handleSubmit((values) => {
+    const validated = AttendanceCorrectionSchema.safeParse({
+      attendance_id: attendance?.id,
+      employee_id: values.employee_id,
+      attendance_date: values.attendance_date,
+      clock_in_time: values.clock_in_time ? values.clock_in_time : null,
+      clock_out_time: values.clock_out_time ? values.clock_out_time : null,
+      clock_out_next_day: values.clock_out_next_day,
+      status: values.status,
+      notes: values.notes,
+    });
+
+    if (!validated.success) {
+      toast.error('Validasi gagal', validated.error.issues[0]?.message ?? 'Periksa isian form.');
+      return;
+    }
+
+    mutation.mutate(values);
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="md"
+      title={attendance ? 'Koreksi Data Absensi' : 'Tambah Koreksi Absensi Manual'}
+      description="Setiap koreksi manual disimpan dengan stempel waktu wilayah dan dicatat di Audit Log."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>
+            Batal
+          </Button>
+          <Button type="submit" form="attendance-correction-form" loading={mutation.isPending}>
+            Simpan Koreksi
+          </Button>
+        </>
+      }
+    >
+      <form id="attendance-correction-form" onSubmit={onSubmit} className="flex flex-col gap-4">
+        {attendance ? (
+          <div className="p-3 rounded border border-border bg-surface">
+            <p className="font-label text-label-md text-on-surface">
+              {attendance.employee?.full_name ?? 'Karyawan'}
+            </p>
+            <p className="font-mono text-mono-sm text-outline">
+              NIK: {attendance.employee?.employee_code ?? '-'}
+            </p>
+            <input type="hidden" {...register('employee_id')} />
+          </div>
+        ) : (
+          <Select
+            label="Karyawan"
+            required
+            {...register('employee_id', { required: 'Pilih karyawan' })}
+            error={errors.employee_id?.message}
+            options={employees.map((e) => ({
+              value: e.id,
+              label: `${e.employee_code} — ${e.full_name}`,
+            }))}
+          />
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label="Tanggal Absensi"
+            type="date"
+            required
+            readOnly={Boolean(attendance)}
+            {...register('attendance_date', { required: 'Tanggal wajib diisi' })}
+            error={errors.attendance_date?.message}
+          />
+
+          <Select
+            label="Status Kehadiran"
+            required
+            {...register('status')}
+            options={ATTENDANCE_STATUSES.map((st) => ({
+              value: st,
+              label: ATTENDANCE_STATUS_LABELS[st],
+            }))}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label="Jam Masuk (Lokal Wilayah)"
+            type="time"
+            hint="Kosongkan jika tidak ada absen masuk"
+            {...register('clock_in_time')}
+          />
+
+          <Input
+            label="Jam Pulang (Lokal Wilayah)"
+            type="time"
+            hint="Kosongkan jika belum/tidak absen pulang"
+            {...register('clock_out_time')}
+          />
+        </div>
+
+        <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface cursor-pointer">
+          <input
+            type="checkbox"
+            className="rounded border-border text-accent focus:ring-accent"
+            {...register('clock_out_next_day')}
+          />
+          <span>Jam pulang di hari berikutnya (shift lintas hari / overnight)</span>
+        </label>
+
+        <Textarea
+          label="Catatan Koreksi"
+          required
+          rows={3}
+          placeholder="Contoh: Lupa absen pulang karena kendala sinyal di area basement, diverifikasi supervisor."
+          hint="Wajib minimal 5 karakter untuk keperluan audit."
+          {...register('notes', {
+            required: 'Catatan koreksi wajib diisi',
+            minLength: { value: 5, message: 'Catatan koreksi minimal 5 karakter' },
+          })}
+          error={errors.notes?.message}
+        />
+      </form>
+    </Modal>
+  );
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.next/
+out/
+dev-dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+supabase/.temp/
+supabase/.branches/

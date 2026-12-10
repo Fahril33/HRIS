@@ -1,0 +1,28 @@
+{
+  "name": "hris-outsourcing",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.6.0",
+  "description": "Absensi Online & HRIS Multi-Wilayah (Outsourcing)",
+  "engines": {
+    "node": ">=20.10"
+  },
+  "scripts": {
+    "build:shared": "pnpm --filter @hris/shared build",
+    "build": "pnpm build:shared && pnpm --filter @hris/api build && pnpm --filter @hris/web build",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "test": "pnpm build:shared && pnpm --filter @hris/shared test && pnpm --filter @hris/api test && pnpm --filter @hris/web test",
+    "test:all": "pnpm test && pnpm db:validate",
+    "dev": "pnpm build:shared && pnpm -r --parallel --filter @hris/api --filter @hris/web --filter @hris/shared dev",
+    "dev:api": "pnpm --filter @hris/api dev",
+    "dev:web": "pnpm --filter @hris/web dev",
+    "format": "prettier --write .",
+    "db:validate": "bash supabase/tests/run-validation.sh",
+    "db:seed-mock": "./apps/api/node_modules/.bin/tsx --env-file=apps/api/.env supabase/seed-mock.ts"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "prettier": "^3.3.3",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,246 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>M3: Riwayat Absensi &amp; Estimasi Potongan — AbsensiPro</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F172A',
+        'on-primary': '#FFFFFF',
+        'primary-soft': '#1E293B',
+        'accent': '#2563EB',
+        'on-accent': '#FFFFFF',
+        'accent-bg': '#EFF6FF',
+        'on-accent-bg': '#1E40AF',
+        'surface': '#F8FAFC',
+        'on-surface': '#0F172A',
+        'surface-card': '#FFFFFF',
+        'on-surface-card': '#0F172A',
+        'surface-muted': '#F1F5F9',
+        'on-surface-muted': '#475569',
+        'border': '#E2E8F0',
+        'outline': '#64748B',
+        'success': '#10B981',
+        'on-success': '#052E16',
+        'success-bg': '#ECFDF5',
+        'on-success-bg': '#065F46',
+        'warning': '#F59E0B',
+        'on-warning': '#451A03',
+        'warning-bg': '#FFFBEB',
+        'on-warning-bg': '#92400E',
+        'error': '#EF4444',
+        'on-error': '#3C0909',
+        'error-bg': '#FEF2F2',
+        'on-error-bg': '#991B1B',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg-mobile': ['20px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] flex flex-col max-w-md mx-auto bg-surface" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Sticky Top App Bar (Shared Mobile AppShell) -->
+    <header class="sticky top-0 z-30 bg-primary text-on-primary px-4 py-3.5 flex items-center justify-between gap-3">
+      <div class="flex flex-col min-w-0">
+        <h1 class="font-title text-title-md text-on-primary" data-design-text-token="title-md">Halo, Budi Santoso</h1>
+        <p class="font-body text-body-sm text-on-primary/80 truncate" data-design-text-token="body-sm">Security • Bank Mandiri Cab. Makassar</p>
+      </div>
+      <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="shrink-0 inline-flex items-center px-2.5 py-1 rounded-full bg-primary-soft text-on-primary border border-on-primary/20 font-label text-label-md">
+        <span data-design-text-token="label-md">WITA</span>
+      </span>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 px-4 py-4 pb-24 flex flex-col gap-4">
+      <!-- Month Selector -->
+      <div class="flex items-center justify-between bg-surface-card border border-border rounded-full px-3 py-2 shadow-sm">
+        <button type="button" aria-label="Bulan sebelumnya" class="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted">
+          <i data-lucide="chevron-left" class="w-4 h-4" aria-hidden="true"></i>
+        </button>
+        <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">November 2026</span>
+        <button type="button" aria-label="Bulan berikutnya" class="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted">
+          <i data-lucide="chevron-right" class="w-4 h-4" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <!-- Summary Grid (2x2 compact cards) -->
+      <section aria-label="Ringkasan Kehadiran" class="grid grid-cols-2 gap-3 items-stretch">
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
+          <span class="font-body text-body-sm text-outline" data-design-text-token="body-sm">Hadir</span>
+          <span class="font-headline text-headline-lg-mobile text-on-success-bg tabular-nums" data-design-text-token="headline-lg-mobile">20</span>
+        </article>
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
+          <span class="font-body text-body-sm text-outline" data-design-text-token="body-sm">Terlambat</span>
+          <span class="font-headline text-headline-lg-mobile text-on-warning-bg tabular-nums" data-design-text-token="headline-lg-mobile">2 <span class="font-body text-body-sm text-outline">(18m)</span></span>
+        </article>
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
+          <span class="font-body text-body-sm text-outline" data-design-text-token="body-sm">Izin / Cuti</span>
+          <span class="font-headline text-headline-lg-mobile text-on-surface-card tabular-nums" data-design-text-token="headline-lg-mobile">1</span>
+        </article>
+        <article class="bg-warning-bg border border-warning/40 rounded-md p-3.5 shadow-sm flex flex-col justify-between gap-1">
+          <span class="font-body text-body-sm text-on-warning-bg" data-design-text-token="body-sm">Estimasi Potongan</span>
+          <span class="font-title text-title-lg text-on-error-bg tabular-nums" data-design-text-token="title-lg">Rp 50.000</span>
+        </article>
+      </section>
+
+      <!-- Daily Attendance List -->
+      <section aria-label="Daftar Absensi Harian" class="flex flex-col gap-2.5">
+        <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Log Kehadiran Harian</h2>
+
+        <!-- Row 1 -->
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD1MFcklq5kDgflhhVqh1BFIdJwKnaaqFECy3GhMUzy-2MHnKRvVlNBTzv3uxFKSekp9mxW4CFKPCrRH5590Caqkuew8-ekuzg12kEs5HFSTMfpx4ZaDDHni1-whV8Y4sJijn-LzzL0Msud0KbUxcWfyw0VYr6EDQWVpOxD2qM7e6rp_yiN7fzUHzipFsqatGrtgwbnwgKl1puf6volpnPPsYcLb7FCsVGAditiyVlfAjcUt0Yt" alt="Selfie Budi 30 Nov" class="w-10 h-10 rounded-full object-cover border border-border shrink-0">
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-on-surface-card" data-design-text-token="label-lg">Sen, 30 Nov</span>
+              <span class="font-body text-body-sm text-outline tabular-nums" data-design-text-token="body-sm">07:54 — 17:05</span>
+            </div>
+          </div>
+          <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-bg text-on-success-bg font-label text-label-md">
+            <span data-design-text-token="label-md">Hadir</span>
+          </span>
+        </article>
+
+        <!-- Row 2 -->
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD1MFcklq5kDgflhhVqh1BFIdJwKnaaqFECy3GhMUzy-2MHnKRvVlNBTzv3uxFKSekp9mxW4CFKPCrRH5590Caqkuew8-ekuzg12kEs5HFSTMfpx4ZaDDHni1-whV8Y4sJijn-LzzL0Msud0KbUxcWfyw0VYr6EDQWVpOxD2qM7e6rp_yiN7fzUHzipFsqatGrtgwbnwgKl1puf6volpnPPsYcLb7FCsVGAditiyVlfAjcUt0Yt" alt="Selfie Budi 29 Nov" class="w-10 h-10 rounded-full object-cover border border-border shrink-0">
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-on-surface-card" data-design-text-token="label-lg">Min, 29 Nov</span>
+              <span class="font-body text-body-sm text-outline tabular-nums" data-design-text-token="body-sm">08:12 — 17:02</span>
+            </div>
+          </div>
+          <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-bg text-on-warning-bg font-label text-label-md tabular-nums">
+            <span data-design-text-token="label-md">Terlambat 12m</span>
+          </span>
+        </article>
+
+        <!-- Row 3 -->
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-full bg-accent-bg text-on-accent-bg flex items-center justify-center shrink-0">
+              <i data-lucide="calendar-off" class="w-4 h-4" aria-hidden="true"></i>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-on-surface-card" data-design-text-token="label-lg">Sab, 28 Nov</span>
+              <span class="font-body text-body-sm text-outline" data-design-text-token="body-sm">Cuti Tahunan Disetujui</span>
+            </div>
+          </div>
+          <span class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full bg-accent-bg text-on-accent-bg font-label text-label-md">
+            <span data-design-text-token="label-md">Cuti</span>
+          </span>
+        </article>
+
+        <!-- Row 4 -->
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD1MFcklq5kDgflhhVqh1BFIdJwKnaaqFECy3GhMUzy-2MHnKRvVlNBTzv3uxFKSekp9mxW4CFKPCrRH5590Caqkuew8-ekuzg12kEs5HFSTMfpx4ZaDDHni1-whV8Y4sJijn-LzzL0Msud0KbUxcWfyw0VYr6EDQWVpOxD2qM7e6rp_yiN7fzUHzipFsqatGrtgwbnwgKl1puf6volpnPPsYcLb7FCsVGAditiyVlfAjcUt0Yt" alt="Selfie Budi 27 Nov" class="w-10 h-10 rounded-full object-cover border border-border shrink-0">
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-on-surface-card" data-design-text-token="label-lg">Jum, 27 Nov</span>
+              <span class="font-body text-body-sm text-outline tabular-nums" data-design-text-token="body-sm">07:50 — 17:10</span>
+            </div>
+          </div>
+          <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-bg text-on-success-bg font-label text-label-md">
+            <span data-design-text-token="label-md">Hadir</span>
+          </span>
+        </article>
+
+        <!-- Row 5 -->
+        <article class="bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD1MFcklq5kDgflhhVqh1BFIdJwKnaaqFECy3GhMUzy-2MHnKRvVlNBTzv3uxFKSekp9mxW4CFKPCrRH5590Caqkuew8-ekuzg12kEs5HFSTMfpx4ZaDDHni1-whV8Y4sJijn-LzzL0Msud0KbUxcWfyw0VYr6EDQWVpOxD2qM7e6rp_yiN7fzUHzipFsqatGrtgwbnwgKl1puf6volpnPPsYcLb7FCsVGAditiyVlfAjcUt0Yt" alt="Selfie Budi 26 Nov" class="w-10 h-10 rounded-full object-cover border border-border shrink-0">
+            <div class="flex flex-col min-w-0">
+              <span class="font-label text-label-lg text-on-surface-card" data-design-text-token="label-lg">Kam, 26 Nov</span>
+              <span class="font-body text-body-sm text-outline tabular-nums" data-design-text-token="body-sm">08:06 — 17:01</span>
+            </div>
+          </div>
+          <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-bg text-on-warning-bg font-label text-label-md tabular-nums">
+            <span data-design-text-token="label-md">Terlambat 6m</span>
+          </span>
+        </article>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar (4 tabs, Riwayat active) -->
+    <nav aria-label="Navigasi utama karyawan" class="fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-surface-card border-t border-border px-2 py-2 grid grid-cols-4">
+      <a href="#absen" class="flex flex-col items-center justify-center gap-1 py-1 text-outline hover:text-on-surface">
+        <i data-lucide="camera" class="w-5 h-5" aria-hidden="true"></i>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Absen</span>
+      </a>
+      <a href="#riwayat" aria-current="page" class="flex flex-col items-center justify-center gap-1 py-1 text-accent">
+        <i data-lucide="calendar-check" class="w-5 h-5" aria-hidden="true"></i>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Riwayat</span>
+      </a>
+      <a href="#ess" class="flex flex-col items-center justify-center gap-1 py-1 text-outline hover:text-on-surface">
+        <i data-lucide="file-text" class="w-5 h-5" aria-hidden="true"></i>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">ESS</span>
+      </a>
+      <a href="#profil" class="flex flex-col items-center justify-center gap-1 py-1 text-outline hover:text-on-surface">
+        <i data-lucide="user" class="w-5 h-5" aria-hidden="true"></i>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Profil</span>
+      </a>
+    </nav>
+  </div>
+
+
+</body></html>
