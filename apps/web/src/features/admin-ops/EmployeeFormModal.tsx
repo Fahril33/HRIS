@@ -261,7 +261,12 @@ export function EmployeeFormModal({
           <Button variant="secondary" onClick={onClose} disabled={saveMutation.isPending}>
             Batal
           </Button>
-          <Button type="submit" form="employee-form" loading={saveMutation.isPending}>
+          <Button
+            type="submit"
+            form="employee-form"
+            data-testid="modal-employee-save-btn"
+            loading={saveMutation.isPending}
+          >
             {employee ? 'Simpan Perubahan' : 'Daftarkan Karyawan'}
           </Button>
         </>

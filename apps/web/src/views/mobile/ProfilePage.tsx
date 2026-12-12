@@ -78,6 +78,7 @@ export function ProfilePage() {
   const [savingPassword, setSavingPassword] = useState(false);
 
   const [helpOpen, setHelpOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -194,7 +195,7 @@ export function ProfilePage() {
                 {isAccountActive ? 'Aktif' : profile?.account_status ?? 'Nonaktif'}
               </Badge>
             </div>
-            <span className="font-mono text-mono-sm text-outline tabular-nums">
+            <span data-testid="mobile-profil-identity" className="font-mono text-mono-sm text-outline tabular-nums">
               NIK / Kode: {formatEmployeeIdentityCode(profile ?? user, '-')}
             </span>
             <span className="font-body text-body-sm text-on-surface-muted truncate">
@@ -348,12 +349,41 @@ export function ProfilePage() {
       {/* Logout Button */}
       <button
         type="button"
-        onClick={() => void handleLogout()}
+        onClick={() => setLogoutConfirmOpen(true)}
         className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded bg-error-bg text-on-error-bg border border-error/20 font-label text-label-lg hover:opacity-95 transition-opacity duration-state-change"
       >
         <LogOut className="w-4 h-4" aria-hidden="true" />
         <span>Keluar dari Akun</span>
       </button>
+
+      {/* Logout Confirmation Modal */}
+      <Modal
+        open={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        title="Keluar dari Akun?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setLogoutConfirmOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setLogoutConfirmOpen(false);
+                void handleLogout();
+              }}
+            >
+              Ya, Keluar
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Anda perlu login kembali untuk melakukan absensi atau melihat riwayat kehadiran.
+        </p>
+      </Modal>
 
       {/* Edit Phone Modal */}
       <Modal

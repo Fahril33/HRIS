@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, CalendarDays, MapPin, Plus, Search, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarDays, MapPin, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
   APP_CONSTANTS,
   INDONESIA_TIMEZONES,
@@ -120,7 +120,7 @@ export function RegionsGeofencingPage() {
     queryKey: ['satkers', 'manage', regionId],
     queryFn: () =>
       apiClient.getPaginated<Satker[]>('/satkers', {
-        query: { limit: 200 },
+        query: { limit: 100 },
       }),
   });
   const satkers = useMemo(() => satkersRes?.data ?? [], [satkersRes?.data]);
@@ -297,6 +297,7 @@ export function RegionsGeofencingPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-wilayah-tab-geofencing"
             aria-selected={activeTab === 'geofencing'}
             onClick={() => setActiveTab('geofencing')}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -311,6 +312,7 @@ export function RegionsGeofencingPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-wilayah-tab-holidays"
             aria-selected={activeTab === 'holidays'}
             onClick={() => setActiveTab('holidays')}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -325,6 +327,7 @@ export function RegionsGeofencingPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-wilayah-tab-positions"
             aria-selected={activeTab === 'positions'}
             onClick={() => setActiveTab('positions')}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -668,6 +671,25 @@ export function RegionsGeofencingPage() {
 
               {isSuperAdmin && (
                 <div className="px-4 py-3 border-t border-border bg-[#F4F7FB]/60 flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="admin-wilayah-satker-reset-btn"
+                    leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      if (form.id) {
+                        const existing = satkers.find((s) => s.id === form.id);
+                        if (existing) {
+                          applySatkerToForm(existing);
+                          return;
+                        }
+                      }
+                      handleStartCreate();
+                    }}
+                  >
+                    Reset
+                  </Button>
                   <Button
                     type="submit"
                     variant="primary"

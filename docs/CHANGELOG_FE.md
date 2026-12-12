@@ -4,6 +4,18 @@ Seluruh perubahan tercatat sejak sinkronisasi dengan `hris-attendance-api` (Go b
 
 ---
 
+## [2026-12-12] — UX Mobile, Dialog Konfirmasi, Reset Form Satker, & Automation Suite
+
+### Changed & Added
+- **Mobile Shell (`src/layouts/EmployeeMobileShell.tsx`):** Menghapus topbar `<header>` pada tampilan mobile beserta query `/satkers` yang tidak terpakai; bottom nav, desktop nav, dan `ConnectionBanner` tetap dipertahankan.
+- **Form Satker (`src/views/admin/RegionsGeofencingPage.tsx`):** Menambahkan tombol **Reset** input form Satker dan menyelaraskan `limit: 100` pada query `/satkers`.
+- **Manajemen Shift (`src/features/admin-ops/ShiftsTabPanel.tsx`):** Menambahkan aksi **Nonaktifkan/Aktifkan** (`PUT /shifts/{id}`) serta tombol **Hapus** (`DELETE /shifts/{id}`) lengkap dengan dialog konfirmasi `<Modal>` dan peringatan apabila endpoint `DELETE /shifts/{id}` belum tersedia di API backend.
+- **Dialog Konfirmasi Aksi:** Menambahkan modal konfirmasi pada aksi **Setujui/Tolak** pendaftar (`RegistrationVerifyTabPanel.tsx`), **Keluar** di `AdminDesktopShell.tsx`, dan **Keluar** di `ProfilePage.tsx`.
+- **Absensi Mobile (`src/views/mobile/AttendanceHomePage.tsx`):** Menambahkan fallback GPS `enableHighAccuracy: false` saat `POSITION_UNAVAILABLE` (`CoreLocation kCLErrorLocationUnknown`), serta menampilkan banner penjelasan & tombol `Absen Belum Tersedia` ketika `can_clock_in` & `can_clock_out` bernilai `false`.
+- **Automation Testing & CI:** Menambahkan konfigurasi Vitest + RTL (`happy-dom`, `wave0-core.test.tsx`, `wave1-auth-components.test.tsx`), Playwright E2E per role (`e2e-auth-rbac`, `e2e-employee`, `e2e-hrd`, `e2e-super-admin`), atribut `data-testid`, update `apps/web/tsconfig.json`, `.gitignore` (`apps/web/e2e/.auth/`), serta `.github/workflows/ci.yml`.
+
+---
+
 ## [2026-12-11] — Sinkronisasi Penuh Tahap 1, Stabilitas Sesi, & UX
 
 ### Fixed

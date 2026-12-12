@@ -115,7 +115,7 @@ export function SelfieInspectionModal({
           : undefined
       }
       footer={
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" data-testid="modal-selfie-close-btn" onClick={onClose}>
           Tutup
         </Button>
       }

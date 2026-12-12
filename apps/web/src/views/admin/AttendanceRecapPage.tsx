@@ -537,6 +537,7 @@ export function AttendanceRecapPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-recap-tab-daily"
             aria-selected={viewMode === 'daily'}
             onClick={() => setViewMode('daily')}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -551,6 +552,7 @@ export function AttendanceRecapPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-recap-tab-monthly"
             aria-selected={viewMode === 'monthly'}
             onClick={() => setViewMode('monthly')}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -568,6 +570,7 @@ export function AttendanceRecapPage() {
           <Button
             variant="outline"
             size="md"
+            data-testid="admin-recap-correction-btn"
             leftIcon={<Plus className="w-4 h-4" />}
             onClick={() => {
               setCorrectionTarget(null);
@@ -581,6 +584,7 @@ export function AttendanceRecapPage() {
           <Button
             variant="secondary"
             size="md"
+            data-testid="admin-recap-export-excel-btn"
             loading={exportingType === 'excel'}
             leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
             onClick={() => void handleExport('excel')}
@@ -590,6 +594,7 @@ export function AttendanceRecapPage() {
           <Button
             variant="dark"
             size="md"
+            data-testid="admin-recap-export-pdf-btn"
             loading={exportingType === 'pdf'}
             leftIcon={<FileText className="w-4 h-4" />}
             onClick={() => void handleExport('pdf')}

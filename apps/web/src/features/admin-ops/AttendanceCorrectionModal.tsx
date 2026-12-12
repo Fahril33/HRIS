@@ -189,7 +189,12 @@ export function AttendanceCorrectionModal({
           <Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>
             Batal
           </Button>
-          <Button type="submit" form="attendance-correction-form" loading={mutation.isPending}>
+          <Button
+            type="submit"
+            form="attendance-correction-form"
+            data-testid="modal-correction-submit-btn"
+            loading={mutation.isPending}
+          >
             Simpan Koreksi
           </Button>
         </>

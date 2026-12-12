@@ -322,6 +322,7 @@ export function EmployeesShiftsPage() {
           <button
             type="button"
             role="tab"
+            data-testid="admin-employees-tab-list"
             aria-selected={activeTab === 'employees'}
             onClick={() => setActiveTab('employees')}
             className={`px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
@@ -336,6 +337,7 @@ export function EmployeesShiftsPage() {
             type="button"
             role="tab"
             aria-selected={activeTab === 'shifts'}
+            data-testid="admin-employees-tab-shifts"
             onClick={() => setActiveTab('shifts')}
             className={`px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
               activeTab === 'shifts'
@@ -349,6 +351,7 @@ export function EmployeesShiftsPage() {
             type="button"
             role="tab"
             aria-selected={activeTab === 'verification'}
+            data-testid="admin-employees-tab-verification"
             onClick={() => setActiveTab('verification')}
             className={`px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors inline-flex items-center gap-2 ${
               activeTab === 'verification'

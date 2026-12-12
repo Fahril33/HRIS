@@ -123,6 +123,7 @@ export function AttendanceHistoryPage() {
         <button
           type="button"
           aria-label="Bulan sebelumnya"
+          data-testid="mobile-riwayat-month-prev"
           onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, -1))}
           className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change"
         >
@@ -134,6 +135,7 @@ export function AttendanceHistoryPage() {
         <button
           type="button"
           aria-label="Bulan berikutnya"
+          data-testid="mobile-riwayat-month-next"
           onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, 1))}
           className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change"
         >
@@ -217,6 +219,7 @@ export function AttendanceHistoryPage() {
               <button
                 key={item.id}
                 type="button"
+                data-testid="mobile-riwayat-item"
                 onClick={() => setSelectedRecord(item)}
                 className="w-full text-left bg-surface-card border border-border rounded-md p-3.5 shadow-sm flex items-center justify-between gap-3 hover:border-accent/40 transition-colors duration-state-change"
               >

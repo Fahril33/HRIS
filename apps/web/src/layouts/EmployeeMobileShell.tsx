@@ -1,20 +1,10 @@
-import { Suspense, useMemo } from 'react';
+import { Suspense } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Banknote, CalendarCheck, Camera, FileText, LayoutDashboard, MapPin, User } from 'lucide-react';
-import {
-  DEFAULT_TIMEZONE,
-  REGION_TIMEZONE_ABBR,
-  type Region,
-  type RegionTimezone,
-  type WorkLocation,
-} from '@hris/shared';
+import { Banknote, CalendarCheck, Camera, FileText, LayoutDashboard, User } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { ModuleLoader, YnLogo } from '@/components/ui';
+import { ModuleLoader } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
-import { apiClient } from '@/core/connection/apiClient';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
-import { useConnection } from '@/core/connection/ConnectionProvider';
 
 interface MobileNavItem {
   to: string;
@@ -32,68 +22,11 @@ const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { to: '/m/profil', label: 'Profil', icon: User },
 ];
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0];
-  const second = parts[1];
-  if (!first) return 'KR';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
-}
-
 export function EmployeeMobileShell() {
-  const { user, isAdmin } = useAuth();
-  const { status: connectionStatus, latencyMs } = useConnection();
-
-  const connectionRingClass =
-    connectionStatus === 'online'
-      ? 'ring-2 ring-[#1E7E5A]'
-      : connectionStatus === 'degraded'
-        ? 'ring-2 ring-[#B87A14]'
-        : 'ring-2 ring-[#D92638]';
-  const connectionTitle =
-    connectionStatus === 'online'
-      ? `Terhubung ke server${latencyMs ? ` (${latencyMs} ms)` : ''}`
-      : connectionStatus === 'degraded'
-        ? 'Koneksi ke server lambat'
-        : 'Perangkat sedang offline';
-
-  const { data: regions = [] } = useQuery({
-    queryKey: ['satkers', 'mobile-shell'],
-    queryFn: () => apiClient.get<Region[]>('/satkers'),
-    enabled: Boolean(user?.region_id),
-    staleTime: 10 * 60 * 1000,
-    retry: false,
-  });
-
-  const { data: locations = [] } = useQuery({
-    queryKey: ['satkers', 'mobile-shell-list', user?.region_id],
-    queryFn: () =>
-      apiClient.get<WorkLocation[]>('/satkers', {
-        query: user?.region_id ? { satker_id: user.region_id } : undefined,
-      }),
-    enabled: Boolean(user?.work_location_id),
-    staleTime: 10 * 60 * 1000,
-    retry: false,
-  });
-
-  const activeRegion = useMemo(
-    () => regions.find((r) => r.id === user?.region_id) ?? null,
-    [regions, user?.region_id],
-  );
-
-  const activeLocation = useMemo(
-    () => locations.find((loc) => loc.id === user?.work_location_id) ?? null,
-    [locations, user?.work_location_id],
-  );
-
-  const timezone: RegionTimezone = activeRegion?.timezone ?? DEFAULT_TIMEZONE;
-  const tzAbbr = REGION_TIMEZONE_ABBR[timezone];
-  const displayName = user?.full_name ?? 'Karyawan';
+  const { isAdmin } = useAuth();
 
   return (
     <div className="min-h-screen flex flex-col mx-auto bg-surface-user overflow-x-clip max-w-md md:max-w-5xl md:px-4">
-      {/* Sticky Top App Bar (#FFFFFF with #DCE3EC border & crisp YN Monogram) + Connection Banner */}
       <div className="sticky top-0 z-30 shrink-0">
         {isAdmin && (
           <div className="bg-primary text-on-primary px-4 py-2 flex items-center justify-between gap-2 text-label-sm font-label md:rounded-t-md">
@@ -107,47 +40,6 @@ export function EmployeeMobileShell() {
             </Link>
           </div>
         )}
-        <header className="bg-surface-card text-on-surface border-b border-border px-4 py-3 flex items-center justify-between gap-3 md:border-x">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <YnLogo variant="icon" size="sm" />
-            <div className="flex flex-col min-w-0 flex-1">
-              <h1 className="font-title text-title-md text-on-surface truncate">
-                Halo, {displayName}
-              </h1>
-              <div className="flex items-center gap-1.5 text-on-surface-muted font-body text-body-sm min-w-0">
-                <span className="font-mono text-mono-sm tabular-nums truncate max-w-[96px]">
-                  {user?.employee_code ?? '-'}
-                </span>
-                <span aria-hidden="true">•</span>
-                <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                  <MapPin className="w-3.5 h-3.5 shrink-0 text-brand-yn-blue" aria-hidden="true" />
-                  <span className="truncate">
-                    {activeLocation?.name ?? activeRegion?.name ?? 'Penempatan Aktif'}
-                  </span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              title={`Zona waktu ${timezone}`}
-              className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-surface-muted text-on-surface-muted border border-border font-label text-label-sm"
-            >
-              {tzAbbr}
-            </span>
-            <Link
-              to="/m/profil"
-              title={`${displayName} • ${connectionTitle}`}
-              className={cn(
-                'w-9 h-9 rounded-full bg-[#EBF0FF] text-[#0022B8] flex items-center justify-center font-label text-label-sm shrink-0',
-                connectionRingClass,
-              )}
-            >
-              {getInitials(displayName)}
-            </Link>
-          </div>
-        </header>
 
         <nav
           aria-label="Navigasi desktop karyawan"

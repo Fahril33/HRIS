@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, Clock, Moon, Pencil, Plus, Users } from 'lucide-react';
+import { CalendarClock, Clock, Moon, Pencil, Plus, Power, Trash2, Users } from 'lucide-react';
 import type { Region } from '@hris/shared';
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -59,6 +59,20 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
 
   // Master Shift modal state
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [deleteShiftTarget, setDeleteShiftTarget] = useState<ShiftWithRegion | null>(null);
+  const [toggleShiftTarget, setToggleShiftTarget] = useState<{
+    shift: ShiftWithRegion & {
+      satker_id?: string | null;
+      code?: string;
+      check_in_start?: string;
+      check_in_end?: string;
+      break_start?: string | null;
+      break_end?: string | null;
+      work_minutes_target?: number;
+      is_cross_day?: boolean;
+    };
+    nextActive: boolean;
+  } | null>(null);
   const [shiftForm, setShiftForm] = useState({
     id: '' as string,
     satker_id: regionId ?? user?.region_id ?? '',
@@ -175,6 +189,65 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
       toast.error(
         'Gagal menyimpan shift',
         detailMsg ?? (err instanceof ApiClientError ? err.message : 'Periksa isian shift'),
+      );
+    },
+  });
+
+  const deleteShiftMutation = useMutation({
+    mutationFn: (shiftId: string) => apiClient.del(`/shifts/${shiftId}`),
+    onSuccess: () => {
+      toast.success('Shift dihapus permanen');
+      setDeleteShiftTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
+      void queryClient.invalidateQueries({ queryKey: ['employee-shifts'] });
+    },
+    onError: (err) => {
+      if (err instanceof ApiClientError && (err.status === 404 || err.status === 405)) {
+        toast.warning(
+          'Endpoint belum tersedia di API',
+          'DELETE /api/v1/shifts/{id} belum ada di backend. Gunakan "Nonaktifkan" atau hubungi BE dev.',
+        );
+        return;
+      }
+      toast.error(
+        'Gagal menghapus shift',
+        err instanceof ApiClientError ? err.message : 'Shift masih dirujuk oleh karyawan, jadwal, atau absensi.',
+      );
+    },
+  });
+
+  const toggleShiftStatusMutation = useMutation({
+    mutationFn: async ({
+      shift,
+      nextActive,
+    }: NonNullable<typeof toggleShiftTarget>) => {
+      const payload = {
+        satker_id: shift.satker_id ?? shift.region_id ?? null,
+        code: (shift.code ?? '').trim(),
+        name: shift.name,
+        check_in_start: toClockTime(formatShortShiftTime(shift.check_in_start ?? '07:00')),
+        start_time: toClockTime(formatShortShiftTime(shift.start_time)),
+        check_in_end: toClockTime(formatShortShiftTime(shift.check_in_end ?? '09:00')),
+        break_start: shift.break_start ? toClockTime(formatShortShiftTime(shift.break_start)) : null,
+        break_end: shift.break_end ? toClockTime(formatShortShiftTime(shift.break_end)) : null,
+        end_time: toClockTime(formatShortShiftTime(shift.end_time)),
+        work_minutes_target: Number(shift.work_minutes_target ?? 480),
+        late_tolerance_minutes: Number(shift.late_tolerance_minutes ?? 15),
+        is_cross_day: Boolean(shift.is_cross_day ?? shift.is_overnight),
+        is_active: nextActive,
+      };
+      return apiClient.put(`/shifts/${shift.id}`, payload);
+    },
+    onSuccess: (_data, vars) => {
+      toast.success(vars.nextActive ? 'Shift diaktifkan kembali' : 'Shift dinonaktifkan');
+      setToggleShiftTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
+      void queryClient.invalidateQueries({ queryKey: ['employee-shifts'] });
+    },
+    onError: (err) => {
+      toast.error(
+        'Gagal mengubah status shift',
+        err instanceof ApiClientError ? err.message : 'Shift mungkin masih dirujuk oleh karyawan atau jadwal.',
       );
     },
   });
@@ -424,6 +497,30 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                             }}
                           >
                             Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`shift-toggle-${s.id}`}
+                            title={shift.is_active ? 'Nonaktifkan Shift' : 'Aktifkan Shift'}
+                            className={shift.is_active ? 'text-warning hover:bg-warning-bg' : 'text-success hover:bg-success-bg'}
+                            leftIcon={<Power className="w-3.5 h-3.5" />}
+                            onClick={() =>
+                              setToggleShiftTarget({ shift: s, nextActive: !shift.is_active })
+                            }
+                          >
+                            {shift.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`shift-delete-${s.id}`}
+                            title="Hapus Permanen Shift"
+                            className="text-error hover:bg-error-bg"
+                            leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+                            onClick={() => setDeleteShiftTarget(shift)}
+                          >
+                            Hapus
                           </Button>
                         </div>
                       </td>
@@ -1112,6 +1209,64 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             ))}
           </div>
         </div>
+      </Modal>
+
+      {/* Toggle / Deactivate Shift Confirmation */}
+      <Modal
+        open={Boolean(toggleShiftTarget)}
+        onClose={() => setToggleShiftTarget(null)}
+        title={toggleShiftTarget?.nextActive ? 'Aktifkan Shift?' : 'Nonaktifkan / Hapus Shift?'}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setToggleShiftTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              variant={toggleShiftTarget?.nextActive ? 'primary' : 'danger'}
+              size="sm"
+              data-testid="modal-shift-toggle-confirm-btn"
+              loading={toggleShiftStatusMutation.isPending}
+              onClick={() => toggleShiftTarget && toggleShiftStatusMutation.mutate(toggleShiftTarget)}
+            >
+              {toggleShiftTarget?.nextActive ? 'Aktifkan' : 'Nonaktifkan'}
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          {toggleShiftTarget?.nextActive
+            ? `Shift ${toggleShiftTarget.shift.name} akan diaktifkan kembali agar bisa dipakai pada jadwal karyawan.`
+            : `Shift ${toggleShiftTarget?.shift.name ?? ''} akan dinonaktifkan. Penonaktifan ditolak jika masih dirujuk sebagai shift default atau jadwal aktif karyawan.`}
+        </p>
+      </Modal>
+
+      {/* Hard Delete Shift Confirmation */}
+      <Modal
+        open={Boolean(deleteShiftTarget)}
+        onClose={() => setDeleteShiftTarget(null)}
+        title="Hapus Shift Permanen?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setDeleteShiftTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              data-testid="modal-shift-delete-confirm-btn"
+              loading={deleteShiftMutation.isPending}
+              onClick={() => deleteShiftTarget && deleteShiftMutation.mutate(deleteShiftTarget.id)}
+            >
+              Ya, Hapus Permanen
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Shift <strong>{deleteShiftTarget?.name}</strong> akan dihapus permanen dari database. Penghapusan ditolak jika shift masih dirujuk oleh karyawan, jadwal, atau riwayat absensi.
+        </p>
       </Modal>
     </div>
   );

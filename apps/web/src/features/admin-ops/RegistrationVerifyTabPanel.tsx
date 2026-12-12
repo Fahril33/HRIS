@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Settings2, UserCheck, XCircle } from 'lucide-react';
-import { Badge, Button, Card, CardContent, Input, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Input, Modal, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 
 interface RegistrationWindow {
@@ -34,6 +34,10 @@ export function RegistrationVerifyTabPanel() {
   const [isOpen, setIsOpen] = useState(true);
   const [endsAt, setEndsAt] = useState('');
   const [requireApproval, setRequireApproval] = useState(true);
+  const [verifyTarget, setVerifyTarget] = useState<{
+    emp: PendingEmployee;
+    action: 'APPROVE' | 'REJECT';
+  } | null>(null);
 
   useEffect(() => {
     if (regWindow) {
@@ -77,6 +81,7 @@ export function RegistrationVerifyTabPanel() {
       }),
     onSuccess: (_data, vars) => {
       toast.success(vars.action === 'APPROVE' ? 'Pendaftar disetujui' : 'Pendaftar ditolak');
+      setVerifyTarget(null);
       void queryClient.invalidateQueries({ queryKey: ['employees'] });
     },
     onError: (err) => {
@@ -173,8 +178,7 @@ export function RegistrationVerifyTabPanel() {
                       size="sm"
                       leftIcon={<CheckCircle2 className="w-4 h-4" />}
                       disabled={verifyMutation.isPending}
-                      loading={verifyMutation.isPending && verifyMutation.variables?.id === emp.id && verifyMutation.variables?.action === 'APPROVE'}
-                      onClick={() => verifyMutation.mutate({ id: emp.id, action: 'APPROVE' })}
+                      onClick={() => setVerifyTarget({ emp, action: 'APPROVE' })}
                     >
                       Setujui
                     </Button>
@@ -183,8 +187,7 @@ export function RegistrationVerifyTabPanel() {
                       size="sm"
                       leftIcon={<XCircle className="w-4 h-4" />}
                       disabled={verifyMutation.isPending}
-                      loading={verifyMutation.isPending && verifyMutation.variables?.id === emp.id && verifyMutation.variables?.action === 'REJECT'}
-                      onClick={() => verifyMutation.mutate({ id: emp.id, action: 'REJECT' })}
+                      onClick={() => setVerifyTarget({ emp, action: 'REJECT' })}
                     >
                       Tolak
                     </Button>
@@ -195,6 +198,37 @@ export function RegistrationVerifyTabPanel() {
           )}
         </CardContent>
       </Card>
+
+      <Modal
+        open={Boolean(verifyTarget)}
+        onClose={() => setVerifyTarget(null)}
+        title={verifyTarget?.action === 'APPROVE' ? 'Setujui Pendaftar?' : 'Tolak Pendaftar?'}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setVerifyTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              variant={verifyTarget?.action === 'APPROVE' ? 'primary' : 'danger'}
+              size="sm"
+              loading={verifyMutation.isPending}
+              onClick={() =>
+                verifyTarget &&
+                verifyMutation.mutate({ id: verifyTarget.emp.id, action: verifyTarget.action })
+              }
+            >
+              {verifyTarget?.action === 'APPROVE' ? 'Ya, Setujui' : 'Ya, Tolak'}
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          {verifyTarget?.action === 'APPROVE'
+            ? `Akun ${verifyTarget.emp.full_name} (${verifyTarget.emp.nik ?? verifyTarget.emp.email}) akan diaktifkan dan dapat langsung melakukan login serta absensi.`
+            : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak.`}
+        </p>
+      </Modal>
     </div>
   );
 }

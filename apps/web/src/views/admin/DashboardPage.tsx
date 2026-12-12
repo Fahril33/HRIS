@@ -18,7 +18,6 @@ import {
 import {
   DEFAULT_TIMEZONE,
   daysUntil,
-  toLocalDateString,
   type Region,
 } from '@hris/shared';
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, StatCard, useToast } from '@/components/ui';
@@ -37,6 +36,7 @@ import {
   formatShortShiftTime,
   formatTimeOnly,
   getInitials,
+  getLocalTodayIso,
 } from '@/features/admin-ops/format';
 import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModal';
 import {
@@ -50,7 +50,7 @@ export function DashboardPage() {
   const { regionId, regions, activeRegion, activeTimezone } = useRegionFilter();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const todayDefault = useMemo(() => toLocalDateString(new Date(), activeTimezone), [activeTimezone]);
+  const todayDefault = useMemo(() => getLocalTodayIso(activeTimezone), [activeTimezone]);
   const selectedDate = searchParams.get('date') || todayDefault;
 
   const [inspectAttendance, setInspectAttendance] = useState<AttendanceWithRelations | null>(null);
@@ -277,6 +277,7 @@ export function DashboardPage() {
             <input
               type="date"
               aria-label="Tanggal absensi"
+              data-testid="admin-dashboard-date-input"
               value={selectedDate}
               onChange={(e) => updateUrlParam('date', e.target.value || null)}
               className="rounded border border-border bg-surface-card pl-9 pr-3 py-2 font-label text-label-md text-on-surface tabular-nums hover:bg-surface-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
@@ -286,6 +287,7 @@ export function DashboardPage() {
           <Button
             variant="secondary"
             size="md"
+            data-testid="admin-dashboard-refresh-btn"
             leftIcon={<RefreshCw className="w-4 h-4" />}
             onClick={handleRefreshAll}
           >
@@ -295,6 +297,7 @@ export function DashboardPage() {
           <Button
             variant="secondary"
             size="md"
+            data-testid="admin-dashboard-export-excel-btn"
             loading={exportingType === 'excel'}
             leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
             onClick={() => void handleExport('excel')}
@@ -305,6 +308,7 @@ export function DashboardPage() {
           <Button
             variant="dark"
             size="md"
+            data-testid="admin-dashboard-export-pdf-btn"
             loading={exportingType === 'pdf'}
             leftIcon={<FileText className="w-4 h-4" />}
             onClick={() => void handleExport('pdf')}

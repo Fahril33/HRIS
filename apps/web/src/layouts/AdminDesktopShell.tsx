@@ -20,7 +20,7 @@ import { apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { ModuleLoader, YnLogo } from '@/components/ui';
+import { Button, Modal, ModuleLoader, YnLogo } from '@/components/ui';
 import {
   ADMIN_NAV_ITEMS,
   NAV_GROUP_LABELS,
@@ -78,6 +78,7 @@ export function AdminDesktopShell() {
   const [collapsed, setCollapsed] = useState<boolean>(() => readSidebarCollapsed());
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   const visibleNavItems = useMemo(
@@ -316,7 +317,11 @@ export function AdminDesktopShell() {
             <button
               type="button"
               role="menuitem"
-              onClick={() => void handleLogout()}
+              data-testid="shell-admin-logout-btn"
+              onClick={() => {
+                setUserMenuOpen(false);
+                setLogoutConfirmOpen(true);
+              }}
               className="w-full flex items-center gap-2.5 px-3.5 py-2 font-label text-label-md text-on-error-bg hover:bg-error-bg transition-colors duration-state-change"
             >
               <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -327,6 +332,7 @@ export function AdminDesktopShell() {
 
         <button
           type="button"
+          data-testid="shell-admin-user-menu-btn"
           onClick={() => setUserMenuOpen((prev) => !prev)}
           aria-expanded={userMenuOpen}
           aria-haspopup="menu"
@@ -498,6 +504,34 @@ export function AdminDesktopShell() {
           </div>
         </main>
       </div>
+
+      <Modal
+        open={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        title="Keluar dari Akun?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setLogoutConfirmOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setLogoutConfirmOpen(false);
+                void handleLogout();
+              }}
+            >
+              Ya, Keluar
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Sesi admin Anda akan diakhiri dan Anda akan diarahkan ke halaman login.
+        </p>
+      </Modal>
     </div>
   );
 }

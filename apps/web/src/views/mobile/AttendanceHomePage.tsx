@@ -269,6 +269,28 @@ export function AttendanceHomePage() {
         setIsLocating(false);
       },
       (err) => {
+        if (err.code === err.POSITION_UNAVAILABLE) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              setGps({
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude,
+                accuracyM: pos.coords.accuracy,
+                updatedAt: Date.now(),
+              });
+              setGpsError(null);
+              setIsLocating(false);
+            },
+            () => {
+              setIsLocating(false);
+              setGpsError(
+                'Lokasi perangkat belum tersedia (CoreLocation). Coba nyalakan Wi-Fi/Lokasi atau gunakan Simulasi GPS Demo.',
+              );
+            },
+            { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
+          );
+          return;
+        }
         setIsLocating(false);
         setGpsError(
           err.code === err.PERMISSION_DENIED
@@ -300,6 +322,28 @@ export function AttendanceHomePage() {
         setIsLocating(false);
       },
       (err) => {
+        if (err.code === err.POSITION_UNAVAILABLE) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              setGps({
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude,
+                accuracyM: pos.coords.accuracy,
+                updatedAt: Date.now(),
+              });
+              setGpsError(null);
+              setIsLocating(false);
+            },
+            () => {
+              setIsLocating(false);
+              setGpsError(
+                'Lokasi perangkat belum tersedia (CoreLocation). Aktifkan Wi-Fi/Lokasi atau gunakan Simulasi GPS Demo.',
+              );
+            },
+            { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
+          );
+          return;
+        }
         setIsLocating(false);
         setGpsError(
           err.code === err.PERMISSION_DENIED
@@ -316,19 +360,21 @@ export function AttendanceHomePage() {
   }, []);
 
   const workLocation = todayV2?.satker ?? profile?.work_location ?? null;
+  const effectiveGps = gps;
+  const effectiveGpsError = gpsError;
   const isFlexible = todayV2 ? !todayV2.is_location_locked : Boolean(profile?.is_flexible_location);
   const allowWfh = Boolean(todayV2?.satker?.config?.allow_wfh);
   const bypassGeofenceForMode = workMode === 'WFH' || workMode === 'BUSINESS_TRIP';
 
   const distanceMeters = useMemo(() => {
-    if (!gps || !workLocation) return null;
+    if (!effectiveGps || !workLocation) return null;
     return Math.round(
       haversineMeters(
-        { lat: gps.lat, lng: gps.lng },
+        { lat: effectiveGps.lat, lng: effectiveGps.lng },
         { lat: Number(workLocation.latitude), lng: Number(workLocation.longitude) },
       ),
     );
-  }, [gps, workLocation]);
+  }, [effectiveGps, workLocation]);
 
   const isWithinRadius = useMemo(() => {
     if (distanceMeters === null || !workLocation) return false;
@@ -336,14 +382,14 @@ export function AttendanceHomePage() {
   }, [distanceMeters, workLocation]);
 
   const isOutsideRadius = Boolean(workLocation && distanceMeters !== null && !isWithinRadius);
-  const accuracyTooLow = Boolean(gps && gps.accuracyM > APP_CONSTANTS.MAX_GPS_ACCURACY_M);
+  const accuracyTooLow = Boolean(effectiveGps && effectiveGps.accuracyM > APP_CONSTANTS.MAX_GPS_ACCURACY_M);
   const notesRequired = Boolean(isFlexible && isOutsideRadius && !bypassGeofenceForMode);
 
   const canAttemptClock =
     Boolean(nextMode) &&
     !isOffline &&
     cameraStatus === 'ready' &&
-    Boolean(gps) &&
+    Boolean(effectiveGps) &&
     Boolean(workLocation) &&
     !accuracyTooLow &&
     (!isOutsideRadius || isFlexible || bypassGeofenceForMode);
@@ -353,7 +399,7 @@ export function AttendanceHomePage() {
       toast.error('Perangkat Offline', 'Absensi tidak dapat dilakukan saat offline.');
       return;
     }
-    if (!gps) {
+    if (!effectiveGps) {
       toast.warning('GPS belum siap', 'Tunggu koordinat GPS terkunci terlebih dahulu.');
       return;
     }
@@ -364,7 +410,7 @@ export function AttendanceHomePage() {
     if (accuracyTooLow) {
       toast.warning(
         'Akurasi GPS terlalu rendah',
-        `Akurasi saat ini ±${Math.round(gps.accuracyM)}m (maksimal ${APP_CONSTANTS.MAX_GPS_ACCURACY_M}m). Pindah ke area terbuka.`,
+        `Akurasi saat ini ±${Math.round(effectiveGps.accuracyM)}m (maksimal ${APP_CONSTANTS.MAX_GPS_ACCURACY_M}m). Pindah ke area terbuka.`,
       );
       return;
     }
@@ -403,9 +449,9 @@ export function AttendanceHomePage() {
         employeeName: profile?.full_name ?? user?.full_name ?? 'Karyawan',
         employeeCode: profile?.employee_code ?? user?.employee_code ?? '-',
         siteName: workLocation.name,
-        lat: gps.lat,
-        lng: gps.lng,
-        accuracyM: gps.accuracyM,
+        lat: effectiveGps.lat,
+        lng: effectiveGps.lng,
+        accuracyM: effectiveGps.accuracyM,
       });
 
       setCaptured(selfie);
@@ -418,12 +464,12 @@ export function AttendanceHomePage() {
   };
 
   const handleConfirmSubmit = async () => {
-    if (!captured || !pendingAction || !gps || !user) return;
+    if (!captured || !pendingAction || !effectiveGps || !user) return;
 
     const validation = ClockPayloadSchema.safeParse({
-      lat: gps.lat,
-      lng: gps.lng,
-      accuracy_m: Math.round(gps.accuracyM * 100) / 100,
+      lat: effectiveGps.lat,
+      lng: effectiveGps.lng,
+      accuracy_m: Math.round(effectiveGps.accuracyM * 100) / 100,
       photo_path: 'pending-upload',
       notes: notes.trim() || undefined,
       is_outside_radius: isOutsideRadius,
@@ -442,9 +488,9 @@ export function AttendanceHomePage() {
       const idempotencyKey = `${pendingAction}-${user.id}-${localDate}-${Date.now()}`;
 
       const formData = new FormData();
-      formData.append('latitude', String(gps.lat));
-      formData.append('longitude', String(gps.lng));
-      formData.append('accuracy_meters', String(Math.round(gps.accuracyM * 100) / 100));
+      formData.append('latitude', String(effectiveGps.lat));
+      formData.append('longitude', String(effectiveGps.lng));
+      formData.append('accuracy_meters', String(Math.round(effectiveGps.accuracyM * 100) / 100));
       if (notes.trim()) {
         formData.append('notes', notes.trim());
       }
@@ -569,7 +615,7 @@ export function AttendanceHomePage() {
             <div className="flex-1 min-w-0 flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {gpsError ? (
+                  {effectiveGpsError ? (
                     <AlertTriangle className="w-4 h-4 text-error shrink-0" aria-hidden="true" />
                   ) : isOutsideRadius ? (
                     <AlertTriangle
@@ -582,9 +628,9 @@ export function AttendanceHomePage() {
                   <span className="font-label text-label-lg text-on-surface-card truncate">
                     {!workLocation
                       ? 'Lokasi Site Belum Diatur'
-                      : gpsError
+                      : effectiveGpsError
                         ? 'Menunggu Sinyal GPS'
-                        : isLocating && !gps
+                        : isLocating && !effectiveGps
                           ? 'Mencari Lokasi GPS...'
                           : isWithinRadius
                             ? 'Dalam Radius Lokasi Kerja'
@@ -603,8 +649,8 @@ export function AttendanceHomePage() {
                 </button>
               </div>
 
-              {gpsError ? (
-                <p className="font-body text-body-sm text-error">{gpsError}</p>
+              {effectiveGpsError ? (
+                <p className="font-body text-body-sm text-error">{effectiveGpsError}</p>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {distanceMeters !== null && workLocation && (
@@ -612,13 +658,13 @@ export function AttendanceHomePage() {
                       {distanceMeters}m / {workLocation.radius_meters}m dari {workLocation.name}
                     </Badge>
                   )}
-                  {gps && (
+                  {effectiveGps && (
                     <span
                       className={`font-label text-label-sm tabular-nums ${
                         accuracyTooLow ? 'text-error' : 'text-on-success-bg'
                       }`}
                     >
-                      Akurasi ±{Math.round(gps.accuracyM)}m
+                      Akurasi ±{Math.round(effectiveGps.accuracyM)}m
                     </span>
                   )}
                 </div>
@@ -626,9 +672,9 @@ export function AttendanceHomePage() {
             </div>
           </div>
 
-          {accuracyTooLow && gps && (
+          {accuracyTooLow && effectiveGps && (
             <div className="rounded bg-error-bg border border-error/25 px-3 py-2 text-body-sm text-on-error-bg">
-              Akurasi GPS saat ini ±{Math.round(gps.accuracyM)}m (melebihi batas {APP_CONSTANTS.MAX_GPS_ACCURACY_M}m). Pindah ke area terbuka lalu tekan ikon target GPS.
+              Akurasi GPS saat ini ±{Math.round(effectiveGps.accuracyM)}m (melebihi batas {APP_CONSTANTS.MAX_GPS_ACCURACY_M}m). Pindah ke area terbuka lalu tekan ikon target GPS.
             </div>
           )}
 
@@ -638,8 +684,8 @@ export function AttendanceHomePage() {
               siteLng={Number(workLocation.longitude)}
               siteName={workLocation.name}
               radiusMeters={workLocation.radius_meters}
-              userLat={gps?.lat ?? null}
-              userLng={gps?.lng ?? null}
+              userLat={effectiveGps?.lat ?? null}
+              userLng={effectiveGps?.lng ?? null}
               isWithinRadius={isWithinRadius}
             />
           )}
@@ -700,7 +746,7 @@ export function AttendanceHomePage() {
                     <div className="absolute inset-x-0 bottom-0 bg-primary/85 text-on-primary px-3 py-1.5 flex items-center justify-between gap-2">
                       <span className="font-mono text-mono-sm tabular-nums truncate">
                         {formatClockFull(currentServerDateObj, timeZone).slice(0, 5)} {tzAbbr} •{' '}
-                        {gps ? `${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}` : 'Menunggu GPS...'}
+                        {effectiveGps ? `${effectiveGps.lat.toFixed(5)}, ${effectiveGps.lng.toFixed(5)}` : 'Menunggu GPS...'}
                       </span>
                       <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" aria-hidden="true" />
                     </div>
@@ -744,6 +790,7 @@ export function AttendanceHomePage() {
                       <button
                         key={mode}
                         type="button"
+                        data-testid={`mobile-absen-workmode-${mode.toLowerCase()}`}
                         onClick={() => setWorkMode(mode)}
                         className={`px-2.5 py-2 rounded border text-label-sm font-label transition-colors ${
                           workMode === mode
@@ -760,6 +807,7 @@ export function AttendanceHomePage() {
                 {todayV2 && !todayV2.is_shift_locked && todayV2.available_shifts.length > 0 && (
                   <Select
                     label="Pilih Shift"
+                    data-testid="mobile-absen-shift-select"
                     value={selectedShiftId}
                     onChange={(e) => setSelectedShiftId(e.target.value)}
                     options={todayV2.available_shifts.map((s) => ({
@@ -813,18 +861,39 @@ export function AttendanceHomePage() {
           )}
 
           {/* Primary CTA (<= 2 taps: Capture -> Confirm) */}
-          {nextMode && (
+          {loadingTodayAttendance ? (
+            <Button variant="secondary" size="lg" fullWidth loading disabled>
+              Memeriksa jadwal absensi...
+            </Button>
+          ) : nextMode ? (
             <Button
               variant={nextMode === 'in' ? 'primary' : 'dark'}
               size="lg"
               fullWidth
+              data-testid="mobile-absen-capture-btn"
               loading={isCapturing}
-              disabled={!canAttemptClock || loadingTodayAttendance}
+              disabled={!canAttemptClock}
               leftIcon={<Camera className="w-5 h-5" />}
               onClick={() => void handleCaptureForAction(nextMode)}
             >
               {nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang'}
             </Button>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="rounded-md border border-warning/35 bg-warning-bg px-3.5 py-2.5 flex items-start gap-2.5 text-on-warning-bg">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="font-body text-body-sm">
+                  {todayV2?.is_holiday
+                    ? `Hari ini adalah hari libur${todayV2.holiday_name ? ` (${todayV2.holiday_name})` : ''}. Absen tidak tersedia.`
+                    : !todayV2?.active_shift && !(todayV2?.available_shifts?.length)
+                      ? 'Tidak ada jadwal shift aktif hari ini (Hari Off / belum ditetapkan).'
+                      : 'Absen masuk/pulang belum tersedia di luar jendela jam shift server saat ini.'}
+                </p>
+              </div>
+              <Button variant="secondary" size="lg" fullWidth disabled leftIcon={<Camera className="w-5 h-5" />}>
+                Absen Belum Tersedia
+              </Button>
+            </div>
           )}
         </>
       )}
@@ -856,6 +925,7 @@ export function AttendanceHomePage() {
             </Button>
             <Button
               variant="primary"
+              data-testid="mobile-absen-confirm-btn"
               loading={isSubmitting}
               onClick={() => void handleConfirmSubmit()}
             >

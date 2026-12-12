@@ -114,6 +114,7 @@ export function LoginPage() {
                 label="NIK Karyawan atau Email"
                 placeholder="Contoh: 20240811042 atau nama@perusahaan.id"
                 autoComplete="username"
+                data-testid="auth-login-identifier-input"
                 leftIcon={<User className="w-4 h-4" />}
                 error={errors.identifier?.message}
                 className="tabular-nums py-2.5"
@@ -125,6 +126,7 @@ export function LoginPage() {
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Masukkan kata sandi"
                 autoComplete="current-password"
+                data-testid="auth-login-password-input"
                 leftIcon={<Lock className="w-4 h-4" />}
                 error={errors.password?.message}
                 className="py-2.5"
@@ -150,6 +152,7 @@ export function LoginPage() {
                 variant="primary"
                 size="lg"
                 fullWidth
+                data-testid="auth-login-submit-btn"
                 loading={isSubmitting}
                 disabled={isOffline}
                 className="mt-1"
