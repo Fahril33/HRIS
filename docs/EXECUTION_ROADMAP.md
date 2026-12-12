@@ -10,6 +10,13 @@ flowchart LR
   P3 --> P4["P4: Audit, Cleanup & Hardening"]
 ```
 
+> **Pembaruan 2026-12-12:** Jalur backend Go dan frontend Next.js sudah dipakai.
+> Core auth FE menggunakan BFF cookie HttpOnly, bukan persistensi token di browser.
+> Poin implementasi di bawah tetap menjadi peta dependensi dan tidak otomatis
+> menyatakan seluruh tahap selesai. Validasi auth FE: 33 test aktif + typecheck;
+> build Webpack lulus sebelum perbaikan origin development. E2E live dan
+> pengamanan lanjutan Go/deployment belum diverifikasi dalam perubahan ini.
+
 ---
 
 ## P0 — Fondasi Kontrak & Shared Package (`packages/shared`)
@@ -57,20 +64,21 @@ flowchart LR
 ## P2 — Frontend Core & Implementasi UI Tahap 1 (`apps/web`)
 *Mengubah jalur API frontend dan seluruh halaman operasional utama.*
 
-1. **P2.1 — Core Adapter (`apps/web/src/core/` & `vite.config.ts`)**
-   - `vite.config.ts` & `.env`: proxy dan base URL ke `/api/v1`.
+1. **P2.1 — Core Adapter dan Next.js BFF**
+   - `app/api/v1/[...path]/route.ts`, `src/server/apiProxy.ts`, dan `.env`: proxy same-origin `/api/v1`, cookie HttpOnly, Origin/CSRF, no-store, dan penyaringan header.
+   - Produksi wajib APP_ORIGIN HTTPS; konfigurasi ingress/IP limiter serta pencabutan sesi lama mengikuti FRONTEND_ARCHITECTURE.md bagian 6.
    - `core/connection/apiClient.ts`: baca `error_code`, `message`, `errors`, dan `meta.limit`.
-   - `core/auth/AuthContext.tsx`: sesuaikan role (`SUPER_ADMIN`, `HRD`, `EMPLOYEE`), panggil `POST /auth/logout` saat keluar, handle `ACCOUNT_PENDING_APPROVAL`.
+   - `core/auth/AuthContext.tsx`: role adapter, profil dalam memori, bootstrap refresh + `/me`, Web Locks/BroadcastChannel, serta logout dengan pencabutan sesi. Login FE menerima email.
    - `core/region/RegionFilterContext.tsx` → `SatkerFilterContext.tsx` (`?satker_id=`).
 2. **P2.2 — Dual Shells, Login & Registrasi Terkontrol**
    - `layouts/AdminDesktopShell.tsx`: ganti filter global wilayah → Satker, sesuaikan guard role `HRD` & `SUPER_ADMIN`.
-   - `pages/LoginPage.tsx` (`M1`): cek `/auth/registration-options`, tampilkan tombol **"Daftar Akun Baru"** jika registrasi dibuka.
-   - `pages/RegisterPage.tsx` *(baru)*: rute `/register` untuk pendaftaran mandiri dengan pilihan Satker & Jabatan aktif (`routes.tsx`).
-3. **P2.3 — Halaman Mobile Karyawan Tahap 1 (`pages/mobile/`)**
+   - `views/LoginPage.tsx` (`M1`): cek `/auth/registration-options`, tampilkan tombol **"Daftar Akun Baru"** jika registrasi dibuka.
+   - `views/RegisterPage.tsx` *(baru)*: rute `/register` untuk pendaftaran mandiri dengan pilihan Satker & Jabatan aktif (`routes.tsx`).
+3. **P2.3 — Halaman Mobile Karyawan Tahap 1 (`views/mobile/`)**
    - `AttendanceHomePage.tsx` (`M2`): sinkron ke `GET /attendances/today`, tambah pilihan `work_mode` (`WFO`/`WFH`/`BUSINESS_TRIP`) dan pilih shift jika `!is_shift_locked`.
    - `AttendanceHistoryPage.tsx` (`M3`): tampilkan `work_mode`, durasi kerja, denda keterlambatan, dan `selfie_url` langsung dari DTO.
    - `ProfilePage.tsx` (`M6`): tampilkan info `satker`, `position`, status kunci lokasi/shift, dan logout server.
-4. **P2.4 — Halaman Admin Desktop Tahap 1 (`pages/admin/`)**
+4. **P2.4 — Halaman Admin Desktop Tahap 1 (`views/admin/`)**
    - `DashboardPage.tsx` (`D1`): filter `satker_id`, KPI harian, dan widget antrean `PENDING_APPROVAL`.
    - `RegionsGeofencingPage.tsx` (`D2`): ubah menjadi manajemen **Satker + Config Kontrak** (`allow_wfh`, `late_fine_tiers`, `cutoff_day`), **Master Jabatan** (`/positions`), dan **Hari Libur**.
    - `EmployeesShiftsPage.tsx` (`D6`): tambah tab **Verifikasi Pendaftar**, pengaturan **Window Registrasi**, dropdown `position_id`, toggle `is_location_locked`/`is_shift_locked`, dan editor **Jadwal Mingguan (Sen–Min)** + override tanggal.

@@ -8,14 +8,20 @@ Panduan ini disusun untuk memudahkan **Karyawan**, **HRD Wilayah**, dan **Super 
 
 ### A. Login
 1. Buka alamat aplikasi di browser.
-2. Masukkan **Email** atau **NIK** dan **Kata Sandi**, lalu klik **Masuk**.
+2. Masukkan **Email terdaftar** dan **Kata Sandi**, lalu klik **Masuk**.
 3. Sistem akan otomatis mengarahkan Anda ke halaman sesuai peran:
    - **Karyawan:** masuk ke halaman Absen Harian.
    - **HRD / Super Admin:** masuk ke Dashboard Admin.
-4. Jika sesi login Anda sudah habis (kedaluwarsa), sistem akan otomatis meminta Anda login ulang demi keamanan data.
+4. Sistem memperpanjang sesi secara otomatis selama sesi masih valid. Jika sesi tidak dapat diperpanjang, Anda diminta login ulang. Setelah pembaruan keamanan ini, pengguna sesi lama perlu login sekali lagi.
+5. Kolom kata sandi dikosongkan setelah percobaan masuk. NIK tetap dipakai untuk identitas dan pendaftaran, bukan sebagai isian login.
 
-### B. Pendaftaran Mandiri Karyawan Baru (Jika Dibuka oleh HRD)
-1. Pada halaman Login, klik **Daftar Akun Karyawan** (jika tersedia).
+### B. Keluar dengan Aman
+1. Karyawan membuka **Profil**; HRD dan Super Admin membuka menu akun di sidebar.
+2. Pilih **Keluar** dan konfirmasi. Tunggu hingga kembali ke halaman login.
+3. Jika muncul **Gagal keluar**, sesi belum berhasil dicabut. Periksa koneksi lalu coba lagi, terutama pada perangkat bersama. Menutup tab bukan pengganti logout.
+
+### C. Pendaftaran Mandiri Karyawan Baru (Jika Dibuka oleh HRD)
+1. Pada halaman Login, klik **Daftar Akun Baru** (jika tersedia).
 2. Isi **NIK**, **Nama Lengkap**, **Email**, **No. HP**, **Password**, **Satker/Lokasi**, dan **Jabatan**.
 3. Setelah mengirim pendaftaran, akun berstatus **Menunggu Persetujuan**. Anda baru dapat login setelah disetujui oleh HRD atau Super Admin.
 

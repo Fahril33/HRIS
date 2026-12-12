@@ -6,11 +6,24 @@ const nextConfig: NextConfig = {
   reactStrictMode: false,
   output: 'standalone',
   poweredByHeader: false,
-  async rewrites() {
+  async headers() {
     return [
-      { source: '/api/:path*', destination: `${apiOrigin}/api/:path*` },
-      { source: '/health', destination: `${apiOrigin}/health` },
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(self), geolocation=(self), microphone=()' },
+          ...(process.env.NODE_ENV === 'production'
+            ? [{ key: 'Strict-Transport-Security', value: 'max-age=31536000' }]
+            : []),
+        ],
+      },
     ];
+  },
+  async rewrites() {
+    return [{ source: '/health', destination: `${apiOrigin}/health` }];
   },
 };
 

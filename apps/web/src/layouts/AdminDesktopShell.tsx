@@ -20,7 +20,7 @@ import { apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { Button, Modal, ModuleLoader, YnLogo } from '@/components/ui';
+import { Button, Modal, ModuleLoader, YnLogo, useToast } from '@/components/ui';
 import {
   ADMIN_NAV_ITEMS,
   NAV_GROUP_LABELS,
@@ -55,6 +55,7 @@ function getInitials(name: string): string {
 }
 
 export function AdminDesktopShell() {
+  const toast = useToast();
   const { user, logout, hasRole, isAuthenticated } = useAuth();
   const { status: connectionStatus, latencyMs } = useConnection();
   const { regionId, setRegionId, regions, activeRegion, activeTimezone, isRegionLocked } =
@@ -162,8 +163,12 @@ export function AdminDesktopShell() {
 
   const handleLogout = async () => {
     setUserMenuOpen(false);
-    await logout();
-    navigate('/login', { replace: true });
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } catch {
+      toast.error('Gagal keluar', 'Sesi belum dicabut. Periksa koneksi lalu coba lagi.');
+    }
   };
 
   const renderSidebarContent = (isCompact: boolean, isMobileDrawer = false) => (

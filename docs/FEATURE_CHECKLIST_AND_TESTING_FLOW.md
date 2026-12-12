@@ -29,7 +29,13 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
 - [x] `POST /api/v1/auth/refresh` — Rotasi refresh token + deteksi token reuse.
 - [x] `POST /api/v1/auth/logout` — Revoke refresh token aktif.
 - [x] `GET /api/v1/auth/me` — Sinkronisasi profil, role (`SUPER_ADMIN`, `HRD`, `EMPLOYEE`), dan Satker.
-- [x] **UI:** Halaman `/login`, `/register`, serta menu akun di bagian bawah sidebar Admin.
+- [x] **UI:** Halaman `/login` (email), `/register`, serta menu akun di bagian bawah sidebar Admin.
+- [x] **BFF:** Kedua token dalam cookie HttpOnly, Secure pada produksi; JSON browser tanpa token; identitas hanya dalam memori.
+- [x] **CSRF dan proxy:** Pemeriksaan Origin, no-store, header credential browser tidak diteruskan, dukungan Host localhost/IP LAN pada development.
+- [x] **Logout:** Percobaan pencabutan di Go; kegagalan jaringan ditampilkan agar logout dapat dicoba ulang.
+- [x] **Draft:** Password/token/secret disaring rekursif; Supabase legacy tidak mempersistensikan sesi.
+- [ ] **Deployment:** APP_ORIGIN HTTPS, ingress privat, client IP tepercaya, dan aturan CDN tanpa cache `/api/*` diverifikasi di lingkungan tujuan.
+- [ ] **Backend lanjutan:** Rotasi refresh atomik, pencabutan segera saat perubahan hak akses/password, dan scope Satker diverifikasi terpisah.
 
 #### 3. Pengaturan Registrasi (`SUPER_ADMIN`, `HRD`)
 - [x] `GET /api/v1/settings/registration` — Baca status `is_open`, `ends_at`, `require_hrd_approval`.
@@ -85,10 +91,10 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
 ## 3. Testing Flow End-to-End (Manual QA)
 
 ### Persiapan Lingkungan
-1. Pastikan OrbStack (`hris-postgres`, `hris-redis`, `hris-storage`) berjalan.
+1. Pastikan Docker Desktop/OrbStack (`hris-postgres`, `hris-redis`, `hris-storage`) berjalan dan healthy. Perintah Docker tanpa `make` tersedia di [panduan menjalankan aplikasi](PANDUAN_RUNNING_FE_DEVICE_LAIN.md#3-menjalankan-backend-lokal-tanpa-make).
 2. Jalankan BE (`hris-attendance-api/`):
    ```bash
-   set -a && source .env && set +a && GOTOOLCHAIN=local go run ./cmd/api
+   set -a && source .env && set +a && CGO_ENABLED=0 GOTOOLCHAIN=local go run ./cmd/api
    ```
 3. Jalankan FE (`HRIS/`):
    ```bash
@@ -99,7 +105,7 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
 ---
 
 ### Flow 1 — Login Admin & Cek UI Shell
-- [ ] **Login:** Masuk dengan `superadmin@company.test` / `Admin123!`.
+- [ ] **Login:** Masuk dengan email dan password akun Super Admin pengujian yang telah dikonfigurasi, bukan credential produksi.
 - [ ] **Sidenav & Logo:** Pastikan logo penuh **Yudha Nusantara** tampil bersih di sidenav tanpa border/kotak latar, dan item menu aktif berwarna biru solid (`#0022B8`) teks putih.
 - [ ] **Topbar & Akun:** Pastikan topbar kanan hanya berisi dropdown **Satker**, menu akun ada di bawah sidebar, dan avatar bulat memiliki **border hijau** (`Online`).
 - [ ] **Modular Load & Refresh:** Pindah antar menu (`Dashboard` → `Satker & Geofencing` → `Karyawan & Shift` → `Rekap Absensi`), pastikan sidebar tidak berkedip/ter-reload. Tekan `F5` untuk memastikan sesi login tetap bertahan.
@@ -118,19 +124,19 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
 - [ ] **Cek Window Registrasi:** Di `/admin/karyawan` → tab **Verifikasi & Registrasi**, pastikan opsi **Buka Pendaftaran Mandiri** aktif.
 - [ ] **Daftar Akun Baru:** Logout (dari menu akun di bawah sidebar), klik **Daftar Akun Baru** (`/register`), isi NIK, nama, email, HP, pilih Satker & Jabatan yang baru dibuat, lalu kirim.
 - [ ] **Uji Blokir Sebelum Verifikasi:** Coba login dengan akun yang baru didaftarkan → harus ditolak (`403` / menunggu verifikasi HRD).
-- [ ] **Approve oleh Admin:** Login kembali sebagai `superadmin@company.test`, buka tab **Verifikasi & Registrasi**, klik **Setujui** pada pendaftar baru tersebut.
+- [ ] **Approve oleh Admin:** Login kembali sebagai Super Admin pengujian, buka tab **Verifikasi & Registrasi**, klik **Setujui** pada pendaftar baru tersebut.
 - [ ] **Atur Shift Default/Jadwal:** Pada tab **Direktori Karyawan**, pastikan akun berstatus `ACTIVE` dan sudah memiliki `default_shift_id` / jadwal mingguan.
 
 ---
 
 ### Flow 4 — Mode Absen Karyawan (`Mobile / Web Inspector`)
-- [ ] **Masuk ke Mode Karyawan:** Login sebagai karyawan baru tadi (atau dari akun Admin klik menu akun di bawah sidebar → **Mode Absensi Mobile**).
-- [ ] **Cek Header & Avatar:** Pastikan avatar bulat di kanan atas memiliki border status koneksi, dan jika memakai akun Admin terdapat bar **Kembali ke Dashboard Admin** di paling atas.
+- [ ] **Masuk ke Mode Karyawan:** Logout dari akun Admin, lalu login memakai email karyawan yang telah disetujui. Rute `/m/*` khusus EMPLOYEE.
+- [ ] **Cek Shell:** Pastikan bottom navigation dan ConnectionBanner tampil; shell karyawan mobile tidak memiliki topbar header.
 - [ ] **Uji Responsif:** Resize lebar browser lewat Web Inspector (`390px` mobile vs `1280px` desktop) — pastikan navigasi berpindah mulus antara bottom nav dan top nav.
 - [ ] **Clock-In:** Pilih mode kerja (`WFO` / `WFH` / `Dinas Luar`), izinkan lokasi GPS & kamera selfie, ambil foto selfie, lalu tekan **Absen Masuk**.
   - *Uji negatif:* jika `WFO` di luar radius geofence Satker, pastikan muncul pesan error di luar radius.
 - [ ] **Clock-Out & Riwayat:** Tekan **Absen Pulang** (atau uji setelah melewati jam pulang), lalu buka tab **Riwayat** untuk memastikan catatan hadir/telat/denda tampil.
-- [ ] **Kembali ke Admin (jika Admin):** Klik **Kembali ke Dashboard Admin** pada bar atas (atau dari `/m/profil`).
+- [ ] **Isolasi Role:** Pastikan akun karyawan ditolak dari `/admin/*` dan akun Admin ditolak dari `/m/*`.
 
 ---
 
@@ -143,3 +149,18 @@ Dokumen ini merangkum seluruh fitur berdasarkan kontrak API resmi di [API-STATUS
 
 ### Flow 6 — Verifikasi Fitur Disabled
 - [ ] Pastikan item menu bertanda **Segera** (`Pengajuan ESS`, `Potongan Bulanan`, `Kasbon & Slip`, `Rekrutmen`, `Audit Log` di Admin; `ESS` & `Slip` di Mobile) serta tombol **Bulk Import (Segera)** tidak dapat diklik dan tidak memunculkan error `404` di Console/Network tab browser.
+
+
+### Flow 7 — Regresi Keamanan Sesi
+- [ ] Tanpa sesi cookie, bootstrap `/auth/refresh` dapat menghasilkan 401 sekali; tidak ada loop request atau query Satker sebelum login.
+- [ ] Login email berhasil tanpa 403 Origin; uji localhost, 127.0.0.1, dan IP LAN secara terpisah.
+- [ ] Respons JSON login/refresh tidak mengandung token; localStorage lama dihapus dan tidak dibuat ulang.
+- [ ] Origin asing/missing/null ditolak; jangan menghilangkan perlindungan CSRF untuk memperbaiki konfigurasi.
+- [ ] F5 memulihkan identitas lewat cookie + API; akun/role palsu di localStorage tidak memberikan akses.
+- [ ] Logout sukses membersihkan cookie dan identitas antar-tab; kegagalan jaringan ditampilkan sebagai gagal keluar.
+- [ ] Produksi mengeluarkan cookie Secure dengan prefiks __Host- dan menolak konfigurasi APP_ORIGIN yang belum lengkap.
+
+**Validasi otomatis 2026-12-12:** 33 test pada 4 file Vitest aktif dan typecheck FE
+lulus setelah perbaikan Origin. Build `next build --webpack` lulus sebelum
+perbaikan Origin; Turbopack terhalang sandbox saat membuka port internal.
+Checklist manual/E2E di atas belum dinyatakan lulus oleh hasil unit test tersebut.

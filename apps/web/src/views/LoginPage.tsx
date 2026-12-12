@@ -13,6 +13,10 @@ import { useConnection } from '@/core/connection/ConnectionProvider';
 import { clearFormDraft, loadFormDraft, saveFormDraft } from '@/core/storage/formDraftCache';
 
 const LOGIN_DRAFT_KEY = 'auth:login';
+const EmailLoginSchema = LoginSchema.refine((value) => value.identifier.includes('@'), {
+  path: ['identifier'],
+  message: 'Gunakan email terdaftar untuk masuk.',
+});
 
 export function LoginPage() {
   const { isAuthenticated, user, login } = useAuth();
@@ -25,7 +29,8 @@ export function LoginPage() {
 
   const { data: regOptions } = useQuery({
     queryKey: ['auth', 'registration-options'],
-    queryFn: () => apiClient.get<{ is_open: boolean }>('/auth/registration-options', { skipAuth: true }),
+    queryFn: () =>
+      apiClient.get<{ is_open: boolean }>('/auth/registration-options', { skipAuth: true }),
     staleTime: 60_000,
     retry: false,
   });
@@ -35,10 +40,11 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    resetField,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
-    resolver: zodResolver(LoginSchema),
+    resolver: zodResolver(EmailLoginSchema),
     mode: 'onBlur',
     reValidateMode: 'onChange',
     defaultValues: { identifier: cachedDraft.identifier, password: '' },
@@ -60,10 +66,20 @@ export function LoginPage() {
       clearFormDraft(LOGIN_DRAFT_KEY);
       toast.success('Berhasil masuk', `Selamat datang, ${loggedIn.full_name}`);
       const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-      if (from && from !== '/login') {
-        navigate(from, { replace: true });
+      const isSafeInternalPath =
+        typeof from === 'string' &&
+        from.startsWith('/') &&
+        !from.startsWith('//') &&
+        from !== '/login' &&
+        from !== '/register';
+      const defaultTarget = isAdminRole(loggedIn.role) ? '/admin/dashboard' : '/m/absen';
+      if (isSafeInternalPath) {
+        const isAllowedForRole = isAdminRole(loggedIn.role)
+          ? from.startsWith('/admin')
+          : from.startsWith('/m');
+        navigate(isAllowedForRole ? from : defaultTarget, { replace: true });
       } else {
-        navigate(isAdminRole(loggedIn.role) ? '/admin/dashboard' : '/m/absen', { replace: true });
+        navigate(defaultTarget, { replace: true });
       }
     } catch (err) {
       const msg =
@@ -71,6 +87,9 @@ export function LoginPage() {
           ? err.message
           : 'Gagal masuk. Periksa NIK/Email dan kata sandi Anda.';
       toast.error('Login gagal', msg);
+    } finally {
+      resetField('password');
+      setShowPassword(false);
     }
   };
 
@@ -81,7 +100,9 @@ export function LoginPage() {
         <YnLogo variant="icon" size="lg" />
         <div className="flex flex-col gap-0.5">
           <h1 className="font-headline text-headline-lg-mobile text-on-surface">AbsensiPro</h1>
-          <p className="font-body text-body-md text-outline">Portal Kehadiran & Operasional Satker</p>
+          <p className="font-body text-body-md text-outline">
+            Portal Kehadiran & Operasional Satker
+          </p>
         </div>
       </header>
 
@@ -92,7 +113,7 @@ export function LoginPage() {
             <div className="flex flex-col gap-1">
               <h2 className="font-title text-title-lg text-on-surface-card">Masuk ke Akun Anda</h2>
               <p className="font-body text-body-sm text-outline">
-                Gunakan NIK karyawan atau email terdaftar untuk absensi.
+                Gunakan email terdaftar untuk masuk dan melakukan absensi.
               </p>
             </div>
 
@@ -111,8 +132,9 @@ export function LoginPage() {
 
             <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
               <Input
-                label="NIK Karyawan atau Email"
-                placeholder="Contoh: 20240811042 atau nama@perusahaan.id"
+                label="Email"
+                type="email"
+                placeholder="nama@perusahaan.id"
                 autoComplete="username"
                 data-testid="auth-login-identifier-input"
                 leftIcon={<User className="w-4 h-4" />}
@@ -164,7 +186,7 @@ export function LoginPage() {
             <div className="rounded bg-surface-muted/70 border border-border px-3 py-2.5 flex items-start gap-2">
               <HelpCircle className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
               <p className="font-body text-body-sm text-on-surface-muted">
-                Karyawan baru dapat masuk menggunakan <span className="font-label text-on-surface">NIK Karyawan</span> (tanpa spasi) dan kata sandi awal dari Admin Wilayah.
+                Karyawan baru dapat masuk menggunakan email terdaftar setelah akun disetujui HRD.
               </p>
             </div>
           </CardContent>
@@ -209,7 +231,8 @@ export function LoginPage() {
             <span className="font-label text-on-surface">Super Admin</span>.
           </p>
           <p>
-            Siapkan <span className="font-label text-on-surface">NIK Karyawan</span> dan nama lengkap Anda saat menghubungi koordinator lapangan atau admin HR wilayah masing-masing.
+            Siapkan <span className="font-label text-on-surface">NIK Karyawan</span> dan nama
+            lengkap Anda saat menghubungi koordinator lapangan atau admin HR wilayah masing-masing.
           </p>
         </div>
       </Modal>

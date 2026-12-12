@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DEFAULT_LOCALE } from '@hris/shared';
 
 const WebEnvSchema = z.object({
-  NEXT_PUBLIC_API_BASE_URL: z.string().min(1).default('/api/v1'),
+  NEXT_PUBLIC_API_BASE_URL: z.literal('/api/v1').default('/api/v1'),
   NEXT_PUBLIC_SUPABASE_URL: z.string().url().optional(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1).optional(),
   NEXT_PUBLIC_APP_NAME: z.string().default('HRIS Absensi'),

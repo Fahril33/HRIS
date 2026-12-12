@@ -5,14 +5,66 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DataTable } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
-import { AuthProvider, RequireAuth, RequireRole } from '@/core/auth/AuthContext';
+import { AuthProvider, RequireAuth, RequireRole, useAuth } from '@/core/auth/AuthContext';
 
 const SESSION_KEY = 'absensipro.auth.session';
+
+function AuthProbe() {
+  const auth = useAuth();
+  return (
+    <>
+      <div data-testid="identity">{auth.user?.full_name ?? 'guest'}</div>
+      <div data-testid="loading">{auth.isLoading ? 'loading' : 'ready'}</div>
+      <div data-testid="session">{JSON.stringify(auth.session)}</div>
+      <button
+        onClick={() =>
+          void auth.login({ identifier: 'employee@example.test', password: 'private-password' })
+        }
+      >
+        Login test
+      </button>
+      <button onClick={() => void Promise.all([auth.refreshSession(), auth.refreshSession()])}>
+        Refresh test
+      </button>
+      <button onClick={() => void auth.logout()}>Logout test</button>
+    </>
+  );
+}
+
+const employee = {
+  id: '33333333-3333-4333-8333-333333333333',
+  employee_code: 'EMP02',
+  full_name: 'Cookie Employee',
+  email: 'employee@example.test',
+  role: 'employee',
+  region_id: null,
+  work_location_id: null,
+};
+
+function mountProbe() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+}
 
 describe('Wave 1 — UI Components & Auth/RBAC Guards', () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: false,
+          message: 'Silakan masuk',
+          error_code: 'UNAUTHORIZED',
+        }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      ),
+    );
   });
 
   it('DataTable renders rows, empty state, and pagination', () => {
@@ -26,7 +78,12 @@ describe('Wave 1 — UI Components & Auth/RBAC Guards', () => {
     const onPageChange = vi.fn();
 
     const { rerender } = render(
-      <DataTable columns={columns} data={[]} emptyTitle="Kosong" emptyDescription="Belum ada data" />,
+      <DataTable
+        columns={columns}
+        data={[]}
+        emptyTitle="Kosong"
+        emptyDescription="Belum ada data"
+      />,
     );
     expect(screen.getByText('Kosong')).toBeInTheDocument();
 
@@ -57,7 +114,7 @@ describe('Wave 1 — UI Components & Auth/RBAC Guards', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('AuthProvider clears expired session without refresh_token and redirects RequireAuth to /login', async () => {
+  it('AuthProvider removes legacy session and rejects missing cookie session and redirects RequireAuth to /login', async () => {
     window.localStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
@@ -123,11 +180,20 @@ describe('Wave 1 — UI Components & Auth/RBAC Guards', () => {
       }),
     );
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ success: true, data: empUser }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
+    vi.mocked(globalThis.fetch).mockImplementation(
+      async (url) =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: String(url).endsWith('/auth/refresh')
+              ? { expires_at: Math.floor(Date.now() / 1000) + 900 }
+              : empUser,
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
     );
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -157,5 +223,78 @@ describe('Wave 1 — UI Components & Auth/RBAC Guards', () => {
     await waitFor(() => {
       expect(screen.getByText('Portal Karyawan')).toBeInTheDocument();
     });
+  });
+
+  it('uses cookie login, retains no credentials in browser session, and clears identity on logout', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith('/auth/refresh'))
+        return new Response('{"success":false}', { status: 401 });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: String(url).endsWith('/auth/login')
+            ? { user: employee, expires_at: Math.floor(Date.now() / 1000) + 900 }
+            : null,
+        }),
+        {
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+    });
+    mountProbe();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByText('Login test'));
+    await waitFor(() =>
+      expect(screen.getByTestId('identity')).toHaveTextContent('Cookie Employee'),
+    );
+    expect(screen.getByTestId('session').textContent).not.toMatch(/token|password/);
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    const loginCall = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith('/auth/login'))!;
+    expect(loginCall[1]?.credentials).toBe('same-origin');
+    expect(new Headers(loginCall[1]?.headers).has('authorization')).toBe(false);
+    fireEvent.click(screen.getByText('Logout test'));
+    await waitFor(() => expect(screen.getByTestId('identity')).toHaveTextContent('guest'));
+  });
+
+  it('deduplicates concurrent refresh calls and never refreshes recursively when /me rejects', async () => {
+    vi.mocked(fetch).mockImplementation(
+      async (url) =>
+        new Response(
+          JSON.stringify({
+            success: String(url).endsWith('/auth/refresh'),
+            data: { expires_at: Math.floor(Date.now() / 1000) + 900 },
+          }),
+          {
+            status: String(url).endsWith('/auth/refresh') ? 200 : 401,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
+    );
+    mountProbe();
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('ready'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText('Refresh test'));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    expect(screen.getByTestId('identity')).toHaveTextContent('guest');
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh')),
+    ).toHaveLength(2);
+  });
+
+  it('ignores a forged admin profile in legacy localStorage when cookie authentication fails', async () => {
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        access_token: 'forged',
+        refresh_token: 'forged',
+        expires_at: Date.now(),
+        user: { ...employee, role: 'super_admin' },
+      }),
+    );
+    mountProbe();
+    await waitFor(() => expect(localStorage.getItem(SESSION_KEY)).toBeNull());
+    expect(screen.getByTestId('identity')).toHaveTextContent('guest');
   });
 });

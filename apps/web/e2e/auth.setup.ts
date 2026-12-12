@@ -38,8 +38,8 @@ setup('authenticate per-role accounts', async ({ browser }) => {
   const superAdminPage = await superAdminCtx.newPage();
   await loginAndSave(
     superAdminPage,
-    process.env.E2E_SUPER_ADMIN_EMAIL ?? 'superadmin@company.test',
-    process.env.E2E_SUPER_ADMIN_PASSWORD ?? 'Admin123!',
+    process.env.E2E_SUPER_ADMIN_EMAIL,
+    process.env.E2E_SUPER_ADMIN_PASSWORD,
     'super-admin.json',
     '/admin',
   );

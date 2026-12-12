@@ -13,9 +13,10 @@ Dokumen ini menjelaskan struktur fitur, aturan hak akses, serta relasi antar ent
 | `EMPLOYEE` | `employee` | Hanya data milik sendiri: Absen Selfie + GPS, Riwayat Kehadiran, Profil | `/m/*` |
 
 - **Penjaga Rute (`src/routes.tsx` & `src/core/auth/AuthContext.tsx`):**
-  - `RequireAuth`: menahan render hingga proses `hydrate()` selesai (`isLoading === false`) dan memastikan sesi valid serta belum kedaluwarsa.
+  - `RequireAuth`: menahan render hingga bootstrap refresh cookie dan `/auth/me` selesai (`isLoading === false`) dan memastikan sesi valid serta belum kedaluwarsa.
+  - Login memakai email terdaftar; identitas tidak dipercaya dari localStorage. Logout menampilkan kegagalan jika pencabutan sesi tidak dapat diselesaikan.
   - `RequireRole`: membatasi `/m/*` hanya untuk `['employee']`, `/admin/*` untuk `ADMIN_ROLES`, dan `/admin/audit` hanya untuk `['super_admin']`.
-  - `RegionFilterContext`: mengunci `regionId` untuk `branch_admin` sesuai `user.region_id` dan hanya memuat daftar `/satkers` setelah `isAuthenticated && isAdmin`.
+  - `RegionFilterContext`: mengunci `regionId` untuk `branch_admin` yang terikat Satker sesuai `user.region_id`; HRD tanpa Satker dapat memilih filter global. Daftar `/satkers` hanya dimuat setelah `isAuthenticated && isAdmin`. Batas filter UI bukan bukti otorisasi Satker pada backend.
 
 ---
 
@@ -71,8 +72,10 @@ Satker (Wilayah / Lokasi Kerja + Geofence + Config)
 
 | File | Tanggung Jawab |
 |---|---|
-| `src/core/connection/apiClient.ts` | HTTP client terpusat, injeksi `Authorization`, retry GET, dan callback `onUnauthorized` |
-| `src/core/auth/AuthContext.tsx` | Manajemen sesi JWT, auto-refresh, cross-tab sync, `RequireAuth`, `RequireRole` |
+| `src/core/connection/apiClient.ts` | HTTP client same-origin, cookie credentials, penolakan URL tidak aman, retry GET, dan callback refresh; tidak menyisipkan token Bearer dari JavaScript |
+| `src/core/auth/AuthContext.tsx` | Identitas dalam memori, bootstrap cookie + `/me`, auto-refresh, Web Locks/BroadcastChannel, `RequireAuth`, `RequireRole` |
+| `src/server/apiProxy.ts` + `app/api/v1/[...path]/route.ts` | BFF server: cookie HttpOnly, Origin/CSRF, token ke Go, no-store, batas body dan penyaringan header |
+| `src/core/storage/formDraftCache.ts` | Penyaringan credential rekursif saat menyimpan dan membaca draft |
 | `src/core/region/RegionFilterContext.tsx` | Filter wilayah global (`?region_id=`), penguncian wilayah `HRD`, timezone aktif |
 | `src/features/admin-ops/attendanceAdapter.ts` | Normalisasi DTO Go v2 ↔ UI, mapping status dua arah, dan formatter RFC3339 |
 | `src/features/admin-ops/format.ts` | Penanggalan lokal (`getLocalTodayIso`, `getLocalMonthYear`), `formatEmployeeIdentityCode`, `formatPositionLabel`, format Rupiah & jam |

@@ -11,9 +11,8 @@ import {
 import { Navigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  AuthSessionSchema,
+  AuthUserSchema,
   isAdminRole,
-  type AuthSession,
   type AuthUser,
   type LoginInput,
   type UserRole,
@@ -22,54 +21,30 @@ import { ApiClientError, apiClient, configureApiClient } from '../connection/api
 
 const SESSION_STORAGE_KEY = 'absensipro.auth.session';
 const REFRESH_LEEWAY_SECONDS = 60;
+export interface BrowserSession {
+  user: AuthUser;
+  expires_at: number;
+}
 
 function nowEpochSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
-
-function isSessionExpired(session: AuthSession): boolean {
+function isSessionExpired(session: BrowserSession): boolean {
   return session.expires_at <= nowEpochSeconds();
 }
-
-function isSessionExpiringSoon(session: AuthSession): boolean {
+function isSessionExpiringSoon(session: BrowserSession): boolean {
   return session.expires_at <= nowEpochSeconds() + REFRESH_LEEWAY_SECONDS;
 }
-
-function readStoredSession(): AuthSession | null {
-  try {
-    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = AuthSessionSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) {
-      window.localStorage.removeItem(SESSION_STORAGE_KEY);
-      return null;
-    }
-    if (isSessionExpired(parsed.data) && !parsed.data.refresh_token) {
-      window.localStorage.removeItem(SESSION_STORAGE_KEY);
-      return null;
-    }
-    return parsed.data;
-  } catch {
-    return null;
+async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request('absensipro.auth.session', task);
   }
-}
-
-function writeStoredSession(session: AuthSession | null): void {
-  try {
-    if (!session) {
-      window.localStorage.removeItem(SESSION_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // Ignore storage quota errors in restricted webviews.
-  }
+  return task();
 }
 
 export interface AuthContextValue {
-  session: AuthSession | null;
+  session: BrowserSession | null;
   user: AuthUser | null;
-  accessToken: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
@@ -79,7 +54,7 @@ export interface AuthContextValue {
   hasRole: (...roles: UserRole[]) => boolean;
   login: (input: LoginInput) => Promise<AuthUser>;
   logout: () => Promise<void>;
-  refreshSession: () => Promise<AuthSession | null>;
+  refreshSession: () => Promise<BrowserSession | null>;
   refreshUser: () => Promise<AuthUser | null>;
 }
 
@@ -104,7 +79,12 @@ function mapV2Role(role: string): UserRole {
 }
 
 function normalizeUserIdentity(raw: AuthUser | RawV2User): AuthUser {
-  if ('satker' in raw || raw.role === 'SUPER_ADMIN' || raw.role === 'HRD' || raw.role === 'EMPLOYEE') {
+  if (
+    'satker' in raw ||
+    raw.role === 'SUPER_ADMIN' ||
+    raw.role === 'HRD' ||
+    raw.role === 'EMPLOYEE'
+  ) {
     const v2 = raw as RawV2User;
     return {
       id: v2.id,
@@ -123,221 +103,167 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [session, setSession] = useState<AuthSession | null>(() => readStoredSession());
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const sessionRef = useRef<AuthSession | null>(session);
-  const refreshFlightRef = useRef<Promise<AuthSession | null> | null>(null);
+  const [session, setSession] = useState<BrowserSession | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const sessionRef = useRef<BrowserSession | null>(null);
+  const refreshFlightRef = useRef<Promise<BrowserSession | null> | null>(null);
+  const generation = useRef(0);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   const commitSession = useCallback(
-    (next: AuthSession | null) => {
-      const prevUserId = sessionRef.current?.user.id ?? null;
-      const prevRole = sessionRef.current?.user.role ?? null;
+    (next: BrowserSession | null) => {
+      const previous = sessionRef.current;
       sessionRef.current = next;
       setSession(next);
-      writeStoredSession(next);
-      if (!next || next.user.id !== prevUserId || next.user.role !== prevRole) {
+      if (
+        !next ||
+        previous?.user.id !== next.user.id ||
+        previous?.user.role !== next.user.role ||
+        previous?.user.region_id !== next.user.region_id
+      )
         queryClient.clear();
-      }
     },
     [queryClient],
   );
 
-  const logout = useCallback(async () => {
-    const token = sessionRef.current?.access_token;
-    const refreshToken = sessionRef.current?.refresh_token;
-    if (token) {
-      await apiClient
-        .post('/auth/logout', { refresh_token: refreshToken ?? '' }, { allowOffline: true })
-        .catch(() => undefined);
-    }
-    commitSession(null);
-  }, [commitSession]);
-
-  const refreshSession = useCallback(async (): Promise<AuthSession | null> => {
-    const current = sessionRef.current;
-    if (!current?.refresh_token) {
-      commitSession(null);
-      return null;
-    }
-
-    if (refreshFlightRef.current) {
-      return refreshFlightRef.current;
-    }
-
-    const promise = (async (): Promise<AuthSession | null> => {
+  const refreshSession = useCallback((): Promise<BrowserSession | null> => {
+    if (refreshFlightRef.current) return refreshFlightRef.current;
+    const currentGeneration = generation.current;
+    const pending = withSessionLock(async () => {
       try {
-        const next = await apiClient.post<
-          AuthSession | { access_token: string; refresh_token: string; expires_in?: number }
-        >(
+        const next = await apiClient.post<{ expires_at: number }>(
           '/auth/refresh',
-          { refresh_token: current.refresh_token },
+          {},
           { skipAuth: true },
         );
-
-        let updatedSession: AuthSession;
-        if ('user' in next && next.user) {
-          updatedSession = AuthSessionSchema.parse({
-            ...next,
-            user: normalizeUserIdentity(next.user),
-          });
-        } else {
-          updatedSession = {
-            access_token: next.access_token,
-            refresh_token: next.refresh_token,
-            expires_at: nowEpochSeconds() + ('expires_in' in next ? (next.expires_in ?? 900) : 900),
-            user: current.user,
-          };
-        }
-
-        commitSession(updatedSession);
-
-        // Sync fresh user profile/role from /auth/me after token refresh
-        try {
-          const freshRaw = await apiClient.get<AuthUser | RawV2User>('/auth/me');
-          const synced: AuthSession = { ...updatedSession, user: normalizeUserIdentity(freshRaw) };
-          commitSession(synced);
-          return synced;
-        } catch (meErr) {
-          if (meErr instanceof ApiClientError && (meErr.status === 401 || meErr.status === 403)) {
-            commitSession(null);
-            return null;
-          }
-          return updatedSession;
-        }
+        // skipAuth also prevents a recursive refresh when /me rejects the renewed session.
+        const raw = await apiClient.get<AuthUser | RawV2User>('/auth/me', { skipAuth: true });
+        const updated: BrowserSession = {
+          expires_at: next.expires_at,
+          user: AuthUserSchema.parse(normalizeUserIdentity(raw)),
+        };
+        if (!Number.isFinite(updated.expires_at)) throw new Error('Invalid session expiry');
+        if (generation.current !== currentGeneration) return null;
+        commitSession(updated);
+        return updated;
       } catch (err) {
         if (
-          (err instanceof ApiClientError && (err.status === 400 || err.status === 401 || err.status === 403 || err.status === 404)) ||
-          isSessionExpired(current)
-        ) {
+          generation.current === currentGeneration &&
+          ((err instanceof ApiClientError && [400, 401, 403].includes(err.status)) ||
+            (sessionRef.current && isSessionExpired(sessionRef.current)))
+        )
           commitSession(null);
-        }
         return null;
-      } finally {
-        refreshFlightRef.current = null;
       }
-    })();
+    }).finally(() => {
+      refreshFlightRef.current = null;
+    });
+    refreshFlightRef.current = pending;
+    return pending;
+  }, [commitSession]);
 
-    refreshFlightRef.current = promise;
-    return promise;
+  const logout = useCallback(async () => {
+    // Keep the local session on network failure so logout can be retried honestly.
+    await withSessionLock(() =>
+      apiClient.post('/auth/logout', {}, { skipAuth: true, allowOffline: true }),
+    );
+    generation.current++;
+    commitSession(null);
+    channelRef.current?.postMessage('logout');
   }, [commitSession]);
 
   useEffect(() => {
     configureApiClient({
-      getAccessToken: () => sessionRef.current?.access_token ?? null,
-      onUnauthorized: async () => {
-        const renewed = await refreshSession();
-        if (!renewed) {
-          commitSession(null);
-        }
-        return renewed?.access_token ?? null;
-      },
+      getAccessToken: () => null,
+      onUnauthorized: async () => Boolean(await refreshSession()),
     });
-  }, [commitSession, refreshSession]);
-
-  useEffect(() => {
-    let active = true;
-
-    async function hydrate() {
-      const stored = sessionRef.current;
-      if (!stored) {
-        if (active) setIsLoading(false);
-        return;
-      }
-
-      if (isSessionExpiringSoon(stored)) {
-        const renewed = await refreshSession();
-        if (!renewed && isSessionExpired(stored)) {
-          commitSession(null);
-        }
-      } else {
-        try {
-          const freshRaw = await apiClient.get<AuthUser | RawV2User>('/auth/me');
-          if (active && sessionRef.current) {
-            commitSession({ ...sessionRef.current, user: normalizeUserIdentity(freshRaw) });
-          }
-        } catch (err) {
-          if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
-            commitSession(null);
-          }
-        }
-      }
-
-      if (active) setIsLoading(false);
+    // Never hydrate credentials or identity from the old browser-controlled session.
+    try {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      /* Storage may be disabled. */
     }
-
-    void hydrate();
+    let active = true;
+    void refreshSession().finally(() => {
+      if (active) setIsLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, [commitSession, refreshSession]);
+  }, [refreshSession]);
 
   useEffect(() => {
     if (!session) return;
-    const msUntilRefresh = Math.max(5_000, (session.expires_at - REFRESH_LEEWAY_SECONDS - nowEpochSeconds()) * 1000);
-    const timer = window.setTimeout(() => {
-      void refreshSession();
-    }, msUntilRefresh);
+    const timer = window.setTimeout(
+      () => {
+        void refreshSession();
+      },
+      Math.max(5_000, (session.expires_at - REFRESH_LEEWAY_SECONDS - nowEpochSeconds()) * 1000),
+    );
     return () => window.clearTimeout(timer);
   }, [session, refreshSession]);
 
   useEffect(() => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key !== SESSION_STORAGE_KEY) return;
-      const next = readStoredSession();
-      sessionRef.current = next;
-      setSession(next);
-      if (!next) {
-        queryClient.clear();
+    const channel =
+      typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('hris-auth') : null;
+    channelRef.current = channel;
+    if (channel)
+      channel.onmessage = (event) => {
+        // Notifications contain no credentials or profile data. Identity always comes from the API.
+        generation.current++;
+        commitSession(null);
+        if (event.data === 'login') void refreshSession();
+      };
+    const onVisible = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        sessionRef.current &&
+        isSessionExpiringSoon(sessionRef.current)
+      ) {
+        void refreshSession();
       }
     };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, [queryClient]);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      channel?.close();
+      channelRef.current = null;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [commitSession, refreshSession]);
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthUser> => {
-      const payload = {
-        email: input.identifier,
-        password: input.password,
-      };
-      const raw = await apiClient.post<
-        | AuthSession
-        | {
-            tokens: { access_token: string; refresh_token: string; expires_in: number };
-            user: RawV2User;
-          }
-      >('/auth/login', payload, {
-        skipAuth: true,
-        lockKey: 'auth:login',
-      });
-
-      let normalized: AuthSession;
-      if ('tokens' in raw) {
-        normalized = {
-          access_token: raw.tokens.access_token,
-          refresh_token: raw.tokens.refresh_token,
-          expires_at: Math.floor(Date.now() / 1000) + (raw.tokens.expires_in || 900),
-          user: normalizeUserIdentity(raw.user),
+      return withSessionLock(async () => {
+        const raw = await apiClient.post<{ expires_at: number; user: RawV2User }>(
+          '/auth/login',
+          {
+            email: input.identifier,
+            password: input.password,
+          },
+          { skipAuth: true, lockKey: 'auth:login' },
+        );
+        const next: BrowserSession = {
+          expires_at: raw.expires_at,
+          user: AuthUserSchema.parse(normalizeUserIdentity(raw.user)),
         };
-      } else {
-        normalized = AuthSessionSchema.parse({
-          ...raw,
-          user: normalizeUserIdentity(raw.user),
-        });
-      }
-
-      commitSession(normalized);
-      return normalized.user;
+        if (!Number.isFinite(next.expires_at)) throw new Error('Invalid session expiry');
+        generation.current++;
+        commitSession(next);
+        channelRef.current?.postMessage('login');
+        return next.user;
+      });
     },
     [commitSession],
   );
 
   const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     if (!sessionRef.current) return null;
+    const currentGeneration = generation.current;
     const raw = await apiClient.get<AuthUser | RawV2User>('/auth/me');
-    const freshUser = normalizeUserIdentity(raw);
-    commitSession({ ...sessionRef.current, user: freshUser });
-    return freshUser;
+    if (currentGeneration !== generation.current || !sessionRef.current) return null;
+    const user = AuthUserSchema.parse(normalizeUserIdentity(raw));
+    commitSession({ ...sessionRef.current, user });
+    return user;
   }, [commitSession]);
 
   const user = session?.user ?? null;
@@ -354,13 +280,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       session,
       user,
-      accessToken: session?.access_token ?? null,
       isLoading,
       isAuthenticated: Boolean(!isLoading && session && user && !isSessionExpired(session)),
-      isAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && isAdminRole(user.role)),
-      isSuperAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'super_admin'),
-      isBranchAdmin: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'branch_admin'),
-      isEmployee: Boolean(!isLoading && session && user && !isSessionExpired(session) && user.role === 'employee'),
+      isAdmin: Boolean(
+        !isLoading && session && user && !isSessionExpired(session) && isAdminRole(user.role),
+      ),
+      isSuperAdmin: Boolean(
+        !isLoading && session && user && !isSessionExpired(session) && user.role === 'super_admin',
+      ),
+      isBranchAdmin: Boolean(
+        !isLoading && session && user && !isSessionExpired(session) && user.role === 'branch_admin',
+      ),
+      isEmployee: Boolean(
+        !isLoading && session && user && !isSessionExpired(session) && user.role === 'employee',
+      ),
       hasRole,
       login,
       logout,

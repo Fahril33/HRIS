@@ -4,6 +4,36 @@ Seluruh perubahan tercatat sejak sinkronisasi dengan `hris-attendance-api` (Go b
 
 ---
 
+
+## [2026-12-12] — Credential dan Sesi melalui BFF
+
+- Mengganti persistensi token localStorage dengan cookie HttpOnly melalui Next.js
+  Route Handler; token tidak dikembalikan dalam JSON browser.
+- Menambahkan pemeriksaan CSRF Origin, Secure host cookies pada produksi,
+  no-store, batas request proxy, dan penyaringan header ke Go.
+- Menjaga rotasi/logout dengan Web Locks, bootstrap profil dari API, serta
+  pemberitahuan antar-tab tanpa credential; kegagalan logout ditampilkan.
+- Menyaring credential dalam draft secara rekursif, menonaktifkan persistensi
+  Supabase lama, dan menghapus password E2E bawaan.
+- Menyesuaikan Origin development dengan header Host agar akses localhost,
+  127.0.0.1, dan IP LAN tidak ditolak saat Next.js bind ke 0.0.0.0; Origin asing,
+  kosong/null, port berbeda, dan forwarded-host palsu tetap ditolak.
+- Login memakai email terdaftar; password dikosongkan setelah percobaan dan
+  tujuan redirect dibatasi ke rute internal sesuai role.
+- Menambahkan HSTS produksi, fallback logout access kedaluwarsa, parser error
+  yang toleran terhadap envelope tidak lengkap, dan penyertaan Route Handler .ts
+  dalam typecheck.
+- Menyelaraskan seluruh panduan frontend terkait: arsitektur, walkthrough,
+  pemakaian non-IT, running lintas perangkat/tanpa make, pemetaan migrasi,
+  roadmap, relasi fitur, checklist QA, dan automation plan.
+- Validasi terakhir: 33 test / 4 file Vitest aktif serta typecheck FE lulus sesudah
+  perbaikan Origin. Build Webpack lulus sebelum perbaikan Origin; Turbopack
+  terhalang sandbox. E2E live dan test Go tidak dijalankan untuk perubahan FE ini.
+- Produksi wajib mengatur APP_ORIGIN HTTPS dan ingress tepercaya. Detail kontrak,
+  konfigurasi, serta pekerjaan backend ada di FRONTEND_ARCHITECTURE.md bagian 6.
+
+---
+
 ## [2026-12-12] — UX Mobile, Dialog Konfirmasi, Reset Form Satker, & Automation Suite
 
 ### Changed & Added

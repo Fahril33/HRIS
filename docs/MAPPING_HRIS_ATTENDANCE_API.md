@@ -2,6 +2,14 @@
 
 Dokumen ini memetakan seluruh **path API, rute frontend, tabel database, role, konvensi payload, dan fitur** antara aplikasi saat ini (`apps/web`, `apps/api`, `packages/shared`, `supabase/`) dengan spesifikasi target di [hris-attendance-api/CLAUDE.md](../hris-attendance-api/CLAUDE.md), [openapi.yaml](../hris-attendance-api/docs/openapi.yaml), dan [schema.sql](../hris-attendance-api/docs/schema.sql).
 
+> **Status 2026-12-12:** Tabel berikut membandingkan implementasi legacy dengan
+> rancangan migrasi; bukan konfigurasi runtime frontend terbaru. `apps/web` kini
+> memakai Next.js BFF same-origin `/api/v1`, cookie HttpOnly untuk kedua token,
+> login email, serta role adapter Go → UI. Kontrak Go tetap mengirim token ke BFF;
+> kontrak browser hanya mengirim profil dan expiry. Lihat
+> [walkthrough terbaru](WALKTHROUGH_FE_HRIS_API.md) dan
+> [arsitektur keamanan](FRONTEND_ARCHITECTURE.md#6-pengamanan-credential-febe-2026-12-12).
+
 ---
 
 ## 1. Perbedaan Konvensi & Fondasi Sistem

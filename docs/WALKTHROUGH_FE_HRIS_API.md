@@ -1,6 +1,6 @@
 # Walkthrough Integrasi Frontend (`@hris/web`) dengan `hris-attendance-api`
 
-> **Terakhir diperbarui:** 2026-12-11  
+> **Terakhir diperbarui:** 2026-12-12\
 > **Backend Target:** `hris-attendance-api` (Go, port `8080`, base path `/api/v1`)  
 > **Frontend:** `apps/web` (Next.js 16.5.1 + React 18 + React Router, port `3000`)
 
@@ -8,9 +8,12 @@
 
 ## 1. Ringkasan Arsitektur Koneksi
 
-1. **Next.js Rewrite Proxy (`apps/web/next.config.ts` & `apps/web/.env`):**
+1. **Next.js BFF (`app/api/v1/[...path]/route.ts`, `src/server/apiProxy.ts`, dan `apps/web/.env`):**
    - Browser memanggil `/api/v1/...` pada origin yang sama (`http://localhost:3000`).
-   - `next.config.ts` meneruskan `/api/:path*` dan `/health` ke `API_ORIGIN=http://localhost:8080` (`hris-attendance-api`).
+   - Route Handler meneruskan `/api/v1/*` ke `API_ORIGIN=http://localhost:8080`.
+   - BFF mengambil token login/refresh ke cookie HttpOnly dan menyisipkan Bearer hanya pada request server ke Go. Browser menerima profil dan `expires_at`, tanpa token JSON.
+   - Rewrite API langsung dihapus; hanya rewrite legacy `/health` yang tersisa di `next.config.ts`. Indikator koneksi menggunakan `/api/v1/healthz`.
+   - Mutasi wajib lolos Origin/CSRF. Development menggunakan Host request jika APP_ORIGIN kosong; produksi wajib APP_ORIGIN HTTPS dan cookie Secure dengan prefiks __Host-.
    - Frontend memakai `NEXT_PUBLIC_API_BASE_URL=/api/v1` sehingga bebas masalah CORS di browser.
 2. **Routing Hybrid Next.js + React Router:**
    - `apps/web/app/[[...path]]/page.tsx` memuat `src/App.tsx` secara client-side (`ssr: false`).
@@ -19,9 +22,14 @@
    - **Terminal 1 (Go Backend `:8080`):**
      ```sh
      cd hris-attendance-api
+     set -a
+     source .env
+     set +a
      docker compose up -d
-     docker compose run --rm migrate -path=/migrations -database "postgres://hris:hris@postgres:5432/hris_attendance?sslmode=disable" up
-     set -a && source .env && set +a && go run ./cmd/api
+     docker compose ps
+     # Tunggu postgres, redis, dan storage healthy sebelum migrasi.
+     docker compose run --rm migrate -path=/migrations -database="$MIGRATE_DATABASE_URL" up
+     CGO_ENABLED=0 GOTOOLCHAIN=local go run ./cmd/api
      ```
    - **Terminal 2 (Frontend `:3000`):**
      ```sh
@@ -33,14 +41,17 @@
 
 ## 2. Alur Autentikasi, Sesi Expired, & Hak Akses (`AuthContext.tsx` & `routes.tsx`)
 
-1. **Hidrasi Sesi (`hydrate()`):**
-   - Saat aplikasi dibuka, `isLoading` bernilai `true` dan `isAuthenticated` tetap **`false`** hingga sesi diverifikasi.
-   - `RegionFilterProvider` hanya menembak `GET /api/v1/satkers` setelah `isAuthenticated && isAdmin` bernilai `true` (mencegah request `401` sebelum verifikasi selesai).
-   - Jika `expires_at` kurang dari 60 detik atau sudah lewat, frontend otomatis memanggil `POST /api/v1/auth/refresh`.
-   - Jika refresh gagal (`400`/`401`/`403`/`404`) atau `GET /api/v1/auth/me` mengembalikan `401`/`403`, sesi langsung dibersihkan (`commitSession(null)`), cache React Query di-reset (`queryClient.clear()`), dan user diarahkan ke `/login`.
-2. **Auto-Refresh & Sinkronisasi Antar-Tab:**
-   - Timer menjadwalkan refresh otomatis 60 detik sebelum token kedaluwarsa.
-   - Event `storage` pada `absensipro.auth.session` menyinkronkan status logout/expired ke seluruh tab yang terbuka.
+1. **Bootstrap Sesi Cookie:**
+   - Aplikasi menghapus `absensipro.auth.session` lama dari localStorage dan menjaga `isAuthenticated=false` selama bootstrap.
+   - Panggil `POST /auth/refresh`, lalu `GET /auth/me` untuk memperoleh identitas dari Go. Tanpa cookie yang valid, refresh dapat menghasilkan `401` sekali sebelum login.
+   - Sesi browser hanya memuat `user` dan `expires_at` dalam memori. Login memakai email + password; password dikosongkan setelah percobaan.
+   - `400`/`401`/`403` pada refresh atau `/me` menghapus identitas lokal dan cache React Query. Gangguan jaringan tidak dianggap otomatis sebagai pencabutan sesi yang masih valid.
+   - Query Satker hanya berjalan setelah autentikasi admin siap. Filter HRD di FE tetap membutuhkan penegakan scope di Go.
+2. **Refresh, Logout, dan Antar-Tab:**
+   - Refresh dijadwalkan 60 detik sebelum expiry, dideduplikasi dalam satu tab, dan diserialkan lintas tab lewat Web Locks jika tersedia.
+   - BroadcastChannel mengirim pemberitahuan login/logout tanpa credential; profil selalu diperoleh dari API.
+   - `/me` setelah refresh tidak memicu refresh rekursif. Respons async lama tidak boleh mengembalikan identitas setelah pergantian sesi.
+   - Logout mencabut refresh lewat Go lalu menghapus cookie. Access yang kedaluwarsa diperbarui untuk menyelesaikan pencabutan. Gangguan jaringan ditampilkan sebagai gagal logout agar dapat dicoba kembali.
 3. **Penegakan Hak Akses Mutlak (RBAC):**
    - Mapping role backend → UI: `SUPER_ADMIN` → `super_admin`, `HRD` → `branch_admin`, `EMPLOYEE` → `employee` (role tak dikenal ditolak dengan error).
    - `/m/*` dibungkus `<RequireAuth><RequireRole roles={['employee']}>` (khusus karyawan).

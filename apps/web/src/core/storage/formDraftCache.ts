@@ -7,15 +7,7 @@
 
 const STORAGE_PREFIX = 'hris:form-draft:v1:';
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const SENSITIVE_KEYS = new Set([
-  'password',
-  'confirmPassword',
-  'confirm_password',
-  'token',
-  'refreshToken',
-  'refresh_token',
-  'pin',
-]);
+const SENSITIVE_KEY = /password|token|secret|authorization|credential|^pin$|^cookie$/i;
 
 interface StoredDraftEnvelope<T> {
   updatedAt: number;
@@ -35,21 +27,25 @@ function getStorage(): Storage | null {
 function sanitizeDraftData<T extends Record<string, unknown>>(data: T): Partial<T> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data)) {
-    if (!SENSITIVE_KEYS.has(key)) {
-      cleaned[key] = value;
+    if (!SENSITIVE_KEY.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key)) {
+      cleaned[key] = sanitizeValue(value);
     }
   }
   return cleaned as Partial<T>;
+}
+
+function sanitizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeValue);
+  if (value && typeof value === 'object')
+    return sanitizeDraftData(value as Record<string, unknown>);
+  return value;
 }
 
 /**
  * Loads a cached form draft merged with `fallback` defaults.
  * Expired or malformed entries are removed automatically.
  */
-export function loadFormDraft<T extends Record<string, unknown>>(
-  formKey: string,
-  fallback: T,
-): T {
+export function loadFormDraft<T extends Record<string, unknown>>(formKey: string, fallback: T): T {
   const storage = getStorage();
   if (!storage) return fallback;
 
@@ -70,7 +66,9 @@ export function loadFormDraft<T extends Record<string, unknown>>(
       return fallback;
     }
 
-    return { ...fallback, ...sanitizeDraftData(parsed.data as Record<string, unknown>) };
+    const cleaned = sanitizeDraftData(parsed.data as Record<string, unknown>);
+    storage.setItem(fullKey, JSON.stringify({ ...parsed, data: cleaned }));
+    return { ...fallback, ...cleaned };
   } catch {
     storage.removeItem(fullKey);
     return fallback;

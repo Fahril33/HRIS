@@ -17,7 +17,10 @@ export class ApiClientError extends Error {
   readonly code: string;
   readonly details?: unknown;
 
-  constructor(message: string, options: { status?: number; code?: string; details?: unknown } = {}) {
+  constructor(
+    message: string,
+    options: { status?: number; code?: string; details?: unknown } = {},
+  ) {
     super(message);
     this.name = 'ApiClientError';
     this.status = options.status ?? 0;
@@ -29,7 +32,7 @@ export class ApiClientError extends Error {
 interface ApiClientConfig {
   getAccessToken: () => string | null;
   getTimezone: () => string;
-  onUnauthorized?: () => Promise<string | null> | void;
+  onUnauthorized?: () => Promise<boolean | string | null> | void;
 }
 
 let clientConfig: ApiClientConfig = {
@@ -93,6 +96,9 @@ function buildUrl(
   query?: Record<string, string | number | boolean | null | undefined>,
 ): string {
   const base = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '');
+  if (base !== '/api/v1' || /[\\?#]/.test(path) || path.includes('..') || path.startsWith('//')) {
+    throw new ApiClientError('Alamat API tidak diizinkan.', { code: 'UNSAFE_API_URL' });
+  }
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const fullPath = cleanPath.startsWith(base) ? cleanPath : `${base}${cleanPath}`;
 
@@ -163,8 +169,7 @@ async function performRequest<T>(
   const method = (options.method ?? 'GET').toUpperCase();
   const isGet = method === 'GET';
   const offline =
-    (typeof navigator !== 'undefined' && !navigator.onLine) ||
-    getConnectionStatus() === 'offline';
+    (typeof navigator !== 'undefined' && !navigator.onLine) || getConnectionStatus() === 'offline';
 
   if (!isGet && !options.allowOffline && offline) {
     throw new ApiClientError(resolveOfflineMessage(options.criticalOperation), {
@@ -187,12 +192,8 @@ async function performRequest<T>(
     headers.set('Idempotency-Key', options.idempotencyKey);
   }
 
-  if (!options.skipAuth) {
-    const token = clientConfig.getAccessToken();
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
-  }
+  // Cookies are attached only to the same-origin BFF. Browser code never handles bearer tokens.
+  headers.delete('Authorization');
 
   let requestBody: BodyInit | undefined;
   if (options.body !== undefined) {
@@ -215,7 +216,9 @@ async function performRequest<T>(
     headers,
     body: requestBody,
     signal: options.signal,
-    cache: isGet ? 'no-store' : undefined,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
   };
 
   const maxAttempts = isGet ? 1 + APP_CONSTANTS.API_GET_MAX_RETRIES : 1;
@@ -225,7 +228,12 @@ async function performRequest<T>(
     try {
       const response = await executeFetchWithTimeout(url, fetchInit, timeoutMs);
 
-      if (response.status === 401 && !options.skipAuth && !hasRetriedUnauthorized && clientConfig.onUnauthorized) {
+      if (
+        response.status === 401 &&
+        !options.skipAuth &&
+        !hasRetriedUnauthorized &&
+        clientConfig.onUnauthorized
+      ) {
         const refreshedToken = await clientConfig.onUnauthorized();
         if (refreshedToken) {
           return performRequest<T>(path, options, true);
@@ -234,7 +242,9 @@ async function performRequest<T>(
 
       const contentType = response.headers.get('content-type') ?? '';
       const isJson = contentType.includes('application/json');
-      const payload: unknown = isJson ? await response.json().catch(() => null) : await response.text().catch(() => '');
+      const payload: unknown = isJson
+        ? await response.json().catch(() => null)
+        : await response.text().catch(() => '');
 
       if (!response.ok) {
         if (
@@ -244,20 +254,30 @@ async function performRequest<T>(
           (payload as { success?: unknown }).success === false &&
           'error_code' in payload
         ) {
-          const v2Err = payload as { error_code: string; message?: string; errors?: Record<string, string> };
-          throw new ApiClientError(resolveRpcOrApiMessage(v2Err.error_code, v2Err.message ?? 'Permintaan gagal'), {
-            status: response.status,
-            code: v2Err.error_code,
-            details: v2Err.errors,
-          });
+          const v2Err = payload as {
+            error_code: string;
+            message?: string;
+            errors?: Record<string, string>;
+          };
+          throw new ApiClientError(
+            resolveRpcOrApiMessage(v2Err.error_code, v2Err.message ?? 'Permintaan gagal'),
+            {
+              status: response.status,
+              code: v2Err.error_code,
+              details: v2Err.errors,
+            },
+          );
         }
 
-        if (isApiError(payload)) {
-          throw new ApiClientError(resolveRpcOrApiMessage(payload.error.code, payload.error.message), {
-            status: response.status,
-            code: payload.error.code,
-            details: payload.error.details,
-          });
+        if (isApiError(payload) && payload.error && typeof payload.error.code === 'string') {
+          throw new ApiClientError(
+            resolveRpcOrApiMessage(payload.error.code, payload.error.message),
+            {
+              status: response.status,
+              code: payload.error.code,
+              details: payload.error.details,
+            },
+          );
         }
 
         const fallbackMsg =
@@ -297,7 +317,8 @@ async function performRequest<T>(
     }
   }
 
-  const isTimeout = lastNetworkError instanceof DOMException && lastNetworkError.name === 'AbortError';
+  const isTimeout =
+    lastNetworkError instanceof DOMException && lastNetworkError.name === 'AbortError';
   throw new ApiClientError(
     isTimeout
       ? 'Waktu tunggu koneksi ke server habis. Periksa koneksi internet Anda dan coba lagi.'

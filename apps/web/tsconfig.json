@@ -29,6 +29,7 @@
     "next-env.d.ts",
     ".next/types/**/*.ts",
     "app/**/*.tsx",
+    "app/**/*.ts",
     "src/**/*.ts",
     "src/**/*.tsx",
     "playwright.config.ts",
