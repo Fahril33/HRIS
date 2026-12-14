@@ -6,7 +6,8 @@ import {
   useMemo,
   type ReactNode,
 } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { ADMIN_NAV_ITEMS } from '@/layouts/adminNavConfig';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { DEFAULT_TIMEZONE, type Region, type RegionTimezone } from '@hris/shared';
 import { useAuth } from '../auth/AuthContext';
@@ -38,6 +39,10 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
   });
 
   const urlRegionId = searchParams.get('region_id');
+  const { pathname } = useLocation();
+  const syncBranchFilter = ADMIN_NAV_ITEMS.some(
+    (item) => item.to === pathname && (!item.roles || item.roles.includes('branch_admin')),
+  );
   const lockedRegionId = isBranchAdmin ? (user?.region_id ?? null) : null;
   const regionId = lockedRegionId ?? (urlRegionId && urlRegionId.trim() !== '' ? urlRegionId : null);
 
@@ -62,7 +67,7 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
 
   // Ensure branch_admin URL stays synced with their assigned region_id when on admin pages
   useEffect(() => {
-    if (isBranchAdmin && lockedRegionId && urlRegionId !== lockedRegionId) {
+    if (syncBranchFilter && isBranchAdmin && lockedRegionId && urlRegionId !== lockedRegionId) {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -72,7 +77,7 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
         { replace: true },
       );
     }
-  }, [isBranchAdmin, lockedRegionId, urlRegionId, setSearchParams]);
+  }, [syncBranchFilter, isBranchAdmin, lockedRegionId, urlRegionId, setSearchParams]);
 
   const activeRegion = useMemo(
     () => (regionId ? regions.find((r) => r.id === regionId) ?? null : null),

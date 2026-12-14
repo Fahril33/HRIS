@@ -1,11 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { skipIfMissingCredentials } from './helpers';
 
 test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
   test.beforeEach(({}, testInfo) => {
-    testInfo.skip(
-      !process.env.E2E_HRD_EMAIL || !process.env.E2E_HRD_PASSWORD,
-      'Set E2E_HRD_EMAIL & E2E_HRD_PASSWORD to run HRD E2E suite',
-    );
+    skipIfMissingCredentials(testInfo, 'E2E_HRD_EMAIL', 'E2E_HRD_PASSWORD', 'HRD');
   });
 
   test('accesses /admin/wilayah, /admin/karyawan, /admin/rekap and blocks /admin/audit & /m/absen', async ({ page }) => {

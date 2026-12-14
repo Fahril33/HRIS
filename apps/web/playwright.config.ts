@@ -14,7 +14,20 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
+  webServer: process.env.E2E_BASE_URL
+    ? undefined
+    : {
+        command: 'pnpm dev',
+        url: baseURL,
+        reuseExistingServer: !process.env.CI,
+        timeout: 120_000,
+      },
   projects: [
+    {
+      name: 'frontend-scenarios',
+      testMatch: /(frontend-scenarios|frontend-coverage-complete)\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+    },
     {
       name: 'setup',
       testMatch: /.*\.setup\.ts/,

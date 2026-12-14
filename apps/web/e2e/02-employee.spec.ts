@@ -1,11 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { skipIfMissingCredentials } from './helpers';
 
 test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/profil)', () => {
   test.beforeEach(({}, testInfo) => {
-    testInfo.skip(
-      !process.env.E2E_EMPLOYEE_EMAIL || !process.env.E2E_EMPLOYEE_PASSWORD,
-      'Set E2E_EMPLOYEE_EMAIL & E2E_EMPLOYEE_PASSWORD to run employee E2E suite',
-    );
+    skipIfMissingCredentials(testInfo, 'E2E_EMPLOYEE_EMAIL', 'E2E_EMPLOYEE_PASSWORD', 'employee');
   });
 
   test('verifies /m/absen, /m/riwayat, /m/profil, FeatureDisabled routes, and blocks /admin/dashboard', async ({ page }) => {
@@ -16,10 +14,22 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/profil)', () =
       }
     });
 
+    const todayResponse = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === '/api/v1/attendances/today' && res.ok(),
+    );
     await page.goto('/m/absen');
     await expect(page).toHaveURL(/\/m\/absen/);
-    await expect(page.getByTestId('mobile-absen-workmode-wfo')).toBeVisible();
-    await page.getByTestId('mobile-absen-workmode-business_trip').click();
+    const { data: today } = await (await todayResponse).json();
+    if (today.can_clock_in) {
+      await expect(page.getByTestId('mobile-absen-workmode-wfo')).toBeVisible();
+      await page.getByTestId('mobile-absen-workmode-business_trip').click();
+    } else if (today.can_clock_out) {
+      await expect(page.getByRole('button', { name: 'Absen Pulang Sekarang' })).toBeVisible();
+    } else if (today.attendance?.clock_out_at) {
+      await expect(page.getByRole('heading', { name: 'Absensi Hari Ini Selesai' })).toBeVisible();
+    } else {
+      await expect(page.getByRole('button', { name: 'Absen Belum Tersedia' })).toBeDisabled();
+    }
 
     await page.goto('/m/riwayat');
     await expect(page).toHaveURL(/\/m\/riwayat/);

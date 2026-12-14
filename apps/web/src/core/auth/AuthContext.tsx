@@ -20,6 +20,7 @@ import {
 import { ApiClientError, apiClient, configureApiClient } from '../connection/apiClient';
 
 const SESSION_STORAGE_KEY = 'absensipro.auth.session';
+const EXPIRY_HINT_KEY = 'hris.auth.refreshAtExpiry';
 const REFRESH_LEEWAY_SECONDS = 60;
 export interface BrowserSession {
   user: AuthUser;
@@ -115,6 +116,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const previous = sessionRef.current;
       sessionRef.current = next;
       setSession(next);
+      try {
+        if (next) window.sessionStorage.setItem(EXPIRY_HINT_KEY, String(next.expires_at));
+        else window.sessionStorage.removeItem(EXPIRY_HINT_KEY);
+      } catch {
+        /* Cookie authentication also works without web storage. */
+      }
       if (
         !next ||
         previous?.user.id !== next.user.id ||
@@ -184,13 +191,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       /* Storage may be disabled. */
     }
     let active = true;
-    void refreshSession().finally(() => {
+    const restore = async () => {
+      let expiry = 0;
+      try {
+        expiry = Number(window.sessionStorage.getItem(EXPIRY_HINT_KEY));
+      } catch {
+        /* Fall back to cookie refresh. */
+      }
+      if (Number.isSafeInteger(expiry) && expiry > nowEpochSeconds() + REFRESH_LEEWAY_SECONDS) {
+        const version = generation.current;
+        try {
+          const raw = await apiClient.get<AuthUser | RawV2User>('/auth/me', { skipAuth: true });
+          const user = AuthUserSchema.parse(normalizeUserIdentity(raw));
+          if (active && generation.current === version)
+            commitSession({ user, expires_at: expiry });
+          return;
+        } catch (error) {
+          if (!(error instanceof ApiClientError && error.status === 401)) return;
+        }
+        if (!active || generation.current !== version) return;
+      }
+      await refreshSession();
+    };
+    void restore().finally(() => {
       if (active) setIsLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [refreshSession]);
+  }, [refreshSession, commitSession]);
 
   useEffect(() => {
     if (!session) return;

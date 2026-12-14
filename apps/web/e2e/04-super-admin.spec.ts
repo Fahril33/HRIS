@@ -1,6 +1,15 @@
 import { expect, test } from '@playwright/test';
+import { skipIfMissingCredentials } from './helpers';
 
 test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master & Recap)', () => {
+  test.beforeEach(({}, testInfo) => {
+    skipIfMissingCredentials(
+      testInfo,
+      'E2E_SUPER_ADMIN_EMAIL',
+      'E2E_SUPER_ADMIN_PASSWORD',
+      'super-admin',
+    );
+  });
   test('navigates Dashboard, Wilayah, Karyawan, Recap (Daily & Monthly + Modal), and blocks /m/absen', async ({ page }) => {
     await page.goto('/admin/dashboard');
     await expect(page).toHaveURL(/\/admin\/dashboard/);

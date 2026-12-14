@@ -166,17 +166,11 @@ export function AttendanceHomePage() {
   );
   const hasClockedIn = Boolean(todayAttendance?.clock_in_at);
   const hasClockedOut = Boolean(todayAttendance?.clock_out_at);
-  const nextMode: 'in' | 'out' | null = todayV2
-    ? todayV2.can_clock_in
-      ? 'in'
-      : todayV2.can_clock_out
-        ? 'out'
-        : null
-    : !hasClockedIn
-      ? 'in'
-      : !hasClockedOut
-        ? 'out'
-        : null;
+  const nextMode: 'in' | 'out' | null = todayV2?.can_clock_in
+    ? 'in'
+    : todayV2?.can_clock_out
+      ? 'out'
+      : null;
 
   const todayShift = useMemo(() => {
     if (!todayV2?.active_shift) return null;
@@ -472,7 +466,7 @@ export function AttendanceHomePage() {
       accuracy_m: Math.round(effectiveGps.accuracyM * 100) / 100,
       photo_path: 'pending-upload',
       notes: notes.trim() || undefined,
-      is_outside_radius: isOutsideRadius,
+      is_outside_radius: isOutsideRadius && !bypassGeofenceForMode,
       is_flexible_location: isFlexible,
     });
 
