@@ -25,7 +25,9 @@ const modules = new Set([
   'leave-requests',
   'compensations',
   'payslips',
+  'dashboard',
   'healthz',
+  'livez',
 ]);
 
 function error(status: number, message: string, code: string) {
@@ -106,6 +108,7 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     'auth/register',
     'auth/registration-options',
     'healthz',
+    'livez',
   ].includes(endpoint);
   const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
   if ((isRefresh || isLogout) && !refreshToken) {

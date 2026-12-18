@@ -3,6 +3,9 @@ import type { NextConfig } from 'next';
 const apiOrigin = process.env.API_ORIGIN ?? 'http://localhost:8080';
 
 const nextConfig: NextConfig = {
+  // Keep false while on React 18 + react-leaflet@4.2.1: MapContainer's ref callback
+  // double-initializes the same DOM node under React 18 StrictMode ("Map container is already initialized").
+  // Re-enable after upgrading to React 19 + react-leaflet@5.
   reactStrictMode: false,
   output: 'standalone',
   poweredByHeader: false,
@@ -23,7 +26,7 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    return [{ source: '/health', destination: `${apiOrigin}/health` }];
+    return [{ source: '/health', destination: `${apiOrigin}/api/v1/healthz` }];
   },
 };
 

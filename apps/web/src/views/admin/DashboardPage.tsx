@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,14 +19,8 @@ import {
   daysUntil,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, StatCard, useToast } from '@/components/ui';
-import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, StatCard } from '@/components/ui';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
-import { exportDailyAttendanceToExcel, exportDailyAttendanceToPdf } from '@/features/admin-ops/exporters';
-import {
-  normalizeAttendanceRecord,
-  type BackendAttendanceDTO,
-} from '@/features/admin-ops/attendanceAdapter';
 import {
   formatAttendanceStatusLabel,
   formatDateShort,
@@ -42,11 +35,10 @@ import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModa
 import {
   ATTENDANCE_STATUS_BADGE_VARIANT,
   type AttendanceWithRelations,
-  type EmployeeWithRelations,
 } from '@/features/admin-ops/types';
+import { useDashboardData } from '@/features/admin-ops/useDashboardData';
 
 export function DashboardPage() {
-  const toast = useToast();
   const { regionId, regions, activeRegion, activeTimezone } = useRegionFilter();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -54,7 +46,6 @@ export function DashboardPage() {
   const selectedDate = searchParams.get('date') || todayDefault;
 
   const [inspectAttendance, setInspectAttendance] = useState<AttendanceWithRelations | null>(null);
-  const [exportingType, setExportingType] = useState<'excel' | 'pdf' | null>(null);
 
   const regionsMap = useMemo(() => {
     const map = new Map<string, Region>();
@@ -77,182 +68,32 @@ export function DashboardPage() {
     );
   };
 
-  // Active employees (role = EMPLOYEE only, exclude SUPER_ADMIN / HRD) for live KPI & identity lookup
   const {
-    data: activeEmployeesRes,
-    isLoading: isLoadingActiveEmployees,
-    refetch: refetchActiveEmployees,
-  } = useQuery({
-    queryKey: ['employees', 'active-count', regionId],
-    queryFn: () =>
-      apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-        query: {
-          satker_id: regionId ?? undefined,
-          account_status: 'ACTIVE',
-          role: 'EMPLOYEE',
-          limit: 100,
-        },
-      }),
-    staleTime: 60_000,
-    retry: false,
+    exportingType,
+    isLoadingActiveEmployees,
+    isLoadingAttendance,
+    isLoadingContracts,
+    totalActiveEmployees,
+    pendingRegistrationsList,
+    pendingRegistrationsCount,
+    liveAttendances,
+    totalAttendanceToday,
+    presentCount,
+    lateCount,
+    notYetCount,
+    livePresentPct,
+    outsideRadiusRows,
+    expiringEmployees,
+    expiringTotal,
+    handleRefreshAll,
+    handleExport,
+  } = useDashboardData({
+    regionId,
+    regionsMap,
+    activeRegion,
+    selectedDate,
+    todayDefault,
   });
-  const activeEmployeesList = useMemo(
-    () =>
-      (activeEmployeesRes?.data ?? []).filter(
-        (emp) => !emp.role || emp.role.toUpperCase() === 'EMPLOYEE',
-      ),
-    [activeEmployeesRes?.data],
-  );
-  const employeesMap = useMemo(() => {
-    const map = new Map<string, EmployeeWithRelations>();
-    activeEmployeesList.forEach((emp) => map.set(emp.id, emp));
-    return map;
-  }, [activeEmployeesList]);
-  const totalActiveEmployees = activeEmployeesRes?.meta?.total ?? activeEmployeesList.length;
-
-  // Pending employee registrations (PENDING_APPROVAL)
-  const {
-    data: pendingRegistrationsRes,
-    refetch: refetchPendingRegistrations,
-  } = useQuery({
-    queryKey: ['employees', 'pending-approval', regionId],
-    queryFn: () =>
-      apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-        query: { satker_id: regionId ?? undefined, account_status: 'PENDING_APPROVAL', limit: 5 },
-      }),
-    staleTime: 30_000,
-    retry: false,
-  });
-  const pendingRegistrationsList = pendingRegistrationsRes?.data ?? [];
-  const pendingRegistrationsCount =
-    pendingRegistrationsRes?.meta?.total ?? pendingRegistrationsList.length;
-
-  // Live attendance feed for selected date (using BE satker_id, start_date, end_date, limit)
-  const {
-    data: attendanceRes,
-    isLoading: isLoadingAttendance,
-    refetch: refetchAttendance,
-  } = useQuery({
-    queryKey: ['attendances', 'dashboard-feed', regionId, selectedDate],
-    queryFn: () =>
-      apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-        query: {
-          satker_id: regionId ?? undefined,
-          start_date: selectedDate,
-          end_date: selectedDate,
-          limit: 100,
-        },
-      }),
-    refetchInterval: 30_000,
-  });
-  const allTodayAttendances = useMemo(
-    () =>
-      (attendanceRes?.data ?? []).map((row) =>
-        normalizeAttendanceRecord(row, regionsMap, employeesMap),
-      ),
-    [attendanceRes?.data, regionsMap, employeesMap],
-  );
-  const liveAttendances = allTodayAttendances.slice(0, 20);
-  const totalAttendanceToday = attendanceRes?.meta?.total ?? allTodayAttendances.length;
-
-  const presentCount = useMemo(
-    () =>
-      allTodayAttendances.filter(
-        (row) =>
-          row.status === 'present' ||
-          row.status === 'late' ||
-          row.status === 'early_leave' ||
-          row.status === 'late_early_leave',
-      ).length,
-    [allTodayAttendances],
-  );
-  const lateCount = useMemo(
-    () =>
-      allTodayAttendances.filter(
-        (row) => row.status === 'late' || row.status === 'late_early_leave',
-      ).length,
-    [allTodayAttendances],
-  );
-  const notYetCount = Math.max(0, totalActiveEmployees - totalAttendanceToday);
-  const livePresentPct =
-    totalActiveEmployees > 0
-      ? `${((presentCount / totalActiveEmployees) * 100).toFixed(1).replace('.', ',')}%`
-      : undefined;
-
-  // Outside-radius entries alert
-  const outsideRadiusRows = useMemo(
-    () => allTodayAttendances.filter((row) => row.is_outside_radius),
-    [allTodayAttendances],
-  );
-
-  // Expiring contracts (<= 30 days, EMPLOYEE only)
-  const expiringEmployees = useMemo(() => {
-    return activeEmployeesList
-      .filter((emp) => {
-        if (!emp.contract_end) return false;
-        const remaining = daysUntil(emp.contract_end, todayDefault);
-        return remaining >= 0 && remaining <= 30;
-      })
-      .sort((a, b) => (a.contract_end ?? '').localeCompare(b.contract_end ?? ''))
-      .slice(0, 6);
-  }, [activeEmployeesList, todayDefault]);
-  const isLoadingContracts = isLoadingActiveEmployees;
-  const expiringTotal = expiringEmployees.length;
-
-  const handleRefreshAll = () => {
-    void Promise.all([
-      refetchActiveEmployees(),
-      refetchPendingRegistrations(),
-      refetchAttendance(),
-    ]);
-    toast.info('Data dashboard diperbarui');
-  };
-
-  const handleExport = async (kind: 'excel' | 'pdf') => {
-    setExportingType(kind);
-    try {
-      const first = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-        query: {
-          satker_id: regionId ?? undefined,
-          start_date: selectedDate,
-          end_date: selectedDate,
-          page: 1,
-          limit: 100,
-        },
-      });
-      const rows = first.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap));
-      const totalPages = first.meta?.total_pages ?? 1;
-      for (let p = 2; p <= totalPages && p <= 10; p++) {
-        const next = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-          query: {
-            satker_id: regionId ?? undefined,
-            start_date: selectedDate,
-            end_date: selectedDate,
-            page: p,
-            limit: 100,
-          },
-        });
-        rows.push(...next.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap)));
-      }
-      const meta = {
-        title: 'Ringkasan Kehadiran Harian — AbsensiPro HRIS',
-        regionLabel: activeRegion ? `${activeRegion.name} (${activeRegion.code})` : 'Semua Wilayah',
-        periodLabel: formatDateShort(selectedDate),
-        regionsMap,
-      };
-
-      if (kind === 'excel') {
-        await exportDailyAttendanceToExcel(rows, meta, `kehadiran-${selectedDate}.xlsx`);
-      } else {
-        exportDailyAttendanceToPdf(rows, meta, `kehadiran-${selectedDate}.pdf`);
-      }
-      toast.success(`Export ${kind.toUpperCase()} berhasil diunduh`);
-    } catch (err) {
-      toast.error('Export gagal', err instanceof ApiClientError ? err.message : 'Gagal mengekspor data');
-    } finally {
-      setExportingType(null);
-    }
-  };
 
   const buildScopedLink = (path: string) =>
     regionId ? `${path}?region_id=${encodeURIComponent(regionId)}` : path;

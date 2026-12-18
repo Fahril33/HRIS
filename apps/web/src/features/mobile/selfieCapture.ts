@@ -1,9 +1,4 @@
-import {
-  PHOTO_MAX_BYTES,
-  STORAGE_BUCKETS,
-  buildAttendancePhotoPath,
-} from '@hris/shared';
-import { requireSupabase } from '@/lib/supabase';
+import { PHOTO_MAX_BYTES } from '@hris/shared';
 
 export interface SelfieWatermarkData {
   dateTimeLabel: string;
@@ -148,30 +143,4 @@ export async function captureAndStampSelfie(
   }
 
   throw new Error('Ukuran foto selfie melebihi batas 120 KB. Coba ambil ulang di pencahayaan lebih merata.');
-}
-
-/**
- * Uploads the compressed watermarked selfie directly to private bucket `attendance-photos`.
- */
-export async function uploadAttendanceSelfie(
-  userId: string,
-  localDate: string,
-  kind: 'in' | 'out',
-  captured: CapturedSelfie,
-): Promise<string> {
-  const supabase = requireSupabase();
-  const path = buildAttendancePhotoPath(userId, localDate, kind, captured.ext);
-
-  const { error } = await supabase.storage
-    .from(STORAGE_BUCKETS.attendancePhotos)
-    .upload(path, captured.blob, {
-      contentType: captured.mimeType,
-      upsert: false,
-    });
-
-  if (error) {
-    throw new Error(`Gagal mengunggah foto selfie: ${error.message}`);
-  }
-
-  return path;
 }

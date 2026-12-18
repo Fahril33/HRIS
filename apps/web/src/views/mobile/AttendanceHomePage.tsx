@@ -57,8 +57,9 @@ export function AttendanceHomePage() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraAttemptRef = useRef<number>(0);
 
-  const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'error'>('initializing');
+  const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'paused' | 'error'>('initializing');
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const [gps, setGps] = useState<GpsReading | null>(null);
@@ -188,14 +189,34 @@ export function AttendanceHomePage() {
     }
   }, [selectedShiftId, todayV2]);
 
+  const shouldRunCamera = !(hasClockedIn && hasClockedOut && !loadingTodayAttendance);
+
+  const stopCamera = useCallback((nextStatus: 'paused' | 'initializing' = 'paused') => {
+    cameraAttemptRef.current += 1;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraStatus(nextStatus);
+  }, []);
+
   // Start live front camera via WebRTC (NO gallery upload allowed).
   const startCamera = useCallback(async () => {
+    if (!shouldRunCamera) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      setCameraStatus('paused');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraStatus('error');
       setCameraError('Browser atau perangkat Anda tidak mendukung akses kamera langsung.');
       return;
     }
 
+    const attemptId = ++cameraAttemptRef.current;
     setCameraStatus('initializing');
     setCameraError(null);
 
@@ -214,6 +235,18 @@ export function AttendanceHomePage() {
         audio: false,
       });
 
+      const isPageFocused =
+        typeof document === 'undefined' ||
+        (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
+
+      if (attemptId !== cameraAttemptRef.current || !isPageFocused || !shouldRunCamera) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (attemptId === cameraAttemptRef.current) {
+          setCameraStatus('paused');
+        }
+        return;
+      }
+
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -221,6 +254,7 @@ export function AttendanceHomePage() {
       }
       setCameraStatus('ready');
     } catch (err) {
+      if (attemptId !== cameraAttemptRef.current) return;
       setCameraStatus('error');
       setCameraError(
         err instanceof DOMException && err.name === 'NotAllowedError'
@@ -228,17 +262,55 @@ export function AttendanceHomePage() {
           : 'Kamera depan tidak dapat diakses. Pastikan tidak sedang dipakai aplikasi lain.',
       );
     }
-  }, []);
+  }, [shouldRunCamera]);
 
   useEffect(() => {
-    void startCamera();
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
+    if (!shouldRunCamera) {
+      stopCamera('paused');
+      return;
+    }
+
+    const isFocused =
+      !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+    if (isFocused) {
+      void startCamera();
+    } else {
+      stopCamera('paused');
+    }
+
+    const handleBlurOrHide = () => {
+      stopCamera('paused');
+    };
+
+    const handleFocusOrShow = () => {
+      if (document.hidden) return;
+      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return;
+      if (!streamRef.current) {
+        void startCamera();
       }
     };
-  }, [startCamera]);
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        handleBlurOrHide();
+      } else {
+        handleFocusOrShow();
+      }
+    };
+
+    window.addEventListener('blur', handleBlurOrHide);
+    window.addEventListener('pagehide', handleBlurOrHide);
+    window.addEventListener('focus', handleFocusOrShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('blur', handleBlurOrHide);
+      window.removeEventListener('pagehide', handleBlurOrHide);
+      window.removeEventListener('focus', handleFocusOrShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopCamera('paused');
+    };
+  }, [shouldRunCamera, startCamera, stopCamera]);
 
   // Live GPS geolocation watcher (enableHighAccuracy: true)
   const refreshGpsOnce = useCallback(() => {
@@ -751,6 +823,23 @@ export function AttendanceHomePage() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-on-primary/85 p-4 text-center">
                     <div className="w-7 h-7 rounded-full border-2 border-on-primary border-t-transparent animate-spin" />
                     <span className="font-label text-label-md">Menghubungkan kamera depan...</span>
+                  </div>
+                )}
+
+                {cameraStatus === 'paused' && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-on-primary p-5 text-center bg-primary/95">
+                    <Camera className="w-8 h-8 text-on-primary/80" aria-hidden="true" />
+                    <p className="font-body text-body-sm text-on-primary/90 max-w-xs">
+                      Kamera dimatikan sementara karena halaman tidak sedang fokus.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                      onClick={() => void startCamera()}
+                    >
+                      Aktifkan Kamera
+                    </Button>
                   </div>
                 )}
 

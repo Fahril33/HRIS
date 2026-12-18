@@ -9,22 +9,18 @@
   },
   "scripts": {
     "build:shared": "pnpm --filter @hris/shared build",
-    "build": "pnpm build:shared && pnpm --filter @hris/api build && pnpm --filter @hris/web build",
+    "build": "pnpm build:shared && pnpm --filter @hris/web build",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",
-    "test": "pnpm build:shared && pnpm --filter @hris/shared test && pnpm --filter @hris/api test && pnpm --filter @hris/web test",
+    "test": "pnpm build:shared && pnpm --filter @hris/shared test && pnpm --filter @hris/web test",
     "test:fe:unit": "pnpm --filter @hris/web exec vitest run",
     "test:fe:e2e": "pnpm --filter @hris/web exec playwright test",
     "test:be": "cd hris-attendance-api && go test -race ./...",
     "test:ci": "pnpm typecheck && pnpm test:fe:unit && pnpm test:be && pnpm test:fe:e2e",
-    "test:all": "pnpm test && pnpm db:validate",
-    "dev": "pnpm build:shared && pnpm -r --parallel --filter @hris/api --filter @hris/web --filter @hris/shared dev",
-    "dev:api": "pnpm --filter @hris/api dev",
+    "dev": "pnpm build:shared && pnpm -r --parallel --filter @hris/web --filter @hris/shared dev",
     "dev:web": "pnpm --filter @hris/web dev",
-    "format": "prettier --write .",
-    "db:validate": "bash supabase/tests/run-validation.sh"
+    "format": "prettier --write ."
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.2.17",
     "prettier": "^3.3.3",
     "typescript": "^5.6.3"
   }

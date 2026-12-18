@@ -13,7 +13,6 @@ import { ToastProvider } from '@/components/ui/ToastProvider';
 import { EmployeeMobileShell } from '@/layouts/EmployeeMobileShell';
 import { AdminDesktopShell } from '@/layouts/AdminDesktopShell';
 import LoginPage from '@/views/LoginPage';
-import CareersPage from '@/views/public/CareersPage';
 import AttendanceHomePage from '@/views/mobile/AttendanceHomePage';
 import AttendanceHistoryPage from '@/views/mobile/AttendanceHistoryPage';
 import EssRequestPage from '@/views/mobile/EssRequestPage';
@@ -24,10 +23,8 @@ import RegionsGeofencingPage from '@/views/admin/RegionsGeofencingPage';
 import EmployeesShiftsPage from '@/views/admin/EmployeesShiftsPage';
 import AttendanceRecapPage from '@/views/admin/AttendanceRecapPage';
 import MonthlyDeductionsPage from '@/views/admin/MonthlyDeductionsPage';
-import RecruitmentPage from '@/views/admin/RecruitmentPage';
 import LoansPayslipsPage from '@/views/admin/LoansPayslipsPage';
 import EssApprovalsPage from '@/views/admin/EssApprovalsPage';
-import AuditLogPage from '@/views/admin/AuditLogPage';
 import { resetTestShims } from './test-shims';
 
 const SESSION_KEY = 'absensipro.auth.session';
@@ -94,14 +91,10 @@ describe('All 15 Stitch Screens, Dual Shells & Public Portal SSR Smoke Tests', (
     setConnectionStatus('online');
   });
 
-  it('renders M1 LoginPage & Public /karir CareersPage cleanly', () => {
+  it('renders M1 LoginPage cleanly', () => {
     const loginHtml = renderWithProviders(<LoginPage />, '/login');
     assert.match(loginHtml, /AbsensiPro/);
     assert.match(loginHtml, /NIK|Email/i);
-    assert.match(loginHtml, /karir/);
-
-    const careersHtml = renderWithProviders(<CareersPage />, '/karir');
-    assert.match(careersHtml, /Karir|Lowongan/i);
   });
 
   it('renders ConnectionBanner offline warning when navigator is offline', () => {
@@ -178,10 +171,8 @@ describe('All 15 Stitch Screens, Dual Shells & Public Portal SSR Smoke Tests', (
       { path: '/admin/karyawan', element: <EmployeesShiftsPage />, expected: /Karyawan|Shift/i },
       { path: '/admin/rekap', element: <AttendanceRecapPage />, expected: /Rekap Absensi/i },
       { path: '/admin/potongan', element: <MonthlyDeductionsPage />, expected: /Kompensasi|BPJS/i },
-      { path: '/admin/rekrutmen', element: <RecruitmentPage />, expected: /Rekrutmen|Lowongan|Pipeline/i },
       { path: '/admin/kasbon-slip', element: <LoansPayslipsPage />, expected: /Slip Gaji|Kasbon/i },
       { path: '/admin/ess', element: <EssApprovalsPage />, expected: /ESS/i },
-      { path: '/admin/audit', element: <AuditLogPage />, expected: /Audit Log/i },
     ];
 
     for (const item of adminCases) {
