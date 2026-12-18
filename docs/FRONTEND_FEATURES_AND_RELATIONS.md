@@ -8,9 +8,9 @@ Dokumen ini menjelaskan struktur fitur, aturan hak akses, serta relasi antar ent
 
 | Role Backend | Role UI | Lingkup Akses | Rute Utama |
 |---|---|---|---|
-| `SUPER_ADMIN` | `super_admin` | Seluruh Satker (global), kelola master Satker, Jabatan, Shift, Hari Libur, Karyawan, Rekap & Koreksi, Audit Log | `/admin/*` |
-| `HRD` | `branch_admin` | Terkunci pada Satker yang ditugaskan (`user.region_id`); kelola Karyawan, Verifikasi pendaftar, Shift, Hari Libur, Rekap & Koreksi di Satkernya | `/admin/*` (kecuali `/admin/audit`) |
-| `EMPLOYEE` | `employee` | Hanya data milik sendiri: Absen Selfie + GPS, Riwayat Kehadiran, Profil | `/m/*` |
+| `SUPER_ADMIN` | `super_admin` | Seluruh Satker (global), kelola Satker, Jabatan, Shift, Hari Libur, Karyawan, Rekap & Koreksi, Persetujuan Cuti Tahap Super Admin, Kompensasi & BPJS, Slip Gaji | `/admin/*` |
+| `HRD` | `branch_admin` | Terkunci pada Satker yang ditugaskan (`user.region_id`); kelola Karyawan, Verifikasi pendaftar, Shift, Hari Libur, Rekap & Koreksi, Persetujuan Cuti/Sakit Tahap HRD, Kompensasi (non-Super Admin), Slip Gaji di Satkernya | `/admin/*` (kecuali `/admin/audit`) |
+| `EMPLOYEE` | `employee` | Hanya data milik sendiri: Absen Selfie + GPS, Riwayat Kehadiran, Pengajuan Cuti & Sakit (ESS), Slip Gaji terbit, Profil | `/m/*` |
 
 - **Penjaga Rute (`src/routes.tsx` & `src/core/auth/AuthContext.tsx`):**
   - `RequireAuth`: menahan render hingga bootstrap refresh cookie dan `/auth/me` selesai (`isLoading === false`) dan memastikan sesi valid serta belum kedaluwarsa.
@@ -28,7 +28,11 @@ Satker (Wilayah / Lokasi Kerja + Geofence + Config)
   │      ├──> Position (Jabatan)
   │      ├──> Shift (default_shift_id)
   │      ├──< Shift Weekly Schedule (hari 1..7 ISO) & Date Override (tanggal spesifik)
-  │      └──< Attendance (per user_id + attendance_date, clock_in/out, GPS, selfie URL, status, late_minutes, fine_amount_idr)
+  │      ├──< Attendance (per user_id + attendance_date, clock_in/out, GPS, selfie URL, status, late_minutes, fine_amount_idr)
+  │      ├──< LeaveRequest (LEAVE / SICK, PENDING_HRD → PENDING_SUPERADMIN → APPROVED + letter_number)
+  │      │      └──> LeaveType (master jenis cuti & default_annual_quota)
+  │      ├──- EmployeeCompensation (1:1 gaji pokok, tunjangan tetap, BPJS Kes & TK, effective_from)
+  │      └──< Payslip (per user_id + period_year/month, draft → published immutable)
   ├──< Shift (global jika satker_id null, atau khusus Satker)
   └──< Holiday (nasional jika satker_id null, atau khusus Satker)
 ```
@@ -48,8 +52,12 @@ Satker (Wilayah / Lokasi Kerja + Geofence + Config)
    - Sumber: `GET /attendances` (filter `start_date`, `end_date`, `limit: 100`).
    - Ringkasan bulanan: Hadir, Terlambat (+ total menit), Izin/Cuti, Estimasi Denda Telat (`fine_amount_idr`).
    - Modal detail: jam masuk/pulang, shift, denda, badge koreksi admin, jarak GPS, catatan, dan foto selfie masuk/pulang.
-3. **Profil Pengguna (`/m/profil` — `ProfilePage.tsx`):**
-   - Sumber: `GET /auth/me` (`nik`, `employee_code`, `satker`, `position`, `default_shift`, `is_location_locked`, `join_date`, `account_status`).
+3. **Pengajuan Cuti & Sakit (`/m/ess` — `EssRequestPage.tsx`):**
+   - Menampilkan sisa kuota tahunan (`GET /leave-requests/quota`), filter status pengajuan, buat pengajuan `LEAVE`/`SICK` (`POST /leave-requests` `multipart/form-data`, lampiran ≤ 2 MB), ubah (`PUT`) & batal (`POST /cancel`) selama `PENDING_HRD`, serta unduh Surat Cuti resmi (`GET /leave-requests/{id}/letter.pdf`).
+4. **Slip Gaji (`/m/slip` — `PayslipLoansPage.tsx`):**
+   - Sumber: `GET /payslips` (otomatis hanya menampilkan slip milik sendiri yang `is_published = true`). Mendukung navigasi bulan, rincian kehadiran/pendapatan/potongan, dan unduh ringkasan PDF.
+5. **Profil Pengguna (`/m/profil` — `ProfilePage.tsx`):**
+   - Sumber: `GET /auth/me` (`nik`, `employee_code`, `satker`, `position`, `default_shift`, `is_location_locked`, `join_date`, `account_status`), serta pintasan langsung ke `/m/ess` dan `/m/slip`.
 
 ### B. Panel Admin (`/admin/*`)
 1. **Dashboard (`/admin/dashboard` — `DashboardPage.tsx`):**
@@ -65,6 +73,14 @@ Satker (Wilayah / Lokasi Kerja + Geofence + Config)
    - **Tab Log Harian:** Tabel paginated `GET /attendances` dengan filter tanggal lokal, Satker, dan status; menampilkan NIK/Kode, Jabatan, Satker, Jam Masuk–Pulang, Shift, Status, Mode Kerja, Denda, Catatan, tombol **Selfie**, dan **Koreksi**.
    - **Tab Matriks Bulanan:** Rekap per karyawan aktif (`role = EMPLOYEE`) dalam satu bulan: Hadir, Telat, Izin/Cuti, Alpha, Denda (IDR), Persentase Kehadiran, serta grid interaktif tanggal 1–31 (klik sel untuk koreksi/inspeksi).
    - **Export Excel & PDF:** Mendukung export Log Harian maupun Matriks Bulanan.
+5. **Pengajuan ESS (`/admin/ess` — `EssApprovalsPage.tsx` & `LeaveTypesTabPanel.tsx`):**
+   - **Tab Persetujuan Cuti & Sakit:** Review berjenjang per role (`HRD` pada `PENDING_HRD`, `SUPER_ADMIN` pada `PENDING_SUPERADMIN`) dengan tampilan sisa kuota pemohon di modal Review, pencabutan pengajuan `APPROVED` (`POST /leave-requests/{id}/revoke`), dan unduh PDF surat cuti.
+   - **Tab Master Jenis Cuti:** CRUD jenis cuti (`GET/POST/PUT /leave-types`) dengan filter **Aktif / Nonaktif** agar jenis cuti nonaktif dapat diaktifkan kembali.
+6. **Kompensasi & BPJS (`/admin/potongan` — `MonthlyDeductionsPage.tsx`):**
+   - **Tab Kompensasi Karyawan:** Upsert gaji pokok, tunjangan, dan iuran BPJS (`GET/PUT /employees/{id}/compensation`) dengan isolasi RBAC HRD (tidak dapat mengubah akun `SUPER_ADMIN`).
+   - **Tab Import Massal (.xlsx):** Unduh template sheet `COMPENSATION` dan upload `POST /compensations/import` beserta tabel laporan error per baris.
+7. **Slip Gaji (`/admin/kasbon-slip` — `LoansPayslipsPage.tsx`):**
+   - Generate draft (`POST /payslips/generate` + banner ringkasan & tautan ke `/admin/potongan`), ubah potongan/catatan draft (`PATCH /payslips/{id}`), terbitkan satuan/massal (`POST /payslips/publish`), dan modal detail + unduh ringkasan PDF.
 
 ---
 
@@ -79,4 +95,6 @@ Satker (Wilayah / Lokasi Kerja + Geofence + Config)
 | `src/core/region/RegionFilterContext.tsx` | Filter wilayah global (`?region_id=`), penguncian wilayah `HRD`, timezone aktif |
 | `src/features/admin-ops/attendanceAdapter.ts` | Normalisasi DTO Go v2 ↔ UI, mapping status dua arah, dan formatter RFC3339 |
 | `src/features/admin-ops/format.ts` | Penanggalan lokal (`getLocalTodayIso`, `getLocalMonthYear`), `formatEmployeeIdentityCode`, `formatPositionLabel`, format Rupiah & jam |
+| `src/features/ess/leaveHelpers.ts` | Helper badge status/kategori cuti, pratinjau lampiran, dan unduhan PDF surat cuti via `apiClient.getBlob` |
+| `src/features/payroll/payrollHelpers.ts` | Generator template `.xlsx` kompensasi (`COMPENSATION`) dan renderer PDF ringkasan slip gaji sisi klien (`jsPDF`) |
 | `src/lib/cn.ts` | Penggabungan class Tailwind dengan `extendTailwindMerge` agar token font kustom tidak menimpa warna |

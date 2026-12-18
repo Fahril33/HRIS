@@ -5,6 +5,25 @@ Seluruh perubahan tercatat sejak sinkronisasi dengan `hris-attendance-api` (Go b
 ---
 
 
+## [2026-12-18] — Integrasi Tahap 2 (Cuti & Sakit, Kompensasi & BPJS, Slip Gaji) & Audit UX/E2E
+
+- **Cuti & Sakit (ESS — `/m/ess`, `/admin/ess`):**
+  - Karyawan dapat memantau sisa kuota cuti per jenis (`GET /leave-requests/quota`), mengajukan `LEAVE`/`SICK` (`multipart/form-data`), mengubah atau membatalkan pengajuan saat `PENDING_HRD`, melihat lampiran, serta mengunduh Surat Cuti resmi (`GET /leave-requests/{id}/letter.pdf`).
+  - HRD dan Super Admin dapat memproses persetujuan berjenjang sesuai tahap (`PENDING_HRD` → `PENDING_SUPERADMIN` → `APPROVED`), melihat sisa kuota pemohon langsung pada modal Review, mencabut pengajuan `APPROVED` (`POST /leave-requests/{id}/revoke`), dan mengelola Master Jenis Cuti dengan filter status **Aktif / Nonaktif** (`GET/POST/PUT /leave-types`).
+- **Kompensasi & BPJS (`/admin/potongan`):**
+  - Admin dapat mengatur gaji pokok, tunjangan tetap, dan iuran BPJS karyawan (`GET/PUT /employees/{id}/compensation`) dengan guard race-condition (`compLoadSeqRef`) serta pembatasan RBAC HRD terhadap akun `SUPER_ADMIN`.
+  - Mendukung unduh template `.xlsx` (sheet `COMPENSATION`) dan import massal (`POST /compensations/import`) lengkap dengan validasi tipe/ukuran berkas dan laporan error per baris.
+- **Slip Gaji (`/admin/kasbon-slip`, `/m/slip`):**
+  - Admin dapat menjalankan `POST /payslips/generate` (disertai banner ringkasan + tautan **Kelola Kompensasi →** bila ada karyawan belum punya kompensasi), mengubah potongan/catatan draft (`PATCH /payslips/{id}`, termasuk menghapus catatan manual), menerbitkan satuan/massal (`POST /payslips/publish` dengan guard draft), serta mengunduh ringkasan PDF.
+  - Karyawan dapat membuka slip yang telah terbit dari tab **Slip** atau pintasan di **Profil** (`/m/profil`, kini juga dilengkapi pintasan ke `/m/ess`), berpindah bulan, dan mengunduh PDF.
+- **Proxy, Popover Sidebar, & Pengujian:**
+  - `apiProxy.ts` membuka modul `leave-types`, `leave-requests` (termasuk `letter.pdf`), `compensations`, dan `payslips`.
+  - Popover menu profil di `AdminDesktopShell.tsx` diperbaiki agar tetap lebar (`w-60`) saat sidebar diminimalkan, memakai ref terpisah antara desktop & mobile drawer, serta otomatis menutup pada tombol `Escape`, perpindahan rute, dan collapse sidebar.
+  - Menambahkan suite E2E `05-interactive-flows.spec.ts` dan `06-hr-payroll.spec.ts` (proyek `e2e-interactive`) serta memperbarui `01..04` dan `auth.setup.ts` (pesan error HTTP eksplisit saat login gagal).
+  - Verifikasi terakhir setelah perbaikan audit: `tsc --noEmit` lulus (0 error), Vitest `35 passed` (4 file), dan Playwright `--project=e2e-interactive` `8 passed` (`30.1s`).
+
+---
+
 ## [2026-12-12] — Credential dan Sesi melalui BFF
 
 - Mengganti persistensi token localStorage dengan cookie HttpOnly melalui Next.js

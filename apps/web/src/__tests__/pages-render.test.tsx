@@ -125,7 +125,7 @@ describe('All 15 Stitch Screens, Dual Shells & Public Portal SSR Smoke Tests', (
     const mobileCases: Array<{ path: string; element: ReactNode; expected: RegExp }> = [
       { path: '/m/absen', element: <AttendanceHomePage />, expected: /Absen|Kamera|Lokasi/i },
       { path: '/m/riwayat', element: <AttendanceHistoryPage />, expected: /Riwayat/i },
-      { path: '/m/ess', element: <EssRequestPage />, expected: /ESS|Cuti|Lembur/i },
+      { path: '/m/ess', element: <EssRequestPage />, expected: /Cuti|Sakit|ESS/i },
       { path: '/m/slip', element: <PayslipLoansPage />, expected: /Slip Gaji/i },
       { path: '/m/profil', element: <ProfilePage />, expected: /Budi Santoso|JKT001/ },
     ];
@@ -177,7 +177,7 @@ describe('All 15 Stitch Screens, Dual Shells & Public Portal SSR Smoke Tests', (
       { path: '/admin/wilayah', element: <RegionsGeofencingPage />, expected: /Wilayah|Geofencing|Hari Libur/i },
       { path: '/admin/karyawan', element: <EmployeesShiftsPage />, expected: /Karyawan|Shift/i },
       { path: '/admin/rekap', element: <AttendanceRecapPage />, expected: /Rekap Absensi/i },
-      { path: '/admin/potongan', element: <MonthlyDeductionsPage />, expected: /Potongan/i },
+      { path: '/admin/potongan', element: <MonthlyDeductionsPage />, expected: /Kompensasi|BPJS/i },
       { path: '/admin/rekrutmen', element: <RecruitmentPage />, expected: /Rekrutmen|Lowongan|Pipeline/i },
       { path: '/admin/kasbon-slip', element: <LoansPayslipsPage />, expected: /Slip Gaji|Kasbon/i },
       { path: '/admin/ess', element: <EssApprovalsPage />, expected: /ESS/i },

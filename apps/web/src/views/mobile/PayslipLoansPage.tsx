@@ -6,105 +6,52 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Info,
+  FileText,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { DEDUCTION_CATEGORY_LABELS } from '@hris/shared';
-import { Badge, Button, Card, CardContent } from '@/components/ui';
+import type { Payslip } from '@hris/shared';
+import { Badge, Button, Card, CardContent, EmptyState } from '@/components/ui';
+import { useAuth } from '@/core/auth/AuthContext';
 import { apiClient } from '@/core/connection/apiClient';
-import {
-  formatMonthYear,
-  formatRupiah,
-  getMonthDateRange,
-  parseDeductionBreakdown,
-  shiftMonthYear,
-} from '@/features/mobile/formatters';
-import { downloadEmployeePayslipPdf } from '@/features/mobile/payslipPdf';
-import type {
-  AuthMeProfile,
-  EssRequestRecord,
-  MonthlyDeductionRecord,
-} from '@/features/mobile/types';
+import { formatMonthYear, formatRupiah, shiftMonthYear } from '@/features/mobile/formatters';
+import { downloadPayslipPdfV2, extractManualNote } from '@/features/payroll/payrollHelpers';
 
 export function PayslipLoansPage() {
+  const { isAuthenticated } = useAuth();
   const initialDate = useMemo(() => new Date(), []);
   const [period, setPeriod] = useState<{ month: number; year: number }>({
     month: initialDate.getMonth() + 1,
     year: initialDate.getFullYear(),
   });
 
-  const { data: profile } = useQuery({
-    queryKey: ['auth', 'me'],
-    queryFn: () => apiClient.get<AuthMeProfile>('/auth/me'),
-    staleTime: 5 * 60 * 1000,
-  });
-
-  const { data: monthlyDeductions = [], isLoading } = useQuery({
-    queryKey: ['deductions', 'monthly', 'payslip', period.year, period.month],
+  const { data: slips = [], isLoading } = useQuery({
+    queryKey: ['payslips', 'mobile', period.year, period.month],
     queryFn: () =>
-      apiClient.get<MonthlyDeductionRecord[]>('/deductions/monthly', {
+      apiClient.get<Payslip[]>('/payslips', {
         query: {
-          period_month: period.month,
           period_year: period.year,
-          page_size: 5,
+          period_month: period.month,
+          limit: 5,
         },
       }),
+    enabled: isAuthenticated,
   });
 
-  const { dateFrom, dateTo } = useMemo(
-    () => getMonthDateRange(period.month, period.year),
-    [period.month, period.year],
-  );
-
-  const { data: approvedOvertimes = [] } = useQuery({
-    queryKey: ['ess', 'overtime-approved', period.year, period.month],
-    queryFn: () =>
-      apiClient.get<EssRequestRecord[]>('/ess', {
-        query: {
-          type: 'overtime',
-          status: 'approved',
-          date_from: dateFrom,
-          date_to: dateTo,
-          page_size: 50,
-        },
-      }),
-  });
-
-  const approvedOvertimeHours = useMemo(
-    () =>
-      Math.round(
-        approvedOvertimes.reduce((sum, item) => sum + Number(item.total_hours ?? 0), 0) * 100,
-      ) / 100,
-    [approvedOvertimes],
-  );
-
-  const deduction = monthlyDeductions[0] ?? null;
-  const breakdown = useMemo(
-    () => (deduction ? parseDeductionBreakdown(deduction.breakdown_json) : null),
-    [deduction],
-  );
-
-  const baseSalary = Number(deduction?.employee?.base_salary ?? profile?.base_salary ?? 0);
-  const autoDeductionAmount = deduction ? Number(deduction.total_deduction_amount) : 0;
-  const manualAdjustment = deduction ? Number(deduction.manual_adjustment) : 0;
-  const totalDeduction = Math.max(0, autoDeductionAmount + manualAdjustment);
-  const netPay = Math.max(0, baseSalary - totalDeduction);
-
-  const handleDownloadPdf = () => {
-    if (!profile) return;
-    downloadEmployeePayslipPdf({
-      profile,
-      month: period.month,
-      year: period.year,
-      deduction,
-      approvedOvertimeHours,
-    });
-  };
+  const slip = slips[0] ?? null;
+  const grossPay = slip ? slip.base_salary_idr + slip.allowance_idr : 0;
+  const totalDeduction = slip
+    ? slip.late_deduction_idr +
+      slip.absent_deduction_idr +
+      slip.bpjs_kesehatan_employee_idr +
+      slip.bpjs_tk_employee_idr +
+      slip.other_deductions_idr
+    : 0;
+  const manualNote = slip ? extractManualNote(slip.breakdown_detail) : '';
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Contextual Slip Sub-Header & Period Selector matching Stitch M5 */}
+      {/* Contextual Slip Sub-Header & Period Selector */}
       <div className="flex items-center justify-between gap-2 bg-surface-card border border-border rounded-md px-3 py-2.5 shadow-sm">
         <div className="flex items-center gap-2 min-w-0">
           <Link
@@ -120,178 +67,171 @@ export function PayslipLoansPage() {
         <div className="shrink-0 inline-flex items-center gap-1 bg-primary text-on-primary rounded-full px-2 py-1">
           <button
             type="button"
+            data-testid="mobile-slip-prev"
             aria-label="Bulan sebelumnya"
             onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, -1))}
-            className="p-0.5 text-on-primary/80 hover:text-on-primary"
+            className="p-1 rounded-full hover:bg-white/10 transition-colors"
           >
-            <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <ChevronLeft className="w-3.5 h-3.5" />
           </button>
-          <span className="font-label text-label-sm text-on-primary px-1 tabular-nums">
+          <span className="font-label text-label-sm px-1.5 tabular-nums whitespace-nowrap">
             {formatMonthYear(period.month, period.year)}
           </span>
           <button
             type="button"
+            data-testid="mobile-slip-next"
             aria-label="Bulan berikutnya"
             onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, 1))}
-            className="p-0.5 text-on-primary/80 hover:text-on-primary"
+            className="p-1 rounded-full hover:bg-white/10 transition-colors"
           >
-            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Hero Card (Slate Navy) */}
-      <section className="bg-primary text-on-primary rounded-md p-5 shadow-sm flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-body text-body-sm text-on-primary/80">
-            Gaji Bersih Diterima (Take Home Pay)
-          </span>
-          <Badge variant={deduction ? 'success' : 'warning'} size="sm">
-            {deduction ? 'Terbit' : 'Belum Terbit'}
-          </Badge>
+      {isLoading ? (
+        <div className="space-y-3">
+          <div className="h-32 rounded-md border border-border bg-surface-card animate-pulse" />
+          <div className="h-44 rounded-md border border-border bg-surface-card animate-pulse" />
         </div>
-
-        {isLoading ? (
-          <div className="h-9 w-48 rounded bg-primary-soft animate-pulse" />
-        ) : (
-          <p className="font-display text-display-lg-mobile text-on-primary tabular-nums">
-            {formatRupiah(netPay)}
-          </p>
-        )}
-
-        <div className="pt-2.5 border-t border-on-primary/15">
-          <p className="font-body text-body-sm text-on-primary/80 tabular-nums">
-            {profile?.full_name ?? 'Karyawan'} • NIK {profile?.employee_code ?? '-'} •{' '}
-            {profile?.work_location?.name ?? profile?.region?.name ?? 'Penempatan Aktif'}
-          </p>
-        </div>
-      </section>
-
-      {!isLoading && !deduction && (
-        <div className="rounded-md border border-accent/25 bg-accent-bg px-3.5 py-2.5 flex items-start gap-2.5 text-on-accent-bg">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="font-body text-body-sm">
-            Rekap potongan periode <span className="font-label">{formatMonthYear(period.month, period.year)}</span> belum difinalisasi oleh Super Admin. Nominal di atas menampilkan gaji pokok sebelum potongan final.
-          </p>
-        </div>
-      )}
-
-      {/* Breakdown Card 1: Pendapatan (Green left accent) */}
-      <Card className="border-l-4 border-l-success">
-        <CardContent className="p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-border">
-            <h3 className="font-title text-title-md text-on-surface-card">Pendapatan</h3>
-            <TrendingUp className="w-4 h-4 text-success" aria-hidden="true" />
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-body text-body-md text-on-surface-muted">Gaji Pokok</span>
-              <span className="font-label text-label-lg text-on-surface-card tabular-nums">
-                {formatRupiah(baseSalary)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-body text-body-md text-on-surface-muted tabular-nums">
-                Lembur Disetujui ({approvedOvertimeHours} Jam)
-              </span>
-              <span className="font-label text-label-md text-outline tabular-nums">
-                {approvedOvertimeHours > 0 ? 'Tercatat' : '-'}
-              </span>
-            </div>
-          </div>
-
-          <div className="pt-2.5 border-t border-border flex items-center justify-between gap-2">
-            <span className="font-label text-label-md text-on-surface">Subtotal Pendapatan</span>
-            <span className="font-title text-title-md text-on-success-bg tabular-nums">
-              {formatRupiah(baseSalary)}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Breakdown Card 2: Potongan (Red left accent) */}
-      <Card className="border-l-4 border-l-error">
-        <CardContent className="p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-border">
-            <h3 className="font-title text-title-md text-on-surface-card">
-              Potongan &amp; Penyesuaian
-            </h3>
-            <TrendingDown className="w-4 h-4 text-error" aria-hidden="true" />
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            {breakdown && breakdown.items.length > 0 ? (
-              breakdown.items.map((item, idx) => (
-                <div key={`${item.category}-${idx}`} className="flex items-center justify-between gap-2">
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-body text-body-md text-on-surface-muted truncate">
-                      {DEDUCTION_CATEGORY_LABELS[item.category] ?? item.rule_name}
-                    </span>
-                    <span className="font-body text-body-sm text-outline tabular-nums">
-                      {item.minutes > 0
-                        ? `${item.occurrences}x (${item.minutes} menit)`
-                        : `${item.occurrences} hari`}
-                    </span>
-                  </div>
-                  <span className="font-label text-label-lg text-on-error-bg tabular-nums shrink-0">
-                    {formatRupiah(-Math.abs(item.amount))}
-                  </span>
-                </div>
-              ))
-            ) : (
+      ) : !slip ? (
+        <Card>
+          <EmptyState
+            icon={<FileText className="w-5 h-5" />}
+            title="Slip Gaji Belum Terbit"
+            description={`Slip gaji resmi untuk periode ${formatMonthYear(period.month, period.year)} belum diterbitkan oleh HRD.`}
+          />
+        </Card>
+      ) : (
+        <>
+          {/* Take-Home Pay Hero Card */}
+          <Card className="bg-primary text-on-primary border-primary">
+            <CardContent className="p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-body text-body-md text-on-surface-muted">
-                  Potongan Kehadiran (Telat/Alpha)
+                <span className="font-body text-body-sm text-on-primary/80">
+                  Gaji Bersih Diterima
                 </span>
-                <span className="font-label text-label-lg text-on-error-bg tabular-nums shrink-0">
-                  {formatRupiah(-Math.abs(autoDeductionAmount))}
+                <Badge variant="success">Terbit</Badge>
+              </div>
+              <p
+                data-testid="mobile-slip-net-salary"
+                className="font-title text-2xl font-bold tabular-nums"
+              >
+                {formatRupiah(slip.net_salary_idr)}
+              </p>
+              <div className="flex items-center justify-between gap-2 text-body-sm text-on-primary/80 pt-2 border-t border-white/15">
+                <span className="truncate">{slip.satker_name}</span>
+                <span className="font-mono text-mono-sm tabular-nums shrink-0">
+                  {slip.period_start_date} – {slip.period_end_date}
                 </span>
               </div>
-            )}
+            </CardContent>
+          </Card>
 
-            {manualAdjustment !== 0 && (
-              <div className="p-2.5 rounded bg-warning-bg border border-warning/30 flex items-center justify-between gap-2">
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="font-label text-label-md text-on-surface-card">
-                    Penyesuaian Manual / Kasbon
-                  </span>
-                  {deduction?.adjustment_note && (
-                    <span className="font-body text-body-sm text-on-surface-muted truncate">
-                      {deduction.adjustment_note}
-                    </span>
-                  )}
-                  <Badge variant={manualAdjustment > 0 ? 'warning' : 'success'} className="self-start">
-                    {manualAdjustment > 0 ? 'Potongan Tambahan' : 'Keringanan Potongan'}
-                  </Badge>
+          {/* Attendance Snapshot */}
+          <Card>
+            <CardContent className="p-3.5 grid grid-cols-5 gap-1.5 text-center">
+              {[
+                ['Hadir', slip.total_present_days],
+                ['Telat', slip.total_late_count],
+                ['Cuti', slip.total_leave_days],
+                ['Sakit', slip.total_sick_days],
+                ['Alpha', slip.total_absent_days],
+              ].map(([label, val]) => (
+                <div key={String(label)} className="rounded bg-surface-muted py-1.5 px-1">
+                  <div className="font-body text-[11px] text-outline">{label}</div>
+                  <div className="font-mono text-mono-sm font-semibold text-on-surface tabular-nums">
+                    {val}
+                  </div>
                 </div>
-                <span className="font-label text-label-lg text-on-warning-bg tabular-nums shrink-0">
-                  {formatRupiah(-manualAdjustment)}
+              ))}
+            </CardContent>
+          </Card>
+
+          {/* Earnings */}
+          <Card>
+            <CardContent className="p-4 flex flex-col gap-2.5 text-body-sm">
+              <div className="flex items-center gap-2 font-label text-label-md text-on-surface">
+                <TrendingUp className="w-4 h-4 text-success" aria-hidden="true" />
+                <span>Pendapatan</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">Gaji Pokok</span>
+                <span className="font-mono tabular-nums">{formatRupiah(slip.base_salary_idr)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">Tunjangan Tetap</span>
+                <span className="font-mono tabular-nums">{formatRupiah(slip.allowance_idr)}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-border font-label text-on-surface">
+                <span>Total Pendapatan</span>
+                <span className="font-mono tabular-nums">{formatRupiah(grossPay)}</span>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Deductions */}
+          <Card>
+            <CardContent className="p-4 flex flex-col gap-2.5 text-body-sm">
+              <div className="flex items-center gap-2 font-label text-label-md text-on-surface">
+                <TrendingDown className="w-4 h-4 text-error" aria-hidden="true" />
+                <span>Potongan</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">Denda Keterlambatan</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(slip.late_deduction_idr)}
                 </span>
               </div>
-            )}
-          </div>
+              <div className="flex justify-between">
+                <span className="text-outline">Potongan Alpha</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(slip.absent_deduction_idr)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">BPJS Kesehatan</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(slip.bpjs_kesehatan_employee_idr)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">BPJS Ketenagakerjaan</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(slip.bpjs_tk_employee_idr)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-outline">Potongan Lainnya</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(slip.other_deductions_idr)}
+                </span>
+              </div>
+              {manualNote && (
+                <div className="rounded bg-surface-muted px-2.5 py-1.5 text-on-surface-muted">
+                  Catatan: {manualNote}
+                </div>
+              )}
+              <div className="flex justify-between pt-2 border-t border-border font-label text-on-surface">
+                <span>Total Potongan</span>
+                <span className="font-mono text-error tabular-nums">
+                  -{formatRupiah(totalDeduction)}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
 
-          <div className="pt-2.5 border-t border-border flex items-center justify-between gap-2">
-            <span className="font-label text-label-md text-on-surface">Subtotal Potongan</span>
-            <span className="font-title text-title-md text-on-error-bg tabular-nums">
-              {formatRupiah(-totalDeduction)}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Bottom Action */}
-      <Button
-        variant="primary"
-        size="lg"
-        fullWidth
-        disabled={!profile || isLoading}
-        leftIcon={<Download className="w-4 h-4" />}
-        onClick={handleDownloadPdf}
-      >
-        Unduh Slip Gaji (PDF)
-      </Button>
+          <Button
+            variant="primary"
+            fullWidth
+            data-testid="mobile-slip-download-btn"
+            leftIcon={<Download className="w-4 h-4" />}
+            onClick={() => downloadPayslipPdfV2(slip)}
+          >
+            Unduh Ringkasan Slip (PDF)
+          </Button>
+        </>
+      )}
     </div>
   );
 }

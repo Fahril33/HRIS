@@ -21,8 +21,7 @@
     "dev:api": "pnpm --filter @hris/api dev",
     "dev:web": "pnpm --filter @hris/web dev",
     "format": "prettier --write .",
-    "db:validate": "bash supabase/tests/run-validation.sh",
-    "db:seed-mock": "./apps/api/node_modules/.bin/tsx --env-file=apps/api/.env supabase/seed-mock.ts"
+    "db:validate": "bash supabase/tests/run-validation.sh"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.2.17",

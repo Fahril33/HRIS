@@ -358,12 +358,92 @@ export async function apiRequestWithMeta<T>(
   return exec();
 }
 
+export async function downloadApiBlob(
+  path: string,
+  options: Omit<ApiRequestOptions, 'method' | 'body'> = {},
+  hasRetriedUnauthorized = false,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const url = buildUrl(path, options.query);
+  const timeoutMs = options.timeoutMs ?? 25_000;
+  const headers = new Headers(options.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/pdf, application/octet-stream, application/json');
+  }
+  headers.set('X-Request-Locale', env.NEXT_PUBLIC_DEFAULT_LOCALE);
+  headers.set('X-Request-Timezone', options.timezone ?? clientConfig.getTimezone());
+  headers.delete('Authorization');
+
+  const response = await executeFetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      headers,
+      signal: options.signal,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+    },
+    timeoutMs,
+  );
+
+  if (
+    response.status === 401 &&
+    !options.skipAuth &&
+    !hasRetriedUnauthorized &&
+    clientConfig.onUnauthorized
+  ) {
+    const refreshed = await clientConfig.onUnauthorized();
+    if (refreshed) {
+      return downloadApiBlob(path, options, true);
+    }
+  }
+
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') ?? '';
+    const payload: unknown = contentType.includes('application/json')
+      ? await response.json().catch(() => null)
+      : await response.text().catch(() => '');
+
+    if (
+      typeof payload === 'object' &&
+      payload !== null &&
+      'error_code' in payload &&
+      'message' in payload
+    ) {
+      const errObj = payload as { error_code: string; message?: string; errors?: unknown };
+      throw new ApiClientError(
+        resolveRpcOrApiMessage(errObj.error_code, errObj.message ?? 'Gagal mengunduh berkas'),
+        { status: response.status, code: errObj.error_code, details: errObj.errors },
+      );
+    }
+
+    throw new ApiClientError(`Gagal mengunduh berkas (HTTP ${response.status})`, {
+      status: response.status,
+      code: response.status === 401 ? 'UNAUTHORIZED' : 'HTTP_ERROR',
+    });
+  }
+
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  const plainMatch = /filename="?([^";]+)"?/i.exec(disposition);
+  const rawName = utf8Match?.[1] ?? plainMatch?.[1] ?? null;
+  const filename = rawName ? decodeURIComponent(rawName.trim()) : null;
+
+  return {
+    blob: await response.blob(),
+    filename,
+  };
+}
+
 export const apiClient = {
   get: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
     apiRequest<T>(path, { ...options, method: 'GET' }),
 
   getPaginated: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
     apiRequestWithMeta<T>(path, { ...options, method: 'GET' }),
+
+  getBlob: (path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    downloadApiBlob(path, options),
 
   post: <T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
     apiRequest<T>(path, { ...options, method: 'POST', body }),

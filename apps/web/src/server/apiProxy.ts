@@ -21,6 +21,10 @@ const modules = new Set([
   'shifts',
   'holidays',
   'attendances',
+  'leave-types',
+  'leave-requests',
+  'compensations',
+  'payslips',
   'healthz',
 ]);
 
@@ -62,7 +66,15 @@ async function readBody(request: NextRequest): Promise<ArrayBuffer | undefined> 
 
 export async function proxyApi(request: NextRequest, path: string[]) {
   const method = request.method;
-  if (!path[0] || !modules.has(path[0]) || path.some((part) => !/^[a-zA-Z0-9_-]+$/.test(part))) {
+  if (
+    !path[0] ||
+    !modules.has(path[0]) ||
+    path.some(
+      (part, idx) =>
+        !/^[a-zA-Z0-9_-]+$/.test(part) &&
+        !(path[0] === 'leave-requests' && idx === 2 && part === 'letter.pdf'),
+    )
+  ) {
     return error(404, 'Endpoint tidak ditemukan.', 'NOT_FOUND');
   }
   // Next dev may use its bind address (0.0.0.0) in nextUrl instead of the

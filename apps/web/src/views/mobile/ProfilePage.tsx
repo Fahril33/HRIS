@@ -7,6 +7,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   Headphones,
   KeyRound,
   LayoutDashboard,
@@ -132,7 +133,11 @@ export function ProfilePage() {
       setPhoneModalOpen(false);
     } catch (err) {
       const msg =
-        err instanceof ApiClientError ? err.message : 'Gagal memperbarui nomor telepon.';
+        err instanceof ApiClientError && (err.status === 404 || err.status === 405)
+          ? 'Fitur ubah nomor telepon mandiri belum tersedia di API. Hubungi Admin Wilayah.'
+          : err instanceof ApiClientError
+            ? err.message
+            : 'Gagal memperbarui nomor telepon.';
       setPhoneError(msg);
       toast.error('Gagal menyimpan', msg);
     } finally {
@@ -165,7 +170,11 @@ export function ProfilePage() {
       setConfirmPassword('');
     } catch (err) {
       const msg =
-        err instanceof ApiClientError ? err.message : 'Gagal mengubah kata sandi.';
+        err instanceof ApiClientError && (err.status === 404 || err.status === 405)
+          ? 'Fitur ubah kata sandi mandiri belum tersedia di API. Hubungi Admin Wilayah.'
+          : err instanceof ApiClientError
+            ? err.message
+            : 'Gagal mengubah kata sandi.';
       setPasswordError(msg);
       toast.error('Gagal mengubah kata sandi', msg);
     } finally {
@@ -281,6 +290,28 @@ export function ProfilePage() {
         aria-label="Menu Akun & Penggajian"
         className="bg-surface-card border border-border rounded-md shadow-sm divide-y divide-border overflow-hidden"
       >
+        <Link
+          to="/m/ess"
+          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded bg-accent-bg text-on-accent-bg flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-label text-label-lg text-on-surface-card">
+                Pengajuan Cuti &amp; Sakit (ESS)
+              </span>
+              <span className="font-body text-body-sm text-outline truncate">
+                Ajukan cuti, izin, sakit &amp; pantau sisa kuota
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
+          </div>
+        </Link>
+
         <Link
           to="/m/slip"
           className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"

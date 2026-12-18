@@ -6,7 +6,35 @@ test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
     skipIfMissingCredentials(testInfo, 'E2E_HRD_EMAIL', 'E2E_HRD_PASSWORD', 'HRD');
   });
 
-  test('accesses /admin/wilayah, /admin/karyawan, /admin/rekap and blocks /admin/audit & /m/absen', async ({ page }) => {
+  test('accesses all active HRD modules, verifies minimized profile popover, and blocks /admin/audit & /m/absen', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const api500s: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/api/v1/') && res.status() >= 500) {
+        api500s.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto('/admin/dashboard');
+    await expect(page).toHaveURL(/\/admin\/dashboard/);
+
+    // Verify HRD sidebar menu counts (7 active links, 1 disabled Rekrutmen, no Audit Log)
+    const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
+    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.locator('[aria-disabled=true]')).toHaveCount(1);
+    await expect(nav.getByText('Audit Log')).toHaveCount(0);
+
+    // Verify minimized sidebar profile popover retains readable width (>= 200px)
+    await page.getByRole('button', { name: 'Perkecil sidebar' }).click();
+    await page.getByTestId('shell-admin-user-menu-btn').click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(200);
+    await page.getByRole('button', { name: 'Perluas sidebar' }).click();
+
     await page.goto('/admin/wilayah');
     await expect(page).toHaveURL(/\/admin\/wilayah/);
     await page.getByTestId('admin-wilayah-tab-holidays').click();
@@ -22,13 +50,38 @@ test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
     await expect(page.getByTestId('admin-recap-tab-daily')).toBeVisible();
     await page.getByTestId('admin-recap-tab-monthly').click();
 
+    // ESS (HRD defaults to PENDING_HRD stage)
     await page.goto('/admin/ess');
     await expect(page).toHaveURL(/\/admin\/ess/);
+    await expect(page.getByTestId('admin-ess-tab-requests')).toBeVisible();
+    await expect(page.getByTestId('admin-ess-status-pending_hrd')).toHaveAttribute('aria-selected', 'true');
+    await page.getByTestId('admin-ess-tab-types').click();
+    await expect(page.getByTestId('admin-ess-create-leave-type-btn')).toBeVisible();
 
+    // Kompensasi & BPJS
+    await page.goto('/admin/potongan');
+    await expect(page).toHaveURL(/\/admin\/potongan/);
+    await expect(page.getByTestId('admin-comp-tab-employees')).toBeVisible();
+    await page.getByTestId('admin-comp-tab-import').click();
+    await expect(page.getByTestId('admin-comp-download-template-btn')).toBeVisible();
+    await expect(page.getByTestId('admin-comp-import-submit-btn')).toBeDisabled();
+
+    // Slip Gaji
+    await page.goto('/admin/kasbon-slip');
+    await expect(page).toHaveURL(/\/admin\/kasbon-slip/);
+    await expect(page.getByTestId('admin-payslip-generate-btn')).toBeVisible();
+
+    // Rekrutmen (disabled placeholder)
+    await page.goto('/admin/rekrutmen');
+    await expect(page.getByRole('heading', { name: 'Rekrutmen (Dinonaktifkan)' })).toBeVisible();
+
+    // RBAC blocks
     await page.goto('/admin/audit');
     await expect(page).toHaveURL(/\/admin\/dashboard/);
 
     await page.goto('/m/absen');
     await expect(page).toHaveURL(/\/admin\/dashboard/);
+
+    expect(api500s).toEqual([]);
   });
 });

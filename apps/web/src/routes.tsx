@@ -11,12 +11,17 @@ const RegisterPage = lazy(() => import('@/views/RegisterPage'));
 
 const AttendanceHomePage = lazy(() => import('@/views/mobile/AttendanceHomePage'));
 const AttendanceHistoryPage = lazy(() => import('@/views/mobile/AttendanceHistoryPage'));
+const EssRequestPage = lazy(() => import('@/views/mobile/EssRequestPage'));
+const PayslipLoansPage = lazy(() => import('@/views/mobile/PayslipLoansPage'));
 const ProfilePage = lazy(() => import('@/views/mobile/ProfilePage'));
 
 const DashboardPage = lazy(() => import('@/views/admin/DashboardPage'));
 const RegionsGeofencingPage = lazy(() => import('@/views/admin/RegionsGeofencingPage'));
 const EmployeesShiftsPage = lazy(() => import('@/views/admin/EmployeesShiftsPage'));
 const AttendanceRecapPage = lazy(() => import('@/views/admin/AttendanceRecapPage'));
+const EssApprovalsPage = lazy(() => import('@/views/admin/EssApprovalsPage'));
+const MonthlyDeductionsPage = lazy(() => import('@/views/admin/MonthlyDeductionsPage'));
+const LoansPayslipsPage = lazy(() => import('@/views/admin/LoansPayslipsPage'));
 
 function FeatureDisabled({ title }: { title: string }) {
   return (
@@ -90,8 +95,8 @@ export function AppRoutes() {
         <Route index element={<Navigate to="/m/absen" replace />} />
         <Route path="absen" element={<AttendanceHomePage />} />
         <Route path="riwayat" element={<AttendanceHistoryPage />} />
-        <Route path="ess" element={<FeatureDisabled title="Pengajuan Cuti & Sakit (ESS)" />} />
-        <Route path="slip" element={<FeatureDisabled title="Slip Gaji" />} />
+        <Route path="ess" element={<EssRequestPage />} />
+        <Route path="slip" element={<PayslipLoansPage />} />
         <Route path="profil" element={<ProfilePage />} />
       </Route>
 
@@ -111,9 +116,9 @@ export function AppRoutes() {
         <Route path="wilayah" element={<RegionsGeofencingPage />} />
         <Route path="karyawan" element={<EmployeesShiftsPage />} />
         <Route path="rekap" element={<AttendanceRecapPage />} />
-        <Route path="ess" element={<FeatureDisabled title="Persetujuan Cuti & Sakit (Tahap 2)" />} />
-        <Route path="potongan" element={<FeatureDisabled title="Kompensasi & Potongan (Tahap 2)" />} />
-        <Route path="kasbon-slip" element={<FeatureDisabled title="Slip Gaji (Tahap 2)" />} />
+        <Route path="ess" element={<EssApprovalsPage />} />
+        <Route path="potongan" element={<MonthlyDeductionsPage />} />
+        <Route path="kasbon-slip" element={<LoansPayslipsPage />} />
         <Route path="rekrutmen" element={<FeatureDisabled title="Rekrutmen (Dinonaktifkan)" />} />
         <Route
           path="audit"

@@ -1,6 +1,6 @@
 # Walkthrough Integrasi Frontend (`@hris/web`) dengan `hris-attendance-api`
 
-> **Terakhir diperbarui:** 2026-12-12\
+> **Terakhir diperbarui:** 2026-12-18\
 > **Backend Target:** `hris-attendance-api` (Go, port `8080`, base path `/api/v1`)  
 > **Frontend:** `apps/web` (Next.js 16.5.1 + React 18 + React Router, port `3000`)
 
@@ -87,7 +87,14 @@ Karena struktur DTO Go (`hris-attendance-api`) berbeda dengan skema v1 lama, ada
 
 ## 5. Status Fitur & Catatan untuk Pengembangan Backend Selanjutnya
 
-Sesuai `hris-attendance-api/docs/API-STATUS.md` (38 dari 61 endpoint selesai):
+Sesuai `hris-attendance-api/docs/API-STATUS.md` (**58 dari 61 endpoint selesai**):
+
+- **Tahap 1 & Tahap 2 Aktif Penuh di FE:** Auth, Settings, Satkers, Positions, Shifts & Holidays, Employees (kecuali import Excel), Attendances, **Leaves (12/12)**, **Compensations (3/3)**, dan **Payslips (5/7)** sudah terintegrasi penuh melalui BFF `src/server/apiProxy.ts` (`leave-types`, `leave-requests` termasuk `letter.pdf`, `compensations`, `payslips`).
+- **Masih Menunggu Implementasi BE (3 endpoint kontrak + opsional):**
+  1. `GET /api/v1/payslips/{id}/pdf` — PDF resmi slip gaji (FE saat ini memakai fallback `jsPDF` sisi klien di `payrollHelpers.ts`).
+  2. `GET /api/v1/payslips/export` — Export Excel rekap transfer gaji bulanan.
+  3. `POST /api/v1/employees/import` — Import massal karyawan `.xlsx`.
+  4. Opsional: `DELETE /api/v1/shifts/{id}`, `GET /api/v1/audit-logs`, serta `PATCH /api/v1/auth/me` & `POST /api/v1/auth/change-password` untuk ubah profil/password mandiri karyawan.
 - **Aktif Penuh (Tahap 1):** Login/Refresh/Logout/Me, Registrasi Mandiri + Pengaturan Jendela Registrasi, Master Satker + Geofence, Jabatan, Shift & Hari Libur + Jadwal Karyawan, Manajemen Karyawan & Verifikasi, Absensi Mobile (Clock-in/out Selfie & GPS + Riwayat), Dashboard Admin, serta Rekap Harian & Matriks Bulanan + Koreksi Manual + Export.
 - **Placeholder (`FeatureDisabled` di `routes.tsx`) Menunggu Backend:**
   - `POST /employees/import` (1 endpoint tersisa di Tahap 1)

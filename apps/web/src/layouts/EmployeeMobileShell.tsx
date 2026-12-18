@@ -17,8 +17,8 @@ interface MobileNavItem {
 const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { to: '/m/absen', label: 'Absen', icon: Camera },
   { to: '/m/riwayat', label: 'Riwayat', icon: CalendarCheck },
-  { to: '/m/ess', label: 'ESS', icon: FileText, disabled: true, disabledReason: 'Belum tersedia di API (Tahap 2)' },
-  { to: '/m/slip', label: 'Slip', icon: Banknote, disabled: true, disabledReason: 'Belum tersedia di API (Tahap 2)' },
+  { to: '/m/ess', label: 'ESS', icon: FileText },
+  { to: '/m/slip', label: 'Slip', icon: Banknote },
   { to: '/m/profil', label: 'Profil', icon: User },
 ];
 

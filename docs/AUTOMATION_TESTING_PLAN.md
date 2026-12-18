@@ -6,16 +6,14 @@ Dokumen ini adalah blueprint penerapan **automation testing** end-to-end dan kom
 
 ## Menjalankan pengujian halaman dan menu
 
-Dari root proyek, jalankan skenario browser yang juga digunakan CI.
+Dari root proyek, jalankan backend dan siapkan kredensial akun pengujian untuk peran yang ingin diuji.
 
 ```sh
 pnpm --filter @hris/web exec playwright install --only-shell chromium
-pnpm test:fe:e2e --project=frontend-scenarios
+pnpm test:fe:e2e
 ```
 
-Playwright membuka aplikasi web dan menyediakan respons API di browser. Skenario ini bisa dijalankan tanpa PostgreSQL atau kredensial. Tes mencakup menu setiap peran, akses URL langsung, modul nonaktif, status shift, data kosong, validasi formulir, kegagalan layanan dan pemulihan koneksi. Saat menambah halaman, perbarui daftar menu dan ekspektasi akses di `apps/web/e2e/frontend-scenarios.spec.ts`.
-
-Untuk menyertakan pengujian integrasi, jalankan backend, siapkan pasangan email dan password E2E untuk Super Admin, HRD dan Employee, lalu jalankan `pnpm test:fe:e2e`. Hasil pengujian tersimpan di `apps/web/playwright-report/index.html`.
+Playwright menggunakan aplikasi dan API lokal. Tes peran memerlukan email dan password akun aktif yang sesuai. Laporan tersedia di `apps/web/playwright-report/index.html` setelah pengujian.
 
 ## 1. Pilihan Engine & Arsitektur Testing (Best Practice)
 
@@ -23,7 +21,6 @@ Untuk menyertakan pengujian integrasi, jalankan backend, siapkan pasangan email 
 |---|---|---|---|
 | **E2E Browser Automation** | **Playwright** (`@playwright/test`) | Menjalankan alur nyata di Chromium: navigasi path, klik komponen, cek status HTTP (`/api/v1/*`), mock GPS & kamera WebRTC, verifikasi RBAC & expired session | `apps/web/e2e/` |
 | **Unit & Component Test** | **Vitest** + **React Testing Library** + **happy-dom** (proxy: Node) | Menguji adapter DTO (`attendanceAdapter.ts`), formatter tanggal/identitas (`format.ts`), `cn.ts`, `AuthContext`, dan komponen UI (`Button`, `DataTable`, modal) | `apps/web/src/__tests__/` |
-| **API Mocking (Offline/Edge)** | Playwright `page.route` | Simulasi edge case: `401` token expired, `403` akun pending, `500` server error, dan offline mode | `apps/web/e2e/frontend-scenarios.spec.ts` |
 | **Backend Integration Test** | **Go `testing`** (`go test -race ./...`) | Menguji handler, service, RBAC, anti-IDOR, kalkulasi telat/denda, dan audit log | `hris-attendance-api/` |
 
 ---

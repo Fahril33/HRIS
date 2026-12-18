@@ -1,24 +1,22 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
+import { Check, Download, ExternalLink, FileText, Paperclip, RotateCcw, X } from 'lucide-react';
 import {
-  Check,
-  Clock,
-  Paperclip,
-  X,
-} from 'lucide-react';
-import {
-  ESS_STATUS_LABELS,
-  ESS_TYPES,
-  ESS_TYPE_LABELS,
-  EssReviewSchema,
-  type EssStatus,
-  type EssType,
+  APPROVAL_STATUS_LABELS,
+  LEAVE_CATEGORIES,
+  LEAVE_CATEGORY_LABELS,
+  ReviewLeaveRequestSchema,
+  RevokeLeaveRequestSchema,
+  type ApprovalStatus,
+  type LeaveCategory,
+  type LeaveQuotaItem,
+  type LeaveRequestItem,
 } from '@hris/shared';
-import { cn } from '@/lib/cn';
-import { formatPositionLabel } from '@/features/admin-ops/format';
+import { useAuth } from '@/core/auth/AuthContext';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
-import { apiClient } from '@/core/connection/apiClient';
+import { cn } from '@/lib/cn';
 import {
   Badge,
   Button,
@@ -31,180 +29,279 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+import { LeaveTypesTabPanel } from '@/features/admin-hr/LeaveTypesTabPanel';
+import { formatDateRangeId, formatDateTimeId, getErrorMessage } from '@/features/admin-hr/formatters';
 import {
-  formatDateRangeId,
-  formatDateTimeId,
-  getErrorMessage,
-  getFileNameFromPath,
-} from '@/features/admin-hr/formatters';
-import { SignedFilePreviewModal } from '@/features/admin-hr/SignedFilePreviewModal';
-import type { EssRequestWithEmployee } from '@/features/admin-hr/types';
+  APPROVAL_STATUS_BADGE_VARIANT,
+  LEAVE_CATEGORY_BADGE_VARIANT,
+  downloadLeaveLetterPdf,
+  extractAttachmentName,
+  isPdfAttachment,
+} from '@/features/ess/leaveHelpers';
 
-type StatusTab = EssStatus | 'all';
-
-const ESS_TYPE_BADGE_VARIANT: Record<EssType, 'accent' | 'success' | 'warning' | 'error' | 'dark'> = {
-  annual_leave: 'accent',
-  paid_permit: 'success',
-  unpaid_leave: 'warning',
-  sick: 'error',
-  overtime: 'dark',
-};
-
-const ESS_STATUS_BADGE_VARIANT: Record<EssStatus, 'warning' | 'success' | 'error' | 'muted'> = {
-  pending: 'warning',
-  approved: 'success',
-  rejected: 'error',
-  cancelled: 'muted',
-};
+type MainTab = 'requests' | 'types';
+type StatusTab = ApprovalStatus | 'ALL';
 
 export function EssApprovalsPage() {
+  const { hasRole } = useAuth();
   const { regionId, activeTimezone } = useRegionFilter();
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [statusTab, setStatusTab] = useState<StatusTab>('pending');
-  const [typeFilter, setTypeFilter] = useState<EssType | ''>('');
+  const isSuperAdmin = hasRole('super_admin');
+  const isHrd = hasRole('branch_admin');
+
+  const [mainTab, setMainTab] = useState<MainTab>('requests');
+  const [statusTab, setStatusTab] = useState<StatusTab>(
+    isSuperAdmin ? 'PENDING_SUPERADMIN' : 'PENDING_HRD',
+  );
+  const [categoryFilter, setCategoryFilter] = useState<LeaveCategory | ''>('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
-  // Attachment preview state
-  const [previewReq, setPreviewReq] = useState<EssRequestWithEmployee | null>(null);
+  // Attachment preview modal
+  const [previewReq, setPreviewReq] = useState<LeaveRequestItem | null>(null);
 
   // Review modal state
-  const [reviewReq, setReviewReq] = useState<EssRequestWithEmployee | null>(null);
-  const [reviewDecision, setReviewDecision] = useState<'approved' | 'rejected'>('approved');
-  const [reviewNotes, setReviewNotes] = useState('');
+  const [reviewReq, setReviewReq] = useState<LeaveRequestItem | null>(null);
+  const [reviewAction, setReviewAction] = useState<'APPROVE' | 'REJECT'>('APPROVE');
+  const [reviewNote, setReviewNote] = useState('');
   const [reviewError, setReviewError] = useState<string | null>(null);
 
-  const essQuery = useQuery({
+  // Revoke modal state
+  const [revokeReq, setRevokeReq] = useState<LeaveRequestItem | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+
+  // PDF download loading state
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const reviewQuotaYear = reviewReq ? Number(reviewReq.start_date.slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear();
+  const reviewQuotaQuery = useQuery({
+    queryKey: ['leave-requests', 'quota', 'review', reviewReq?.user_id, reviewQuotaYear],
+    queryFn: () =>
+      apiClient.get<LeaveQuotaItem[]>('/leave-requests/quota', {
+        query: { user_id: reviewReq!.user_id, year: reviewQuotaYear },
+      }),
+    enabled: Boolean(reviewReq && reviewReq.category === 'LEAVE'),
+    staleTime: 30_000,
+  });
+  const matchingReviewQuota = useMemo(() => {
+    if (!reviewReq?.leave_type_id || !reviewQuotaQuery.data) return null;
+    return reviewQuotaQuery.data.find((q) => q.leave_type_id === reviewReq.leave_type_id) ?? null;
+  }, [reviewQuotaQuery.data, reviewReq?.leave_type_id]);
+
+  const listQuery = useQuery({
     queryKey: [
-      'ess',
+      'leave-requests',
       'list',
-      { regionId, statusTab, typeFilter, dateFrom, dateTo, page, pageSize },
+      'admin',
+      { regionId, statusTab, categoryFilter, dateFrom, dateTo, page, pageSize },
     ],
     queryFn: () =>
-      apiClient.getPaginated<EssRequestWithEmployee[]>('/ess', {
+      apiClient.getPaginated<LeaveRequestItem[]>('/leave-requests', {
         query: {
-          region_id: regionId ?? undefined,
-          status: statusTab === 'all' ? undefined : statusTab,
-          type: typeFilter || undefined,
-          date_from: dateFrom || undefined,
-          date_to: dateTo || undefined,
+          satker_id: regionId ?? undefined,
+          status: statusTab === 'ALL' ? undefined : statusTab,
+          category: categoryFilter || undefined,
+          start_date: dateFrom || undefined,
+          end_date: dateTo || undefined,
           page,
-          page_size: pageSize,
+          limit: pageSize,
         },
       }),
   });
 
-  // Lightweight pending count query for tab badge
-  const pendingCountQuery = useQuery({
-    queryKey: ['ess', 'pending-count', { regionId }],
+  const pendingHrdCountQuery = useQuery({
+    queryKey: ['leave-requests', 'count', 'PENDING_HRD', { regionId }],
     queryFn: () =>
-      apiClient.getPaginated<EssRequestWithEmployee[]>('/ess', {
+      apiClient.getPaginated<LeaveRequestItem[]>('/leave-requests', {
+        query: { satker_id: regionId ?? undefined, status: 'PENDING_HRD', page: 1, limit: 1 },
+      }),
+  });
+
+  const pendingSuperAdminCountQuery = useQuery({
+    queryKey: ['leave-requests', 'count', 'PENDING_SUPERADMIN', { regionId }],
+    queryFn: () =>
+      apiClient.getPaginated<LeaveRequestItem[]>('/leave-requests', {
         query: {
-          region_id: regionId ?? undefined,
-          status: 'pending',
+          satker_id: regionId ?? undefined,
+          status: 'PENDING_SUPERADMIN',
           page: 1,
-          page_size: 1,
+          limit: 1,
         },
       }),
   });
 
-  const rows = essQuery.data?.data ?? [];
-  const pagination = essQuery.data?.meta;
-  const pendingCount = pendingCountQuery.data?.meta?.total;
+  const rows = listQuery.data?.data ?? [];
+  const pagination = listQuery.data?.meta;
+  const pendingHrdCount = pendingHrdCountQuery.data?.meta?.total;
+  const pendingSuperAdminCount = pendingSuperAdminCountQuery.data?.meta?.total;
 
   const reviewMutation = useMutation({
-    mutationFn: (payload: {
-      id: string;
-      status: 'approved' | 'rejected';
-      review_notes?: string;
-    }) =>
-      apiClient.patch<EssRequestWithEmployee>(
-        `/ess/${payload.id}/review`,
+    mutationFn: (payload: { id: string; action: 'APPROVE' | 'REJECT'; note?: string }) =>
+      apiClient.post<LeaveRequestItem>(
+        `/leave-requests/${payload.id}/review`,
         {
-          status: payload.status,
-          ...(payload.review_notes ? { review_notes: payload.review_notes } : {}),
+          action: payload.action,
+          ...(payload.note ? { note: payload.note } : {}),
         },
+        { criticalOperation: 'mutation' },
+      ),
+    onSuccess: (updated, vars) => {
+      toast.success(
+        vars.action === 'APPROVE'
+          ? updated.status === 'PENDING_SUPERADMIN'
+            ? 'Diteruskan ke Super Admin'
+            : 'Pengajuan disetujui'
+          : 'Pengajuan ditolak',
+        `${updated.employee_name} • ${updated.request_number}`,
+      );
+      setReviewReq(null);
+      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
+    },
+    onError: (err) => {
+      toast.error('Gagal memproses persetujuan', getErrorMessage(err));
+    },
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: (payload: { id: string; reason: string }) =>
+      apiClient.post<LeaveRequestItem>(
+        `/leave-requests/${payload.id}/revoke`,
+        { reason: payload.reason },
         { criticalOperation: 'mutation' },
       ),
     onSuccess: (updated) => {
       toast.success(
-        updated.status === 'approved' ? 'Pengajuan ESS disetujui' : 'Pengajuan ESS ditolak',
-        `${updated.employee?.full_name ?? 'Karyawan'} • ${ESS_TYPE_LABELS[updated.type]}`,
+        'Persetujuan dicabut',
+        `${updated.employee_name} • ${updated.request_number} dibatalkan dan data absensi terkait dihapus.`,
       );
-      setReviewReq(null);
-      void queryClient.invalidateQueries({ queryKey: ['ess'] });
+      setRevokeReq(null);
+      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['attendances'] });
     },
     onError: (err) => {
-      toast.error('Gagal memproses persetujuan ESS', getErrorMessage(err));
+      toast.error('Gagal mencabut persetujuan', getErrorMessage(err));
     },
   });
 
-  const openReviewModal = (
-    req: EssRequestWithEmployee,
-    decision: 'approved' | 'rejected',
-  ) => {
+  const openReviewModal = (req: LeaveRequestItem, action: 'APPROVE' | 'REJECT') => {
     setReviewReq(req);
-    setReviewDecision(decision);
-    setReviewNotes('');
+    setReviewAction(action);
+    setReviewNote('');
     setReviewError(null);
+  };
+
+  const openRevokeModal = (req: LeaveRequestItem) => {
+    setRevokeReq(req);
+    setRevokeReason('');
+    setRevokeError(null);
   };
 
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewReq) return;
 
-    const trimmed = reviewNotes.trim();
-    const parsed = EssReviewSchema.safeParse({
-      status: reviewDecision,
-      review_notes: trimmed === '' ? undefined : trimmed,
-    });
+    const trimmed = reviewNote.trim();
+    if (reviewAction === 'REJECT' && trimmed.length < 5) {
+      setReviewError('Catatan penolakan minimal 5 karakter.');
+      return;
+    }
 
+    const parsed = ReviewLeaveRequestSchema.safeParse({
+      action: reviewAction,
+      note: trimmed === '' ? undefined : trimmed,
+    });
     if (!parsed.success) {
-      setReviewError(parsed.error.issues[0]?.message ?? 'Catatan penolakan minimal 5 karakter.');
+      setReviewError(parsed.error.issues[0]?.message ?? 'Periksa catatan persetujuan.');
       return;
     }
 
     setReviewError(null);
     reviewMutation.mutate({
       id: reviewReq.id,
-      status: parsed.data.status,
-      review_notes: parsed.data.review_notes,
+      action: parsed.data.action,
+      note: parsed.data.note,
     });
   };
 
-  const columns = useMemo<ColumnDef<EssRequestWithEmployee, unknown>[]>(
+  const handleRevokeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revokeReq) return;
+
+    const parsed = RevokeLeaveRequestSchema.safeParse({ reason: revokeReason.trim() });
+    if (!parsed.success) {
+      setRevokeError(parsed.error.issues[0]?.message ?? 'Alasan pencabutan minimal 5 karakter.');
+      return;
+    }
+
+    setRevokeError(null);
+    revokeMutation.mutate({ id: revokeReq.id, reason: parsed.data.reason });
+  };
+
+  const handleDownloadLetter = async (item: LeaveRequestItem) => {
+    try {
+      setDownloadingId(item.id);
+      const filename = await downloadLeaveLetterPdf(item.id, item.letter_number);
+      toast.success('Surat cuti diunduh', filename);
+    } catch (err) {
+      toast.error(
+        'Gagal mengunduh surat cuti',
+        err instanceof ApiClientError ? err.message : 'Surat cuti belum tersedia.',
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const columns = useMemo<ColumnDef<LeaveRequestItem, unknown>[]>(
     () => [
       {
         id: 'employee',
-        header: 'Karyawan',
-        accessorFn: (row) => row.employee?.full_name ?? '',
-        cell: ({ row }) => (
-          <div className="flex flex-col">
-            <span className="font-label text-label-md text-on-surface-card">
-              {row.original.employee?.full_name ?? '—'}
-            </span>
-            <span className="font-body text-body-sm text-outline">
-              <span className="font-mono text-mono-sm">
-                {row.original.employee?.employee_code ?? '—'}
+        header: 'Karyawan & No. Pengajuan',
+        accessorFn: (row) => row.employee_name,
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="flex flex-col">
+              <span className="font-label text-label-md text-on-surface-card">
+                {item.employee_name}
               </span>
-              {formatPositionLabel(row.original.employee?.position, '') ? ` • ${formatPositionLabel(row.original.employee?.position, '')}` : ''}
-            </span>
-          </div>
-        ),
+              <span className="font-body text-body-sm text-outline">
+                <span className="font-mono text-mono-sm">
+                  {item.employee_code || '—'}
+                </span>
+                {` • ${item.satker_name}`}
+              </span>
+              <span className="font-mono text-[11px] text-outline/80">
+                {item.request_number}
+              </span>
+            </div>
+          );
+        },
       },
       {
-        id: 'type',
-        header: 'Jenis',
-        accessorKey: 'type',
-        cell: ({ row }) => (
-          <Badge variant={ESS_TYPE_BADGE_VARIANT[row.original.type]}>
-            {ESS_TYPE_LABELS[row.original.type]}
-          </Badge>
-        ),
+        id: 'category',
+        header: 'Kategori & Jenis',
+        accessorKey: 'category',
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="flex flex-col gap-1 items-start">
+              <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[item.category]}>
+                {LEAVE_CATEGORY_LABELS[item.category]}
+              </Badge>
+              {item.leave_type_name && (
+                <span className="font-body text-body-sm text-on-surface-muted">
+                  {item.leave_type_name}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: 'dates',
@@ -217,17 +314,9 @@ export function EssApprovalsPage() {
               <span className="font-body text-body-sm text-on-surface-card tabular-nums">
                 {formatDateRangeId(item.start_date, item.end_date)}
               </span>
-              {item.type === 'overtime' ? (
-                <span className="inline-flex items-center gap-1 font-mono text-mono-sm text-outline tabular-nums">
-                  <Clock className="w-3 h-3" aria-hidden="true" />
-                  {item.start_time?.slice(0, 5) ?? '—'}–{item.end_time?.slice(0, 5) ?? '—'} (
-                  {item.total_hours ?? 0} jam)
-                </span>
-              ) : item.total_days != null ? (
-                <span className="font-body text-body-sm text-outline tabular-nums">
-                  {item.total_days} hari kerja
-                </span>
-              ) : null}
+              <span className="font-body text-body-sm text-outline tabular-nums">
+                {item.total_days} hari kerja
+              </span>
             </div>
           );
         },
@@ -240,10 +329,8 @@ export function EssApprovalsPage() {
           const item = row.original;
           return (
             <div className="flex flex-col gap-1 max-w-md">
-              <span className="font-body text-body-sm text-on-surface-card">
-                {item.reason}
-              </span>
-              {item.attachment_path && (
+              <span className="font-body text-body-sm text-on-surface-card">{item.reason}</span>
+              {item.attachment_url && (
                 <button
                   type="button"
                   onClick={() => setPreviewReq(item)}
@@ -251,13 +338,23 @@ export function EssApprovalsPage() {
                 >
                   <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate max-w-[220px]">
-                    {getFileNameFromPath(item.attachment_path)}
+                    {extractAttachmentName(item.attachment_url)}
                   </span>
                 </button>
               )}
-              {item.review_notes && (
+              {item.hrd_note && (
                 <span className="font-body text-body-sm text-outline bg-surface-muted px-2 py-1 rounded border border-border">
-                  Catatan Admin: {item.review_notes}
+                  Catatan HRD: {item.hrd_note}
+                </span>
+              )}
+              {item.superadmin_note && (
+                <span className="font-body text-body-sm text-outline bg-surface-muted px-2 py-1 rounded border border-border">
+                  Catatan Super Admin: {item.superadmin_note}
+                </span>
+              )}
+              {item.letter_number && item.status === 'APPROVED' && (
+                <span className="font-mono text-[11px] text-success">
+                  Surat: {item.letter_number}
                 </span>
               )}
             </div>
@@ -269,8 +366,8 @@ export function EssApprovalsPage() {
         header: 'Status',
         accessorKey: 'status',
         cell: ({ row }) => (
-          <Badge variant={ESS_STATUS_BADGE_VARIANT[row.original.status]} dot>
-            {ESS_STATUS_LABELS[row.original.status]}
+          <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[row.original.status]} dot>
+            {APPROVAL_STATUS_LABELS[row.original.status]}
           </Badge>
         ),
       },
@@ -280,13 +377,18 @@ export function EssApprovalsPage() {
         enableSorting: false,
         cell: ({ row }) => {
           const item = row.original;
-          if (item.status === 'pending') {
+          const canReviewStage =
+            (item.status === 'PENDING_HRD' && isHrd) ||
+            (item.status === 'PENDING_SUPERADMIN' && isSuperAdmin);
+
+          if (canReviewStage) {
             return (
               <div className="flex items-center justify-end gap-2">
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => openReviewModal(item, 'approved')}
+                  data-testid={`admin-ess-approve-${item.id}`}
+                  onClick={() => openReviewModal(item, 'APPROVE')}
                   leftIcon={<Check className="w-3.5 h-3.5" />}
                 >
                   Setujui
@@ -294,7 +396,8 @@ export function EssApprovalsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => openReviewModal(item, 'rejected')}
+                  data-testid={`admin-ess-reject-${item.id}`}
+                  onClick={() => openReviewModal(item, 'REJECT')}
                   leftIcon={<X className="w-3.5 h-3.5" />}
                 >
                   Tolak
@@ -302,170 +405,312 @@ export function EssApprovalsPage() {
               </div>
             );
           }
+
+          if (item.status === 'APPROVED') {
+            const hasLetter = item.category === 'LEAVE' && Boolean(item.letter_number);
+            return (
+              <div className="flex items-center justify-end gap-2 flex-wrap">
+                {hasLetter && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid={`admin-ess-download-${item.id}`}
+                    loading={downloadingId === item.id}
+                    onClick={() => void handleDownloadLetter(item)}
+                    leftIcon={<Download className="w-3.5 h-3.5" />}
+                  >
+                    Surat PDF
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid={`admin-ess-revoke-${item.id}`}
+                  className="text-error hover:bg-error-bg"
+                  onClick={() => openRevokeModal(item)}
+                  leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                >
+                  Cabut
+                </Button>
+              </div>
+            );
+          }
+
+          if (item.status === 'PENDING_HRD' || item.status === 'PENDING_SUPERADMIN') {
+            return (
+              <div className="text-right font-body text-body-sm text-outline">
+                {item.status === 'PENDING_HRD'
+                  ? 'Tahap HRD Satker'
+                  : 'Tahap Super Admin'}
+              </div>
+            );
+          }
+
+          const reviewedAt = item.superadmin_reviewed_at ?? item.hrd_reviewed_at ?? item.updated_at;
           return (
             <div className="text-right font-mono text-mono-sm text-outline tabular-nums">
-              {item.reviewed_at ? formatDateTimeId(item.reviewed_at, activeTimezone) : '—'}
+              {reviewedAt ? formatDateTimeId(reviewedAt, activeTimezone) : '—'}
             </div>
           );
         },
       },
     ],
-    [activeTimezone],
+    [activeTimezone, downloadingId, isHrd, isSuperAdmin],
   );
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Control Bar matching Stitch D8 */}
-      <Card>
-        <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
-          <div
-            role="tablist"
-            aria-label="Filter status pengajuan ESS"
-            className="inline-flex flex-wrap bg-surface-muted p-1 rounded border border-border gap-1"
-          >
-            {(
-              [
-                { value: 'pending', label: pendingCount !== undefined ? `Menunggu (${pendingCount})` : 'Menunggu' },
-                { value: 'approved', label: 'Disetujui' },
-                { value: 'rejected', label: 'Ditolak' },
-                { value: 'cancelled', label: 'Dibatalkan' },
-                { value: 'all', label: 'Semua' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                role="tab"
-                aria-selected={statusTab === tab.value}
-                onClick={() => {
-                  setStatusTab(tab.value);
-                  setPage(1);
-                }}
-                className={cn(
-                  'px-3 py-1.5 rounded-sm font-label text-label-md transition-colors',
-                  statusTab === tab.value
-                    ? 'bg-surface-card text-on-surface-card shadow-sm'
-                    : 'text-on-surface-muted hover:text-on-surface',
+      {/* Main Submodule Switcher */}
+      <div
+        role="tablist"
+        aria-label="Submenu Pengajuan ESS"
+        className="inline-flex w-fit bg-surface-muted p-1 rounded border border-border gap-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mainTab === 'requests'}
+          data-testid="admin-ess-tab-requests"
+          onClick={() => setMainTab('requests')}
+          className={cn(
+            'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
+            mainTab === 'requests'
+              ? 'bg-surface-card text-on-surface-card shadow-sm'
+              : 'text-on-surface-muted hover:text-on-surface',
+          )}
+        >
+          Persetujuan Cuti &amp; Sakit
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mainTab === 'types'}
+          data-testid="admin-ess-tab-types"
+          onClick={() => setMainTab('types')}
+          className={cn(
+            'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
+            mainTab === 'types'
+              ? 'bg-surface-card text-on-surface-card shadow-sm'
+              : 'text-on-surface-muted hover:text-on-surface',
+          )}
+        >
+          Master Jenis Cuti
+        </button>
+      </div>
+
+      {mainTab === 'types' ? (
+        <LeaveTypesTabPanel />
+      ) : (
+        <>
+          {/* Control Bar */}
+          <Card>
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
+              <div
+                role="tablist"
+                aria-label="Filter status pengajuan ESS"
+                className="inline-flex flex-wrap bg-surface-muted p-1 rounded border border-border gap-1"
+              >
+                {(
+                  [
+                    {
+                      value: 'PENDING_HRD',
+                      label:
+                        pendingHrdCount !== undefined
+                          ? `Menunggu HRD (${pendingHrdCount})`
+                          : 'Menunggu HRD',
+                    },
+                    {
+                      value: 'PENDING_SUPERADMIN',
+                      label:
+                        pendingSuperAdminCount !== undefined
+                          ? `Menunggu Super Admin (${pendingSuperAdminCount})`
+                          : 'Menunggu Super Admin',
+                    },
+                    { value: 'APPROVED', label: 'Disetujui' },
+                    { value: 'REJECTED', label: 'Ditolak' },
+                    { value: 'CANCELLED', label: 'Dibatalkan' },
+                    { value: 'ALL', label: 'Semua' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusTab === tab.value}
+                    data-testid={`admin-ess-status-${tab.value.toLowerCase()}`}
+                    onClick={() => {
+                      setStatusTab(tab.value);
+                      setPage(1);
+                    }}
+                    className={cn(
+                      'px-3 py-1.5 rounded-sm font-label text-label-md transition-colors',
+                      statusTab === tab.value
+                        ? 'bg-surface-card text-on-surface-card shadow-sm'
+                        : 'text-on-surface-muted hover:text-on-surface',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Select
+                  aria-label="Filter kategori pengajuan"
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value as LeaveCategory | '');
+                    setPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'Semua Kategori' },
+                    ...LEAVE_CATEGORIES.map((cat) => ({
+                      value: cat,
+                      label: LEAVE_CATEGORY_LABELS[cat],
+                    })),
+                  ]}
+                  wrapperClassName="w-44"
+                />
+                <Input
+                  type="date"
+                  aria-label="Tanggal mulai"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setPage(1);
+                  }}
+                  wrapperClassName="w-40"
+                />
+                <Input
+                  type="date"
+                  aria-label="Tanggal akhir"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setPage(1);
+                  }}
+                  wrapperClassName="w-40"
+                />
+                {(categoryFilter || dateFrom || dateTo) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setCategoryFilter('');
+                      setDateFrom('');
+                      setDateTo('');
+                      setPage(1);
+                    }}
+                  >
+                    Reset
+                  </Button>
                 )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+              </div>
+            </CardContent>
+          </Card>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Select
-              aria-label="Filter jenis ESS"
-              value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value as EssType | '');
-                setPage(1);
-              }}
-              options={[
-                { value: '', label: 'Semua Jenis' },
-                ...ESS_TYPES.map((t) => ({ value: t, label: ESS_TYPE_LABELS[t] })),
-              ]}
-              wrapperClassName="w-44"
+          {/* Main ESS Table */}
+          <Card className="overflow-hidden">
+            <DataTable
+              columns={columns}
+              data={rows}
+              isLoading={listQuery.isLoading}
+              pagination={pagination}
+              onPageChange={setPage}
+              getRowId={(r) => r.id}
+              emptyTitle="Tidak ada pengajuan ESS"
+              emptyDescription="Belum ada pengajuan cuti atau sakit untuk filter status dan Satker saat ini."
             />
-            <Input
-              type="date"
-              aria-label="Tanggal mulai"
-              value={dateFrom}
-              onChange={(e) => {
-                setDateFrom(e.target.value);
-                setPage(1);
-              }}
-              wrapperClassName="w-40"
-            />
-            <Input
-              type="date"
-              aria-label="Tanggal akhir"
-              value={dateTo}
-              onChange={(e) => {
-                setDateTo(e.target.value);
-                setPage(1);
-              }}
-              wrapperClassName="w-40"
-            />
-            {(typeFilter || dateFrom || dateTo) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setTypeFilter('');
-                  setDateFrom('');
-                  setDateTo('');
-                  setPage(1);
-                }}
-              >
-                Reset
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+          </Card>
+        </>
+      )}
 
-      {/* Main ESS Table */}
-      <Card className="overflow-hidden">
-        <DataTable
-          columns={columns}
-          data={rows}
-          isLoading={essQuery.isLoading}
-          pagination={pagination}
-          onPageChange={setPage}
-          getRowId={(r) => r.id}
-          emptyTitle="Tidak ada pengajuan ESS"
-          emptyDescription="Belum ada pengajuan cuti, izin, sakit, atau lembur untuk filter status dan wilayah saat ini."
-        />
-      </Card>
-
-      {/* Attachment Signed URL Preview Modal */}
-      <SignedFilePreviewModal
+      {/* Attachment Preview Modal */}
+      <Modal
         open={Boolean(previewReq)}
         onClose={() => setPreviewReq(null)}
-        bucket="ess-attachments"
-        path={previewReq?.attachment_path ?? null}
-        title={
-          previewReq
-            ? `Lampiran ESS — ${previewReq.employee?.full_name ?? ''}`
-            : 'Pratinjau Lampiran'
+        title={previewReq ? `Lampiran — ${previewReq.employee_name}` : 'Pratinjau Lampiran'}
+        description={
+          previewReq?.attachment_url ? extractAttachmentName(previewReq.attachment_url) : undefined
         }
-      />
+        size="lg"
+        footer={
+          <>
+            {previewReq?.attachment_url && (
+              <a
+                href={previewReq.attachment_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-border bg-surface-card font-label text-label-md text-on-surface hover:bg-surface-muted"
+              >
+                <ExternalLink className="w-4 h-4 text-accent" aria-hidden="true" />
+                <span>Buka di Tab Baru</span>
+              </a>
+            )}
+            <Button variant="secondary" onClick={() => setPreviewReq(null)}>
+              Tutup
+            </Button>
+          </>
+        }
+      >
+        {previewReq?.attachment_url &&
+          (isPdfAttachment(previewReq.attachment_url) ? (
+            <div className="min-h-[240px] flex flex-col items-center justify-center gap-3 text-center">
+              <FileText className="w-10 h-10 text-accent" aria-hidden="true" />
+              <p className="font-body text-body-md text-on-surface">
+                Berkas PDF siap dibuka di tab baru browser Anda.
+              </p>
+            </div>
+          ) : (
+            <img
+              src={previewReq.attachment_url}
+              alt={`Lampiran ${previewReq.employee_name}`}
+              className="w-full rounded border border-border object-contain max-h-[65vh]"
+            />
+          ))}
+      </Modal>
 
       {/* Approve / Reject Modal */}
       <Modal
         open={Boolean(reviewReq)}
-        onClose={() => setReviewReq(null)}
+        onClose={() => !reviewMutation.isPending && setReviewReq(null)}
         title={
-          reviewDecision === 'approved'
-            ? 'Setujui Pengajuan ESS'
-            : 'Tolak Pengajuan ESS'
+          reviewAction === 'APPROVE'
+            ? isHrd && reviewReq?.category === 'LEAVE'
+              ? 'Setujui Tahap HRD & Teruskan'
+              : 'Setujui Pengajuan'
+            : 'Tolak Pengajuan'
         }
         description={
           reviewReq
-            ? `${reviewReq.employee?.full_name ?? ''} • ${ESS_TYPE_LABELS[reviewReq.type]} (${formatDateRangeId(reviewReq.start_date, reviewReq.end_date)})`
+            ? `${reviewReq.employee_name} • ${reviewReq.request_number} (${formatDateRangeId(reviewReq.start_date, reviewReq.end_date)})`
             : undefined
         }
         size="md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setReviewReq(null)}>
+            <Button
+              variant="secondary"
+              disabled={reviewMutation.isPending}
+              onClick={() => setReviewReq(null)}
+            >
               Batal
             </Button>
             <Button
               type="submit"
               form="ess-review-form"
-              variant={reviewDecision === 'approved' ? 'primary' : 'danger'}
+              variant={reviewAction === 'APPROVE' ? 'primary' : 'danger'}
+              data-testid="modal-ess-review-submit-btn"
               loading={reviewMutation.isPending}
               leftIcon={
-                reviewDecision === 'approved' ? (
+                reviewAction === 'APPROVE' ? (
                   <Check className="w-4 h-4" />
                 ) : (
                   <X className="w-4 h-4" />
                 )
               }
             >
-              {reviewDecision === 'approved' ? 'Konfirmasi Setujui' : 'Konfirmasi Tolak'}
+              {reviewAction === 'APPROVE' ? 'Konfirmasi Setujui' : 'Konfirmasi Tolak'}
             </Button>
           </>
         }
@@ -474,54 +719,107 @@ export function EssApprovalsPage() {
           <form id="ess-review-form" onSubmit={handleReviewSubmit} className="flex flex-col gap-4">
             <div className="p-3.5 rounded-md bg-surface-muted border border-border flex flex-col gap-1.5 text-body-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-outline">Jenis Pengajuan</span>
-                <Badge variant={ESS_TYPE_BADGE_VARIANT[reviewReq.type]}>
-                  {ESS_TYPE_LABELS[reviewReq.type]}
+                <span className="text-outline">Kategori</span>
+                <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[reviewReq.category]}>
+                  {reviewReq.leave_type_name || LEAVE_CATEGORY_LABELS[reviewReq.category]}
                 </Badge>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-outline">Rentang Tanggal</span>
+                <span className="text-outline">Rentang Tanggal Kerja</span>
                 <span className="font-label text-on-surface tabular-nums">
-                  {formatDateRangeId(reviewReq.start_date, reviewReq.end_date)}
+                  {formatDateRangeId(reviewReq.start_date, reviewReq.end_date)} ({reviewReq.total_days} hr)
                 </span>
               </div>
+              {reviewReq.category === 'LEAVE' && matchingReviewQuota && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-outline">Sisa Kuota ({reviewQuotaYear})</span>
+                  <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                    Sisa {matchingReviewQuota.remaining_days} / {matchingReviewQuota.annual_quota} hr (Terpakai {matchingReviewQuota.used_days}, Pending {matchingReviewQuota.pending_days})
+                  </span>
+                </div>
+              )}
               <div className="pt-1 border-t border-border">
                 <span className="text-outline block mb-0.5">Alasan Karyawan:</span>
                 <p className="text-on-surface">{reviewReq.reason}</p>
               </div>
-              {reviewReq.attachment_path && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewReq(reviewReq)}
-                    className="inline-flex items-center gap-1.5 font-label text-label-sm text-accent hover:underline"
-                  >
-                    <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Lihat Lampiran ({getFileNameFromPath(reviewReq.attachment_path)})</span>
-                  </button>
+              {reviewReq.hrd_note && (
+                <div className="pt-1 border-t border-border">
+                  <span className="text-outline block mb-0.5">Catatan HRD:</span>
+                  <p className="text-on-surface">{reviewReq.hrd_note}</p>
                 </div>
               )}
             </div>
 
             <Textarea
               label={
-                reviewDecision === 'rejected'
+                reviewAction === 'REJECT'
                   ? 'Catatan Penolakan (Wajib min. 5 karakter)'
                   : 'Catatan Persetujuan (Opsional)'
               }
-              value={reviewNotes}
-              onChange={(e) => setReviewNotes(e.target.value)}
+              value={reviewNote}
+              onChange={(e) => setReviewNote(e.target.value)}
               placeholder={
-                reviewDecision === 'rejected'
-                  ? 'Jelaskan alasan penolakan agar karyawan dapat memperbaiki pengajuan...'
-                  : 'Tambahkan catatan jika diperlukan...'
+                reviewAction === 'REJECT'
+                  ? 'Jelaskan alasan penolakan agar karyawan mengetahui tindak lanjutnya...'
+                  : 'Tambahkan catatan bila diperlukan...'
               }
               rows={3}
-              required={reviewDecision === 'rejected'}
+              maxLength={500}
+              required={reviewAction === 'REJECT'}
               error={reviewError ?? undefined}
             />
           </form>
         )}
+      </Modal>
+
+      {/* Revoke Approved Leave Confirmation Modal */}
+      <Modal
+        open={Boolean(revokeReq)}
+        onClose={() => !revokeMutation.isPending && setRevokeReq(null)}
+        title="Cabut Persetujuan Pengajuan?"
+        description={
+          revokeReq
+            ? `${revokeReq.employee_name} • ${revokeReq.request_number} (${formatDateRangeId(revokeReq.start_date, revokeReq.end_date)})`
+            : undefined
+        }
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={revokeMutation.isPending}
+              onClick={() => setRevokeReq(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="ess-revoke-form"
+              variant="danger"
+              data-testid="modal-ess-revoke-submit-btn"
+              loading={revokeMutation.isPending}
+              leftIcon={<RotateCcw className="w-4 h-4" />}
+            >
+              Ya, Cabut Persetujuan
+            </Button>
+          </>
+        }
+      >
+        <form id="ess-revoke-form" onSubmit={handleRevokeSubmit} className="flex flex-col gap-4">
+          <p className="font-body text-body-sm text-on-surface-muted">
+            Mencabut pengajuan yang sudah disetujui akan mengubah status menjadi Dibatalkan, menghapus nomor surat cuti, dan menghapus baris absensi otomatis terkait pada tanggal tersebut secara atomik.
+          </p>
+          <Textarea
+            label="Alasan Pencabutan (Wajib min. 5 karakter)"
+            required
+            rows={3}
+            maxLength={500}
+            value={revokeReason}
+            onChange={(e) => setRevokeReason(e.target.value)}
+            placeholder="Contoh: Karyawan membatalkan perjalanan dinas / jadwal kerja berubah."
+            error={revokeError ?? undefined}
+          />
+        </form>
       </Modal>
     </div>
   );

@@ -80,7 +80,8 @@ export function AdminDesktopShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
-  const userMenuRef = useRef<HTMLDivElement>(null);
+  const desktopUserMenuRef = useRef<HTMLDivElement>(null);
+  const mobileUserMenuRef = useRef<HTMLDivElement>(null);
 
   const visibleNavItems = useMemo(
     () => ADMIN_NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles)),
@@ -100,22 +101,24 @@ export function AdminDesktopShell() {
     visibleNavItems[0] ??
     ADMIN_NAV_ITEMS[0]!;
 
-  // Pending ESS count badge in sidebar matching Stitch D1/D2
+  // Pending ESS count badge in sidebar matching role approval stage
+  const pendingEssStage = hasRole('super_admin') ? 'PENDING_SUPERADMIN' : 'PENDING_HRD';
   const { data: pendingEssMeta } = useQuery({
-    queryKey: ['ess', 'pending-nav-count', regionId],
+    queryKey: ['leave-requests', 'pending-nav-count', pendingEssStage, regionId],
     queryFn: async () => {
-      const res = await apiClient.getPaginated<unknown[]>('/ess', {
-        query: { status: 'pending', region_id: regionId ?? undefined, page: 1, page_size: 1 },
+      const res = await apiClient.getPaginated<unknown[]>('/leave-requests', {
+        query: { status: pendingEssStage, satker_id: regionId ?? undefined, page: 1, limit: 1 },
       });
       return res.meta?.total ?? 0;
     },
-    enabled: false,
+    enabled: isAuthenticated && (hasRole('super_admin') || hasRole('branch_admin')),
     staleTime: 60_000,
     retry: false,
   });
   const pendingEssCount = pendingEssMeta ?? 0;
 
   const toggleCollapsed = () => {
+    setUserMenuOpen(false);
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -129,6 +132,7 @@ export function AdminDesktopShell() {
 
   useEffect(() => {
     setMobileOpen(false);
+    setUserMenuOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -148,12 +152,22 @@ export function AdminDesktopShell() {
   useEffect(() => {
     if (!userMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inDesktop = desktopUserMenuRef.current?.contains(target) ?? false;
+      const inMobile = mobileUserMenuRef.current?.contains(target) ?? false;
+      if (!inDesktop && !inMobile) {
         setUserMenuOpen(false);
       }
     };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUserMenuOpen(false);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
   }, [userMenuOpen]);
 
   const buildNavTarget = (to: string) => {
@@ -293,11 +307,17 @@ export function AdminDesktopShell() {
       </nav>
 
       {/* Pinned Bottom User Profile Card + Account Menu */}
-      <div className="relative shrink-0 border-t border-border bg-surface-card" ref={userMenuRef}>
+      <div
+        className="relative shrink-0 border-t border-border bg-surface-card"
+        ref={isMobileDrawer ? mobileUserMenuRef : desktopUserMenuRef}
+      >
         {userMenuOpen && (
           <div
             role="menu"
-            className="absolute bottom-full left-2 right-2 mb-2 bg-surface-card border border-border rounded-md shadow-lg py-1.5 z-50"
+            className={cn(
+              'absolute bg-surface-card border border-border rounded-md shadow-lg py-1.5 z-50',
+              isCompact ? 'bottom-2 left-full ml-2 w-60' : 'bottom-full left-2 right-2 mb-2',
+            )}
           >
             <div className="px-3.5 py-2 border-b border-border">
               <p className="font-label text-label-md text-on-surface truncate">

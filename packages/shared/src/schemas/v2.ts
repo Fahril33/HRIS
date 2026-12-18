@@ -177,6 +177,76 @@ export const LeaveTypeSchema = LeaveTypeRequestSchema.extend({
 });
 export type LeaveType = z.infer<typeof LeaveTypeSchema>;
 
+/** Leave Quota & Requests (V2) */
+export const LeaveQuotaItemSchema = z.object({
+  leave_type_id: UuidSchema,
+  code: z.string(),
+  name: z.string(),
+  annual_quota: z.number().int().min(0),
+  used_days: z.number().int().min(0),
+  pending_days: z.number().int().min(0),
+  remaining_days: z.number().int().min(0),
+});
+export type LeaveQuotaItem = z.infer<typeof LeaveQuotaItemSchema>;
+
+export const LeaveRequestItemSchema = z.object({
+  id: UuidSchema,
+  request_number: z.string(),
+  user_id: UuidSchema,
+  employee_name: z.string(),
+  employee_code: z.string().nullable().optional(),
+  satker_id: UuidSchema,
+  satker_name: z.string(),
+  category: z.enum(LEAVE_CATEGORIES),
+  leave_type_id: UuidSchema.nullable().optional(),
+  leave_type_name: z.string().nullable().optional(),
+  start_date: IsoDateSchema,
+  end_date: IsoDateSchema,
+  total_days: z.number().int().min(1),
+  reason: z.string(),
+  attachment_url: z.string().nullable().optional(),
+  status: z.enum(APPROVAL_STATUSES),
+  hrd_reviewed_by: UuidSchema.nullable().optional(),
+  hrd_reviewed_at: TimestampSchema.nullable().optional(),
+  hrd_note: z.string().nullable().optional(),
+  superadmin_reviewed_by: UuidSchema.nullable().optional(),
+  superadmin_reviewed_at: TimestampSchema.nullable().optional(),
+  superadmin_note: z.string().nullable().optional(),
+  letter_number: z.string().nullable().optional(),
+  created_at: TimestampSchema,
+  updated_at: TimestampSchema,
+});
+export type LeaveRequestItem = z.infer<typeof LeaveRequestItemSchema>;
+
+export const LeaveRequestFormSchema = z
+  .object({
+    category: z.enum(LEAVE_CATEGORIES),
+    leave_type_id: z.string().optional().default(''),
+    start_date: IsoDateSchema,
+    end_date: IsoDateSchema,
+    reason: z.string().trim().min(5, 'Alasan minimal 5 karakter').max(500, 'Alasan maksimal 500 karakter'),
+  })
+  .superRefine((v, ctx) => {
+    if (v.end_date < v.start_date) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['end_date'], message: 'Tanggal akhir harus >= tanggal mulai' });
+    }
+    if (v.category === 'LEAVE' && !v.leave_type_id) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['leave_type_id'], message: 'Jenis cuti wajib dipilih untuk pengajuan cuti.' });
+    }
+  });
+export type LeaveRequestForm = z.infer<typeof LeaveRequestFormSchema>;
+
+export const ReviewLeaveRequestSchema = z.object({
+  action: z.enum(['APPROVE', 'REJECT']),
+  note: z.string().trim().max(500, 'Catatan maksimal 500 karakter').optional(),
+});
+export type ReviewLeaveRequest = z.infer<typeof ReviewLeaveRequestSchema>;
+
+export const RevokeLeaveRequestSchema = z.object({
+  reason: z.string().trim().min(5, 'Alasan pembatalan persetujuan minimal 5 karakter').max(500, 'Alasan maksimal 500 karakter'),
+});
+export type RevokeLeaveRequest = z.infer<typeof RevokeLeaveRequestSchema>;
+
 /** Employee Compensation */
 export const UpsertCompensationRequestSchema = z.object({
   base_salary_idr: z.coerce.number().int().min(0),
@@ -195,7 +265,56 @@ export const EmployeeCompensationSchema = UpsertCompensationRequestSchema.extend
 });
 export type EmployeeCompensation = z.infer<typeof EmployeeCompensationSchema>;
 
+export const CompensationImportRowErrorSchema = z.object({
+  row: z.number().int().min(1),
+  identifier: z.string().nullable().optional(),
+  message: z.string(),
+});
+export type CompensationImportRowError = z.infer<typeof CompensationImportRowErrorSchema>;
+
+export const CompensationImportResultSchema = z.object({
+  total_rows: z.number().int().min(0),
+  success_count: z.number().int().min(0),
+  failed_count: z.number().int().min(0),
+  errors: z.array(CompensationImportRowErrorSchema),
+});
+export type CompensationImportResult = z.infer<typeof CompensationImportResultSchema>;
+
 /** Payslips */
+export const GeneratePayslipsRequestSchema = z.object({
+  period_year: z.coerce.number().int().min(2020).max(2100),
+  period_month: z.coerce.number().int().min(1).max(12),
+  satker_id: UuidSchema.optional(),
+  user_id: UuidSchema.optional(),
+});
+export type GeneratePayslipsRequest = z.infer<typeof GeneratePayslipsRequestSchema>;
+
+export const GeneratePayslipsResultSchema = z.object({
+  generated_count: z.number().int().min(0),
+  skipped_published_count: z.number().int().min(0),
+  missing_compensation_count: z.number().int().min(0),
+  missing_compensation_user_ids: z.array(UuidSchema),
+});
+export type GeneratePayslipsResult = z.infer<typeof GeneratePayslipsResultSchema>;
+
+export const UpdatePayslipRequestSchema = z.object({
+  other_deductions_idr: z.coerce.number().int().min(0).optional(),
+  breakdown_detail: z.record(z.string(), z.unknown()).optional(),
+});
+export type UpdatePayslipRequest = z.infer<typeof UpdatePayslipRequestSchema>;
+
+export const PublishPayslipsRequestSchema = z.object({
+  period_year: z.coerce.number().int().min(2020).max(2100).optional(),
+  period_month: z.coerce.number().int().min(1).max(12).optional(),
+  satker_id: UuidSchema.optional(),
+  payslip_ids: z.array(UuidSchema).optional(),
+});
+export type PublishPayslipsRequest = z.infer<typeof PublishPayslipsRequestSchema>;
+
+export const PublishPayslipsResultSchema = z.object({
+  published_count: z.number().int().min(0),
+});
+export type PublishPayslipsResult = z.infer<typeof PublishPayslipsResultSchema>;
 export const PayslipSchema = z.object({
   id: UuidSchema,
   user_id: UuidSchema,

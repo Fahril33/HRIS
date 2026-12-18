@@ -96,7 +96,46 @@ describe('Same-origin credential boundary', () => {
     expect((await proxyApi(request('employees', 'GET'), ['employees', '..', 'auth'])).status).toBe(
       404,
     );
+    expect(
+      (await proxyApi(request('employees', 'GET'), ['employees', 'secret.json'])).status,
+    ).toBe(404);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('forwards leave modules including official letter PDF download', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response('pdf-bytes', {
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'attachment; filename="surat-cuti-SC-2026-12-0001.pdf"',
+        },
+      }),
+    );
+    const response = await proxyApi(
+      request('leave-requests/req-1/letter.pdf', 'GET', cookies),
+      ['leave-requests', 'req-1', 'letter.pdf'],
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('pdf-bytes');
+    expect(response.headers.get('content-type')).toBe('application/pdf');
+    expect(response.headers.get('content-disposition')).toContain('surat-cuti-SC-2026-12-0001.pdf');
+  });
+
+  it('forwards compensations and payslips modules cleanly', async () => {
+    vi.mocked(fetch).mockResolvedValue(json({ published_count: 2 }));
+    const res = await proxyApi(
+      request('payslips/publish', 'POST', cookies, '{"period_year":2026,"period_month":12}'),
+      ['payslips', 'publish'],
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.published_count).toBe(2);
+
+    vi.mocked(fetch).mockResolvedValue(json({ total_rows: 1, success_count: 1, failed_count: 0, errors: [] }));
+    const imp = await proxyApi(
+      request('compensations/import', 'POST', cookies),
+      ['compensations', 'import'],
+    );
+    expect(imp.status).toBe(200);
   });
 
   it('takes refresh token only from the HttpOnly cookie, rotates without exposing tokens', async () => {

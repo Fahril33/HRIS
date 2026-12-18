@@ -1,24 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertTriangle,
-  Calendar,
   Download,
   FileText,
-  Info,
-  Printer,
+  Pencil,
   RefreshCw,
   Search,
   Send,
 } from 'lucide-react';
 import {
-  DEDUCTION_CALC_TYPE_LABELS,
-  DEDUCTION_CATEGORY_LABELS,
-  type DeductionStatus,
+  UpdatePayslipRequestSchema,
+  type GeneratePayslipsResult,
+  type Payslip,
+  type PublishPayslipsResult,
 } from '@hris/shared';
-import { cn } from '@/lib/cn';
-import { useAuth } from '@/core/auth/AuthContext';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { apiClient } from '@/core/connection/apiClient';
 import {
@@ -30,343 +28,336 @@ import {
   Input,
   Modal,
   Select,
+  Textarea,
   useToast,
 } from '@/components/ui';
 import {
   MONTH_OPTIONS,
+  formatDateTimeId,
   formatPeriodLabel,
   formatRupiah,
   getErrorMessage,
   getYearOptions,
 } from '@/features/admin-hr/formatters';
-import {
-  computeFinalDeduction,
-  computeTakeHomePay,
-  exportPayslipToPdf,
-  parseDeductionBreakdown,
-} from '@/features/admin-hr/deductionExporters';
-import type {
-  FinalizeDeductionsResult,
-  GenerateDeductionsResult,
-  MonthlyDeductionWithRelations,
-} from '@/features/admin-hr/types';
+import { downloadPayslipPdfV2, extractManualNote } from '@/features/payroll/payrollHelpers';
 
-type PayslipTab = 'payslips' | 'kasbon';
+type PublishedFilter = '' | 'draft' | 'published';
 
 export function LoansPayslipsPage() {
   const now = new Date();
-  const { isSuperAdmin } = useAuth();
-  const { regionId, activeRegion } = useRegionFilter();
+  const { regionId, activeRegion, activeTimezone } = useRegionFilter();
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<PayslipTab>('payslips');
   const [periodMonth, setPeriodMonth] = useState<number>(now.getMonth() + 1);
   const [periodYear, setPeriodYear] = useState<number>(now.getFullYear());
-  const [statusFilter, setStatusFilter] = useState<DeductionStatus | ''>('');
+  const [publishedFilter, setPublishedFilter] = useState<PublishedFilter>('');
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
-  const pageSize = 25;
+  const pageSize = 20;
 
-  const [selectedSlip, setSelectedSlip] = useState<MonthlyDeductionWithRelations | null>(null);
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [lastGenerateSummary, setLastGenerateSummary] = useState<GeneratePayslipsResult | null>(null);
+  const [detailSlip, setDetailSlip] = useState<Payslip | null>(null);
+
+  // Edit Draft modal
+  const [editSlip, setEditSlip] = useState<Payslip | null>(null);
+  const [otherDeductions, setOtherDeductions] = useState('0');
+  const [manualNote, setManualNote] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Publish confirmation modal (null = closed, 'batch' = whole period/satker, Payslip = single)
+  const [publishTarget, setPublishTarget] = useState<'batch' | Payslip | null>(null);
 
   const yearOptions = useMemo(() => getYearOptions(now.getFullYear()), [now]);
   const periodLabel = formatPeriodLabel(periodMonth, periodYear);
-  const regionName = activeRegion?.name ?? 'Semua Wilayah';
+  const satkerLabel = activeRegion?.name ?? 'Semua Satker';
 
-  const monthlyQuery = useQuery({
+  const payslipsQuery = useQuery({
     queryKey: [
-      'deductions',
-      'monthly',
       'payslips',
-      { regionId, periodMonth, periodYear, statusFilter, page, pageSize },
+      'list',
+      'admin',
+      { regionId, periodYear, periodMonth, publishedFilter, page, pageSize },
     ],
     queryFn: () =>
-      apiClient.getPaginated<MonthlyDeductionWithRelations[]>('/deductions/monthly', {
+      apiClient.getPaginated<Payslip[]>('/payslips', {
         query: {
-          region_id: regionId ?? undefined,
-          period_month: periodMonth,
+          satker_id: regionId ?? undefined,
           period_year: periodYear,
-          status: statusFilter || undefined,
+          period_month: periodMonth,
+          is_published:
+            publishedFilter === '' ? undefined : publishedFilter === 'published',
           page,
-          page_size: pageSize,
+          limit: pageSize,
         },
       }),
   });
 
-  const rawRows = monthlyQuery.data?.data ?? [];
-  const pagination = monthlyQuery.data?.meta;
+  const rawRows = payslipsQuery.data?.data ?? [];
+  const pagination = payslipsQuery.data?.meta;
 
-  const filteredRows = useMemo(() => {
+  const rows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return rawRows;
-    return rawRows.filter((row) => {
-      const name = row.employee?.full_name?.toLowerCase() ?? '';
-      const code = row.employee?.employee_code?.toLowerCase() ?? '';
-      const region = row.region?.name?.toLowerCase() ?? '';
-      return name.includes(q) || code.includes(q) || region.includes(q);
-    });
+    return rawRows.filter(
+      (r) =>
+        r.employee_name.toLowerCase().includes(q) ||
+        (r.employee_code ?? '').toLowerCase().includes(q) ||
+        r.satker_name.toLowerCase().includes(q),
+    );
   }, [rawRows, searchTerm]);
 
-  const hasFinalized = rawRows.some((r) => r.status === 'finalized');
-  const hasDraft = rawRows.some((r) => r.status === 'draft');
-
-  const kpi = useMemo(() => {
-    let totalAbsensiDeduction = 0;
-    let totalTakeHome = 0;
-    let salaryMissingCount = 0;
-
-    for (const row of filteredRows) {
-      const calc = computeTakeHomePay(row);
-      totalAbsensiDeduction += calc.finalDeduction;
-      if (calc.hasBaseSalary) {
-        totalTakeHome += calc.estimatedTakeHome;
-      } else {
-        salaryMissingCount += 1;
-      }
-    }
-
-    return {
-      employeeCount: searchTerm.trim() ? filteredRows.length : (pagination?.total ?? filteredRows.length),
-      totalAbsensiDeduction,
-      totalTakeHome,
-      salaryMissingCount,
-    };
-  }, [filteredRows, pagination, searchTerm]);
+  const draftCountOnPage = useMemo(
+    () => rawRows.filter((r) => !r.is_published).length,
+    [rawRows],
+  );
 
   const generateMutation = useMutation({
     mutationFn: () =>
-      apiClient.post<GenerateDeductionsResult>(
-        '/deductions/generate',
+      apiClient.post<GeneratePayslipsResult>(
+        '/payslips/generate',
         {
-          period_month: periodMonth,
           period_year: periodYear,
-          ...(regionId ? { region_id: regionId } : {}),
+          period_month: periodMonth,
+          ...(regionId ? { satker_id: regionId } : {}),
         },
-        { criticalOperation: 'mutation', lockKey: 'deductions:generate' },
+        { criticalOperation: 'mutation', timeoutMs: 30_000 },
       ),
     onSuccess: (res) => {
+      setLastGenerateSummary(res);
       toast.success(
-        'Kalkulasi slip gaji diperbarui',
-        `${res.generated_count} data karyawan periode ${formatPeriodLabel(res.period_month, res.period_year)} berhasil dihitung.`,
+        'Generate draft slip selesai',
+        `${res.generated_count} draft dibuat/diperbarui, ${res.skipped_published_count} sudah terbit dilewati.`,
       );
-      void queryClient.invalidateQueries({ queryKey: ['deductions', 'monthly'] });
+      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
     },
     onError: (err) => {
-      toast.error('Gagal generate ulang', getErrorMessage(err));
+      toast.error('Gagal generate slip gaji', getErrorMessage(err));
+    },
+  });
+
+  const patchDraftMutation = useMutation({
+    mutationFn: (payload: { id: string; other_deductions_idr: number; manual_note: string }) => {
+      const body = UpdatePayslipRequestSchema.parse({
+        other_deductions_idr: payload.other_deductions_idr,
+        breakdown_detail: { manual_note: payload.manual_note },
+      });
+      return apiClient.patch<Payslip>(`/payslips/${payload.id}`, body, {
+        criticalOperation: 'mutation',
+      });
+    },
+    onSuccess: (updated) => {
+      toast.success(
+        'Draft slip diperbarui',
+        `${updated.employee_name} • Gaji Bersih: ${formatRupiah(updated.net_salary_idr)}`,
+      );
+      setEditSlip(null);
+      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
+    },
+    onError: (err) => {
+      const msg = getErrorMessage(err, 'Gagal memperbarui draft slip.');
+      setEditError(msg);
+      toast.error('Gagal mengubah draft slip', msg);
     },
   });
 
   const publishMutation = useMutation({
-    mutationFn: () =>
-      apiClient.post<FinalizeDeductionsResult>(
-        '/deductions/finalize',
-        {
-          period_month: periodMonth,
-          period_year: periodYear,
-          ...(regionId ? { region_id: regionId } : {}),
-        },
-        { criticalOperation: 'mutation', lockKey: 'deductions:finalize' },
-      ),
+    mutationFn: (target: 'batch' | Payslip) => {
+      const body =
+        target === 'batch'
+          ? {
+              period_year: periodYear,
+              period_month: periodMonth,
+              ...(regionId ? { satker_id: regionId } : {}),
+            }
+          : { payslip_ids: [target.id] };
+
+      return apiClient.post<PublishPayslipsResult>('/payslips/publish', body, {
+        criticalOperation: 'mutation',
+      });
+    },
     onSuccess: (res) => {
       toast.success(
-        'Slip gaji berhasil diterbitkan',
-        `${res.finalized_count} slip gaji periode ${formatPeriodLabel(res.period_month, res.period_year)} kini tersedia untuk karyawan.`,
+        'Slip gaji diterbitkan',
+        `${res.published_count} slip kini bersifat final dan dapat dilihat karyawan.`,
       );
-      setPublishOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ['deductions', 'monthly'] });
+      setPublishTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
     },
     onError: (err) => {
       toast.error('Gagal menerbitkan slip gaji', getErrorMessage(err));
     },
   });
 
-  const columns = useMemo<ColumnDef<MonthlyDeductionWithRelations, unknown>[]>(
+  const openEditDraft = (slip: Payslip) => {
+    setEditSlip(slip);
+    setOtherDeductions(String(slip.other_deductions_idr));
+    setManualNote(extractManualNote(slip.breakdown_detail));
+    setEditError(null);
+  };
+
+  const handleEditSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editSlip) return;
+
+    const amount = Number(otherDeductions);
+    if (!Number.isInteger(amount) || amount < 0) {
+      setEditError('Potongan manual harus berupa bilangan bulat ≥ 0.');
+      return;
+    }
+
+    setEditError(null);
+    patchDraftMutation.mutate({
+      id: editSlip.id,
+      other_deductions_idr: amount,
+      manual_note: manualNote.trim(),
+    });
+  };
+
+  const columns = useMemo<ColumnDef<Payslip, unknown>[]>(
     () => [
       {
         id: 'employee',
         header: 'Karyawan',
-        accessorFn: (row) => row.employee?.full_name ?? '',
-        cell: ({ row }) => (
-          <div className="flex flex-col">
-            <span className="font-label text-label-md text-on-surface-card">
-              {row.original.employee?.full_name ?? '—'}
-            </span>
-            <div className="flex items-center gap-2 text-outline">
-              <span className="font-mono text-mono-sm tabular-nums">
-                {row.original.employee?.employee_code ?? '—'}
+        accessorKey: 'employee_name',
+        cell: ({ row }) => {
+          const slip = row.original;
+          return (
+            <div className="flex flex-col">
+              <span className="font-label text-label-md text-on-surface-card">
+                {slip.employee_name}
               </span>
-              {row.original.region?.name && (
-                <span className="font-body text-body-sm">• {row.original.region.name}</span>
-              )}
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'base_salary',
-        header: () => <div className="text-right">Gaji Pokok</div>,
-        accessorFn: (row) => row.employee?.base_salary ?? -1,
-        cell: ({ row }) => {
-          const { hasBaseSalary, baseSalary } = computeTakeHomePay(row.original);
-          return (
-            <div className="text-right font-body text-body-md tabular-nums">
-              {hasBaseSalary ? (
-                <span className="text-on-surface-card">{formatRupiah(baseSalary)}</span>
-              ) : (
-                <Badge variant="muted">Belum diisi</Badge>
-              )}
+              <span className="font-body text-body-sm text-outline">
+                <span className="font-mono text-mono-sm">{slip.employee_code ?? '—'}</span>
+                {slip.position_name ? ` • ${slip.position_name}` : ''}
+                {` • ${slip.satker_name}`}
+              </span>
             </div>
           );
         },
       },
       {
-        id: 'deduction',
-        header: () => <div className="text-right">Pot. Absensi</div>,
-        accessorFn: (row) => computeFinalDeduction(row),
-        cell: ({ row }) => {
-          const ded = computeFinalDeduction(row.original);
-          return (
-            <div
-              className={cn(
-                'text-right font-body text-body-md tabular-nums',
-                ded > 0 ? 'text-on-error-bg' : 'text-outline',
-              )}
-            >
-              {ded > 0 ? `-${formatRupiah(ded)}` : 'Rp 0'}
-            </div>
-          );
-        },
-      },
-      {
-        id: 'kasbon',
-        header: () => (
-          <div className="text-right text-on-warning-bg">Pot. Kasbon</div>
-        ),
+        id: 'attendance',
+        header: 'Ringkasan Hadir',
         enableSorting: false,
-        cell: () => (
-          <div className="text-right font-label text-label-md text-on-warning-bg bg-warning-bg/40 px-2 py-1 rounded tabular-nums">
-            Rp 0
-          </div>
-        ),
-      },
-      {
-        id: 'take_home',
-        header: () => <div className="text-right">Estimasi Gaji Bersih</div>,
-        accessorFn: (row) => computeTakeHomePay(row).estimatedTakeHome,
         cell: ({ row }) => {
-          const { hasBaseSalary, estimatedTakeHome } = computeTakeHomePay(row.original);
+          const s = row.original;
           return (
-            <div className="text-right font-title text-title-md text-on-surface-card tabular-nums">
-              {hasBaseSalary ? formatRupiah(estimatedTakeHome) : '—'}
+            <div className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
+              H:{s.total_present_days} • T:{s.total_late_count} • C:{s.total_leave_days} • S:{s.total_sick_days} • A:{s.total_absent_days}
             </div>
           );
         },
+      },
+      {
+        id: 'gross',
+        header: 'Bruto (Gaji + Tunj.)',
+        accessorFn: (r) => r.base_salary_idr + r.allowance_idr,
+        cell: ({ row }) => (
+          <span className="font-mono text-mono-sm text-on-surface-card tabular-nums">
+            {formatRupiah(row.original.base_salary_idr + row.original.allowance_idr)}
+          </span>
+        ),
+      },
+      {
+        id: 'deductions',
+        header: 'Total Potongan',
+        accessorFn: (r) =>
+          r.late_deduction_idr +
+          r.absent_deduction_idr +
+          r.bpjs_kesehatan_employee_idr +
+          r.bpjs_tk_employee_idr +
+          r.other_deductions_idr,
+        cell: ({ row }) => {
+          const s = row.original;
+          const total =
+            s.late_deduction_idr +
+            s.absent_deduction_idr +
+            s.bpjs_kesehatan_employee_idr +
+            s.bpjs_tk_employee_idr +
+            s.other_deductions_idr;
+          return (
+            <span className="font-mono text-mono-sm text-error tabular-nums">
+              {total > 0 ? `-${formatRupiah(total)}` : formatRupiah(0)}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'net',
+        header: 'Gaji Bersih',
+        accessorKey: 'net_salary_idr',
+        cell: ({ row }) => (
+          <span className="font-mono text-mono-sm font-semibold text-on-surface-card tabular-nums">
+            {formatRupiah(row.original.net_salary_idr)}
+          </span>
+        ),
       },
       {
         id: 'status',
         header: 'Status',
-        accessorKey: 'status',
-        cell: ({ row }) =>
-          row.original.status === 'finalized' ? (
-            <Badge variant="success" dot>
-              Terbit
-            </Badge>
-          ) : (
-            <Badge variant="warning" dot>
-              Draft
-            </Badge>
-          ),
+        accessorKey: 'is_published',
+        cell: ({ row }) => (
+          <Badge variant={row.original.is_published ? 'success' : 'warning'} dot>
+            {row.original.is_published ? 'Terbit' : 'Draft'}
+          </Badge>
+        ),
       },
       {
         id: 'actions',
         header: () => <div className="text-right">Aksi</div>,
         enableSorting: false,
-        cell: ({ row }) => (
-          <div className="flex items-center justify-end gap-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setSelectedSlip(row.original)}
-              leftIcon={<FileText className="w-3.5 h-3.5 text-accent" />}
-            >
-              Lihat Slip
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                exportPayslipToPdf(row.original);
-                toast.success('Slip gaji PDF diunduh');
-              }}
-              aria-label={`Unduh PDF slip ${row.original.employee?.full_name ?? ''}`}
-              leftIcon={<Download className="w-3.5 h-3.5" />}
-            >
-              PDF
-            </Button>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const slip = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid={`admin-payslip-detail-${slip.id}`}
+                leftIcon={<FileText className="w-3.5 h-3.5" />}
+                onClick={() => setDetailSlip(slip)}
+              >
+                Detail
+              </Button>
+              {!slip.is_published && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid={`admin-payslip-edit-${slip.id}`}
+                    leftIcon={<Pencil className="w-3.5 h-3.5" />}
+                    onClick={() => openEditDraft(slip)}
+                  >
+                    Ubah Draft
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    data-testid={`admin-payslip-publish-${slip.id}`}
+                    leftIcon={<Send className="w-3.5 h-3.5" />}
+                    onClick={() => setPublishTarget(slip)}
+                  >
+                    Terbitkan
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        },
       },
     ],
-    [toast],
+    [],
   );
-
-  // Any records with manual adjustment > 0 as reference note on Kasbon tab
-  const positiveManualAdjustments = useMemo(
-    () => rawRows.filter((r) => Number(r.manual_adjustment) > 0),
-    [rawRows],
-  );
-
-  const selectedSlipCalc = selectedSlip ? computeTakeHomePay(selectedSlip) : null;
-  const selectedSlipBreakdown = selectedSlip
-    ? parseDeductionBreakdown(selectedSlip.breakdown_json)
-    : null;
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Top Header Bar matching Stitch D5 */}
+      {/* Control Bar */}
       <Card>
-        <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
-          <div
-            role="tablist"
-            aria-label="Tab Kasbon dan Slip Gaji"
-            className="inline-flex bg-surface-muted p-1 rounded border border-border gap-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'payslips'}
-              onClick={() => setActiveTab('payslips')}
-              className={cn(
-                'px-3 py-1.5 rounded-sm font-label text-label-md transition-colors',
-                activeTab === 'payslips'
-                  ? 'bg-surface-card text-on-surface-card shadow-sm'
-                  : 'text-on-surface-muted hover:text-on-surface',
-              )}
-            >
-              Generator Slip Gaji
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'kasbon'}
-              onClick={() => setActiveTab('kasbon')}
-              className={cn(
-                'px-3 py-1.5 rounded-sm font-label text-label-md transition-colors',
-                activeTab === 'kasbon'
-                  ? 'bg-surface-card text-on-surface-card shadow-sm'
-                  : 'text-on-surface-muted hover:text-on-surface',
-              )}
-            >
-              Daftar Kasbon
-            </button>
-          </div>
-
+        <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Calendar className="w-4 h-4 text-outline hidden sm:block" aria-hidden="true" />
             <Select
-              aria-label="Pilih bulan"
+              aria-label="Bulan periode"
               value={String(periodMonth)}
               onChange={(e) => {
                 setPeriodMonth(Number(e.target.value));
@@ -376,403 +367,315 @@ export function LoansPayslipsPage() {
               wrapperClassName="w-36"
             />
             <Select
-              aria-label="Pilih tahun"
+              aria-label="Tahun periode"
               value={String(periodYear)}
               onChange={(e) => {
                 setPeriodYear(Number(e.target.value));
                 setPage(1);
               }}
               options={yearOptions}
-              wrapperClassName="w-24"
+              wrapperClassName="w-28"
             />
+            <Select
+              aria-label="Filter status slip"
+              value={publishedFilter}
+              onChange={(e) => {
+                setPublishedFilter(e.target.value as PublishedFilter);
+                setPage(1);
+              }}
+              options={[
+                { value: '', label: 'Semua Status' },
+                { value: 'draft', label: 'Draft' },
+                { value: 'published', label: 'Terbit' },
+              ]}
+              wrapperClassName="w-36"
+            />
+            <Input
+              aria-label="Cari karyawan pada halaman ini"
+              placeholder="Cari nama / kode..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              leftIcon={<Search className="w-4 h-4 text-outline" />}
+              wrapperClassName="w-48"
+            />
+          </div>
 
-            {activeTab === 'payslips' && (
-              <>
-                <Select
-                  aria-label="Filter status slip"
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setStatusFilter(e.target.value as DeductionStatus | '');
-                    setPage(1);
-                  }}
-                  options={[
-                    { value: '', label: 'Semua Status' },
-                    { value: 'draft', label: 'Draft' },
-                    { value: 'finalized', label: 'Terbit' },
-                  ]}
-                  wrapperClassName="w-32"
-                />
-
-                <Button
-                  variant="secondary"
-                  loading={generateMutation.isPending}
-                  disabled={hasFinalized}
-                  onClick={() => generateMutation.mutate()}
-                  leftIcon={<RefreshCw className="w-4 h-4 text-outline" />}
-                >
-                  Generate Ulang
-                </Button>
-
-                {isSuperAdmin && (
-                  <Button
-                    variant="primary"
-                    disabled={!hasDraft}
-                    onClick={() => setPublishOpen(true)}
-                    leftIcon={<Send className="w-4 h-4" />}
-                  >
-                    Terbitkan Slip Gaji
-                  </Button>
-                )}
-              </>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="admin-payslip-generate-btn"
+              loading={generateMutation.isPending}
+              leftIcon={<RefreshCw className="w-4 h-4" />}
+              onClick={() => generateMutation.mutate()}
+            >
+              Generate Draft
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="admin-payslip-publish-batch-btn"
+              disabled={draftCountOnPage === 0}
+              leftIcon={<Send className="w-4 h-4" />}
+              onClick={() => setPublishTarget('batch')}
+            >
+              Terbitkan Massal
+            </Button>
           </div>
         </CardContent>
       </Card>
 
-      {activeTab === 'payslips' ? (
-        <>
-          {/* 4-card KPI Strip matching Stitch D5 */}
-          <section
-            aria-label="Ringkasan Penggajian dan Kasbon"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"
-          >
-            <article className="bg-surface-card border border-border rounded-md p-4 shadow-sm flex flex-col justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">
-                Total Karyawan ({periodLabel})
-              </span>
-              <span className="font-headline text-headline-lg text-on-surface-card tabular-nums">
-                {kpi.employeeCount}
-              </span>
-            </article>
-
-            <article className="bg-surface-card border border-border rounded-md p-4 shadow-sm flex flex-col justify-between gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-body text-body-sm text-outline">Total Potongan Kasbon</span>
-                <Badge variant="muted">Belum Aktif</Badge>
-              </div>
-              <span className="font-headline text-headline-lg text-on-warning-bg tabular-nums">
-                Rp 0
-              </span>
-            </article>
-
-            <article className="bg-surface-card border border-border rounded-md p-4 shadow-sm flex flex-col justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">Total Potongan Absensi</span>
-              <span className="font-headline text-headline-lg text-on-error-bg tabular-nums">
-                {formatRupiah(kpi.totalAbsensiDeduction)}
-              </span>
-            </article>
-
-            <article className="bg-surface-card border border-border rounded-md p-4 shadow-sm flex flex-col justify-between gap-2">
-              <span className="font-body text-body-sm text-outline">
-                Estimasi Gaji Bersih Dibayarkan
-              </span>
-              <div className="flex flex-col">
-                <span className="font-headline text-headline-lg text-on-success-bg tabular-nums">
-                  {formatRupiah(kpi.totalTakeHome)}
-                </span>
-                {kpi.salaryMissingCount > 0 && (
-                  <span className="font-body text-body-sm text-outline">
-                    {kpi.salaryMissingCount} karyawan belum memiliki gaji pokok
-                  </span>
-                )}
-              </div>
-            </article>
-          </section>
-
-          {/* Search bar + Table */}
-          <Card className="overflow-hidden">
-            <div className="px-4 py-3 border-b border-border bg-surface/50 flex flex-wrap items-center justify-between gap-3">
-              <Input
-                aria-label="Cari karyawan di halaman ini"
-                placeholder="Filter nama, NIK, atau wilayah pada halaman ini..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                leftIcon={<Search className="w-4 h-4" />}
-                wrapperClassName="w-full sm:w-80"
-              />
-              <span className="font-body text-body-sm text-outline">
-                Sumber data: rekap potongan bulanan &amp; gaji pokok profil ({regionName})
-              </span>
-            </div>
-
-            <DataTable
-              columns={columns}
-              data={filteredRows}
-              isLoading={monthlyQuery.isLoading}
-              pagination={pagination}
-              onPageChange={setPage}
-              getRowId={(r) => r.id}
-              emptyTitle={`Belum ada data slip gaji untuk ${periodLabel}`}
-              emptyDescription={`Klik "Generate Ulang" untuk menghitung potongan dan estimasi take-home pay karyawan wilayah ${regionName}.`}
-              emptyAction={
-                <Button
-                  variant="primary"
-                  loading={generateMutation.isPending}
-                  onClick={() => generateMutation.mutate()}
-                  leftIcon={<RefreshCw className="w-4 h-4" />}
-                >
-                  Hitung &amp; Buat Draft
-                </Button>
-              }
+      {/* Generate Summary Banner (missing compensation / skipped published) */}
+      {lastGenerateSummary && (
+        <div className="rounded-md border border-border bg-surface-card p-4 flex flex-wrap items-center justify-between gap-3 text-body-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className={`w-4 h-4 mt-0.5 shrink-0 ${
+                lastGenerateSummary.missing_compensation_count > 0
+                  ? 'text-warning'
+                  : 'text-success'
+              }`}
+              aria-hidden="true"
             />
-          </Card>
-        </>
-      ) : (
-        <div className="flex flex-col gap-4">
-          <Card>
-            <CardContent className="p-6 flex flex-col gap-4">
-              <div className="flex items-start gap-3 p-4 rounded-md bg-accent-bg/60 border border-accent/20">
-                <Info className="w-5 h-5 text-accent shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="flex flex-col gap-1.5">
-                  <h2 className="font-title text-title-md text-on-accent-bg">
-                    Nota Transparansi Modul Kasbon (Pinjaman Karyawan)
-                  </h2>
-                  <p className="font-body text-body-sm text-on-surface">
-                    Pada rilis basis data saat ini, tabel pencatatan pinjaman/cicilan kasbon karyawan belum tersedia di backend. Untuk menjaga akurasi finansial tanpa data fiktif, kolom <strong>Potongan Kasbon</strong> pada generator slip gaji secara eksplisit bernilai <strong>Rp 0</strong>.
-                  </p>
-                  <p className="font-body text-body-sm text-on-surface-muted">
-                    Apabila terdapat pemotongan khusus sementara pada periode {periodLabel}, admin dapat mencatatnya melalui fitur <strong>Penyesuaian Manual</strong> pada halaman <em>Generator Potongan</em> disertai catatan audit wajib.
-                  </p>
-                </div>
-              </div>
-
-              {positiveManualAdjustments.length > 0 && (
-                <div className="flex flex-col gap-2">
-                  <h3 className="font-label text-label-md text-on-surface">
-                    Penyesuaian Manual Positif pada {periodLabel} ({positiveManualAdjustments.length} data)
-                  </h3>
-                  <div className="border border-border rounded-md overflow-hidden divide-y divide-border">
-                    {positiveManualAdjustments.map((item) => (
-                      <div
-                        key={item.id}
-                        className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-surface-card"
-                      >
-                        <div className="flex flex-col">
-                          <span className="font-label text-label-md text-on-surface">
-                            {item.employee?.full_name ?? '—'} ({item.employee?.employee_code ?? '—'})
-                          </span>
-                          <span className="font-body text-body-sm text-outline">
-                            {item.adjustment_note || 'Tanpa catatan'}
-                          </span>
-                        </div>
-                        <span className="font-label text-label-md text-on-error-bg tabular-nums">
-                          +{formatRupiah(item.manual_adjustment)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            <div className="flex flex-col gap-0.5">
+              <p className="font-label text-on-surface">
+                Ringkasan Generate {periodLabel} ({satkerLabel})
+              </p>
+              <p className="text-on-surface-muted tabular-nums">
+                Draft dibuat/diperbarui: <strong>{lastGenerateSummary.generated_count}</strong> •
+                Sudah terbit (dilewati): <strong>{lastGenerateSummary.skipped_published_count}</strong> •
+                Belum punya kompensasi: <strong>{lastGenerateSummary.missing_compensation_count}</strong>
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {lastGenerateSummary.missing_compensation_count > 0 && (
+              <Link
+                to="/admin/potongan"
+                className="font-label text-label-sm text-accent hover:underline"
+              >
+                Kelola Kompensasi →
+              </Link>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setLastGenerateSummary(null)}>
+              Tutup
+            </Button>
+          </div>
         </div>
       )}
 
-      {/* Printable Slip Gaji Preview Modal */}
+      {/* Payslip Table */}
+      <Card className="overflow-hidden">
+        <DataTable
+          columns={columns}
+          data={rows}
+          isLoading={payslipsQuery.isLoading}
+          pagination={pagination}
+          onPageChange={setPage}
+          getRowId={(r) => r.id}
+          emptyTitle="Belum ada slip gaji"
+          emptyDescription={`Klik "Generate Draft" untuk menghitung slip gaji periode ${periodLabel}.`}
+        />
+      </Card>
+
+      {/* Detail & Client PDF Modal */}
       <Modal
-        open={Boolean(selectedSlip)}
-        onClose={() => setSelectedSlip(null)}
-        title="Pratinjau Slip Gaji Karyawan"
+        open={Boolean(detailSlip)}
+        onClose={() => setDetailSlip(null)}
+        title={detailSlip ? `Slip Gaji — ${detailSlip.employee_name}` : 'Detail Slip Gaji'}
         description={
-          selectedSlip
-            ? `${selectedSlip.employee?.full_name ?? ''} • ${formatPeriodLabel(selectedSlip.period_month, selectedSlip.period_year)}`
+          detailSlip
+            ? `${formatPeriodLabel(detailSlip.period_month, detailSlip.period_year)} (${detailSlip.period_start_date} s.d. ${detailSlip.period_end_date}) • ${detailSlip.satker_name}`
             : undefined
         }
         size="lg"
         footer={
-          selectedSlip && (
-            <>
-              <Button variant="secondary" onClick={() => setSelectedSlip(null)}>
-                Tutup
-              </Button>
+          <>
+            {detailSlip && (
               <Button
                 variant="secondary"
-                onClick={() => window.print()}
-                leftIcon={<Printer className="w-4 h-4" />}
-              >
-                Cetak Layar
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  exportPayslipToPdf(selectedSlip);
-                  toast.success('Slip gaji PDF berhasil diunduh');
-                }}
+                data-testid="modal-payslip-download-pdf-btn"
                 leftIcon={<Download className="w-4 h-4" />}
+                onClick={() => downloadPayslipPdfV2(detailSlip)}
               >
-                Unduh Slip PDF
+                Unduh PDF
               </Button>
-            </>
-          )
+            )}
+            <Button variant="primary" onClick={() => setDetailSlip(null)}>
+              Tutup
+            </Button>
+          </>
         }
       >
-        {selectedSlip && selectedSlipCalc && (
-          <div className="flex flex-col gap-4 border border-border rounded-md p-5 bg-surface-card">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-border">
-              <div>
-                <p className="font-title text-title-lg text-on-surface">AbsensiPro HRIS</p>
-                <p className="font-body text-body-sm text-outline">
-                  Slip Gaji Periode {formatPeriodLabel(selectedSlip.period_month, selectedSlip.period_year)}
-                </p>
-              </div>
-              <Badge variant={selectedSlip.status === 'finalized' ? 'success' : 'warning'} dot>
-                {selectedSlip.status === 'finalized' ? 'TERBIT (FINALIZED)' : 'DRAFT'}
+        {detailSlip && (
+          <div className="flex flex-col gap-4 text-body-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-outline">
+                Dibuat: {formatDateTimeId(detailSlip.generated_at, activeTimezone)}
+              </span>
+              <Badge variant={detailSlip.is_published ? 'success' : 'warning'} dot>
+                {detailSlip.is_published ? 'Terbit (Final)' : 'Draft'}
               </Badge>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-body-sm">
-              <div>
-                <span className="text-outline block">Nama Karyawan</span>
-                <span className="font-label text-on-surface">
-                  {selectedSlip.employee?.full_name ?? '—'}
-                </span>
+            <div className="grid grid-cols-5 gap-2 text-center">
+              {[
+                ['Hadir', `${detailSlip.total_present_days} hr`],
+                ['Telat', `${detailSlip.total_late_count}x`],
+                ['Cuti', `${detailSlip.total_leave_days} hr`],
+                ['Sakit', `${detailSlip.total_sick_days} hr`],
+                ['Alpha', `${detailSlip.total_absent_days} hr`],
+              ].map(([label, val]) => (
+                <div key={label} className="rounded border border-border bg-surface p-2">
+                  <div className="text-outline text-label-sm">{label}</div>
+                  <div className="font-mono font-semibold text-on-surface tabular-nums">{val}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded border border-border p-3 flex flex-col gap-1.5">
+                <span className="font-label text-on-surface">Pendapatan</span>
+                <div className="flex justify-between">
+                  <span className="text-outline">Gaji Pokok</span>
+                  <span className="font-mono tabular-nums">{formatRupiah(detailSlip.base_salary_idr)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-outline">Tunjangan Tetap</span>
+                  <span className="font-mono tabular-nums">{formatRupiah(detailSlip.allowance_idr)}</span>
+                </div>
               </div>
-              <div>
-                <span className="text-outline block">NIK</span>
-                <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-                  {selectedSlip.employee?.employee_code ?? '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-outline block">Wilayah</span>
-                <span className="font-label text-on-surface">
-                  {selectedSlip.region?.name ?? '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-outline block">Basis Hari Kerja</span>
-                <span className="font-label text-on-surface tabular-nums">
-                  {selectedSlip.working_days_basis} hari
-                </span>
+
+              <div className="rounded border border-border p-3 flex flex-col gap-1.5">
+                <span className="font-label text-on-surface">Potongan</span>
+                <div className="flex justify-between">
+                  <span className="text-outline">Denda Telat</span>
+                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.late_deduction_idr)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-outline">Potongan Alpha</span>
+                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.absent_deduction_idr)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-outline">BPJS Kesehatan</span>
+                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_kesehatan_employee_idr)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-outline">BPJS TK</span>
+                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_tk_employee_idr)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-outline">Potongan Lainnya</span>
+                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.other_deductions_idr)}</span>
+                </div>
               </div>
             </div>
 
-            <div className="border border-border rounded-md overflow-hidden">
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-surface-muted border-b border-border">
-                  <tr>
-                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted">
-                      Komponen
-                    </th>
-                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right">
-                      Nominal
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border text-body-sm">
-                  <tr>
-                    <td className="px-3 py-2.5 font-label text-on-surface">Gaji Pokok Bulanan</td>
-                    <td className="px-3 py-2.5 text-right font-label text-on-surface tabular-nums">
-                      {selectedSlipCalc.hasBaseSalary
-                        ? formatRupiah(selectedSlipCalc.baseSalary)
-                        : 'Belum diatur'}
-                    </td>
-                  </tr>
+            {extractManualNote(detailSlip.breakdown_detail) && (
+              <div className="rounded bg-surface-muted border border-border px-3 py-2 text-on-surface-muted">
+                <strong className="text-on-surface">Catatan Potongan Manual: </strong>
+                {extractManualNote(detailSlip.breakdown_detail)}
+              </div>
+            )}
 
-                  {selectedSlipBreakdown && selectedSlipBreakdown.items.length > 0 ? (
-                    selectedSlipBreakdown.items.map((item, idx) => (
-                      <tr key={`${item.rule_id ?? idx}-${item.category}`}>
-                        <td className="px-3 py-2.5 text-on-surface-muted">
-                          Potongan {DEDUCTION_CATEGORY_LABELS[item.category]} — {item.rule_name} (
-                          {item.occurrences}x
-                          {item.minutes > 0 ? `, ${item.minutes} mnt` : ''},{' '}
-                          {DEDUCTION_CALC_TYPE_LABELS[item.calc_type]})
-                        </td>
-                        <td className="px-3 py-2.5 text-right text-on-error-bg tabular-nums">
-                          -{formatRupiah(item.amount)}
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td className="px-3 py-2.5 text-on-surface-muted">
-                        Potongan Kehadiran Sistem
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-outline tabular-nums">
-                        {selectedSlip.total_deduction_amount > 0
-                          ? `-${formatRupiah(selectedSlip.total_deduction_amount)}`
-                          : 'Rp 0'}
-                      </td>
-                    </tr>
-                  )}
-
-                  {Number(selectedSlip.manual_adjustment) !== 0 && (
-                    <tr>
-                      <td className="px-3 py-2.5 text-on-surface-muted">
-                        Penyesuaian Manual
-                        {selectedSlip.adjustment_note ? ` (${selectedSlip.adjustment_note})` : ''}
-                      </td>
-                      <td
-                        className={cn(
-                          'px-3 py-2.5 text-right tabular-nums',
-                          Number(selectedSlip.manual_adjustment) > 0
-                            ? 'text-on-error-bg'
-                            : 'text-on-success-bg',
-                        )}
-                      >
-                        {Number(selectedSlip.manual_adjustment) > 0
-                          ? `-${formatRupiah(selectedSlip.manual_adjustment)}`
-                          : `+${formatRupiah(Math.abs(Number(selectedSlip.manual_adjustment)))}`}
-                      </td>
-                    </tr>
-                  )}
-
-                  <tr className="bg-warning-bg/30">
-                    <td className="px-3 py-2.5 text-on-warning-bg">
-                      Potongan Kasbon (Modul kasbon belum aktif)
-                    </td>
-                    <td className="px-3 py-2.5 text-right text-on-warning-bg tabular-nums">
-                      Rp 0
-                    </td>
-                  </tr>
-                </tbody>
-                <tfoot className="bg-accent-bg/60 border-t border-border">
-                  <tr>
-                    <td className="px-3 py-3 font-title text-title-md text-on-accent-bg">
-                      Estimasi Gaji Bersih (Take-Home Pay)
-                    </td>
-                    <td className="px-3 py-3 text-right font-headline text-title-lg text-on-accent-bg tabular-nums">
-                      {selectedSlipCalc.hasBaseSalary
-                        ? formatRupiah(selectedSlipCalc.estimatedTakeHome)
-                        : 'Gaji pokok belum diisi'}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
+            <div className="rounded-md bg-surface-muted border border-border px-4 py-3 flex items-center justify-between">
+              <span className="font-label text-label-md text-on-surface">Gaji Bersih Diterima</span>
+              <span className="font-title text-title-md text-brand-yn-blue tabular-nums">
+                {formatRupiah(detailSlip.net_salary_idr)}
+              </span>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Publish / Finalize Slip Confirmation Modal */}
+      {/* Edit Draft Payslip Modal */}
       <Modal
-        open={publishOpen}
-        onClose={() => setPublishOpen(false)}
-        title="Terbitkan Slip Gaji (Finalisasi Periode)"
-        description={`Periode ${periodLabel} • ${regionName}`}
+        open={Boolean(editSlip)}
+        onClose={() => !patchDraftMutation.isPending && setEditSlip(null)}
+        title="Ubah Potongan Manual (Draft)"
+        description={
+          editSlip
+            ? `${editSlip.employee_name} • Gaji bersih akan dihitung ulang otomatis oleh server.`
+            : undefined
+        }
         size="md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setPublishOpen(false)}>
+            <Button
+              variant="secondary"
+              disabled={patchDraftMutation.isPending}
+              onClick={() => setEditSlip(null)}
+            >
               Batal
             </Button>
             <Button
+              type="submit"
+              form="payslip-draft-form"
               variant="primary"
-              loading={publishMutation.isPending}
-              onClick={() => publishMutation.mutate()}
-              leftIcon={<Send className="w-4 h-4" />}
+              data-testid="modal-payslip-edit-submit-btn"
+              loading={patchDraftMutation.isPending}
             >
-              Terbitkan Sekarang
+              Simpan Perubahan
             </Button>
           </>
         }
       >
-        <div className="p-3.5 rounded-md bg-warning-bg border border-warning/30 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-on-warning-bg shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="font-body text-body-sm text-on-warning-bg">
-            Menerbitkan slip gaji akan mengunci status potongan periode <strong>{periodLabel}</strong> ({regionName}) menjadi <strong>Finalized</strong> sehingga slip gaji langsung dapat dilihat dan diunduh karyawan.
-          </p>
-        </div>
+        <form id="payslip-draft-form" onSubmit={handleEditSubmit} className="flex flex-col gap-4">
+          <Input
+            label="Potongan Lainnya / Manual (IDR)"
+            type="number"
+            min={0}
+            required
+            value={otherDeductions}
+            onChange={(e) => setOtherDeductions(e.target.value)}
+          />
+          <Textarea
+            label="Catatan Penyesuaian (Opsional)"
+            rows={3}
+            maxLength={500}
+            value={manualNote}
+            onChange={(e) => setManualNote(e.target.value)}
+            placeholder="Contoh: Cicilan kasbon tahap 2 atau koreksi tunjangan..."
+          />
+          {editError && (
+            <div className="rounded bg-error-bg border border-error/30 px-3 py-2 text-body-sm text-on-error-bg">
+              {editError}
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      {/* Publish Confirmation Modal */}
+      <Modal
+        open={Boolean(publishTarget)}
+        onClose={() => !publishMutation.isPending && setPublishTarget(null)}
+        title={publishTarget === 'batch' ? 'Terbitkan Slip Gaji Massal?' : 'Terbitkan Slip Gaji?'}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={publishMutation.isPending}
+              onClick={() => setPublishTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              data-testid="modal-payslip-publish-confirm-btn"
+              loading={publishMutation.isPending}
+              onClick={() => publishTarget && publishMutation.mutate(publishTarget)}
+            >
+              Ya, Terbitkan
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          {publishTarget === 'batch'
+            ? `Semua slip berstatus Draft pada periode ${periodLabel} (${satkerLabel}) akan diterbitkan ke karyawan. Slip yang sudah terbit bersifat permanen (immutable) dan tidak dapat diubah lagi.`
+            : `Slip gaji ${publishTarget?.employee_name ?? ''} untuk periode ${periodLabel} akan diterbitkan dan menjadi permanen (immutable).`}
+        </p>
       </Modal>
     </div>
   );

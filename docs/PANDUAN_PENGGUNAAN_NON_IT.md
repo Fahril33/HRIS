@@ -44,8 +44,21 @@ Panduan ini disusun untuk memudahkan **Karyawan**, **HRD Wilayah**, dan **Super 
 3. Anda dapat melihat ringkasan **Hadir**, **Terlambat**, **Izin/Cuti**, dan **Estimasi Denda Telat**.
 4. Ketuk salah satu tanggal untuk melihat detail jam masuk/pulang, shift, nominal denda, serta foto selfie.
 
-### C. Melihat Profil
-- Buka menu **Profil** untuk memeriksa **NIK/Kode**, **Jabatan**, **Satker/Lokasi**, **Zona Waktu**, **Shift Default**, **Tanggal Bergabung**, dan status akun Anda.
+### C. Mengajukan Cuti & Sakit (ESS)
+1. Buka menu **ESS** di bilah navigasi bawah (atau melalui pintasan di **Profil**).
+2. Periksa sisa kuota cuti tahunan Anda di kartu paling atas.
+3. Klik **Ajukan Baru**, pilih kategori (**Cuti / Izin** atau **Sakit**), pilih jenis cuti (khusus kategori Cuti), tentukan tanggal mulai & selesai, isi alasan (minimal 5 karakter), dan unggah lampiran bila perlu (PDF/JPG/PNG maksimal 2 MB).
+4. Selama status masih **Menunggu HRD**, Anda dapat menekan **Ubah** atau **Batalkan**.
+5. Setelah pengajuan Cuti disetujui penuh (**Disetujui**), klik **Surat Cuti (PDF)** untuk mengunduh surat cuti resmi.
+
+### D. Melihat & Mengunduh Slip Gaji
+1. Buka menu **Slip** di bilah navigasi bawah (atau pilih **Slip Gaji & Rincian Potongan** di **Profil**).
+2. Gunakan tombol **<** dan **>** untuk berpindah bulan periode.
+3. Slip yang sudah diterbitkan oleh HRD akan menampilkan **Gaji Bersih**, ringkasan kehadiran, rincian pendapatan, dan rincian potongan (denda telat, alpha, BPJS, potongan lainnya).
+4. Klik **Unduh Ringkasan Slip (PDF)** untuk menyimpan salinan PDF.
+
+### E. Melihat Profil
+- Buka menu **Profil** untuk memeriksa **NIK/Kode**, **Jabatan**, **Satker/Lokasi**, **Zona Waktu**, **Shift Default**, **Tanggal Bergabung**, status akun, serta pintasan cepat ke **ESS** dan **Slip Gaji**.
 
 ---
 
@@ -77,10 +90,30 @@ Panduan ini disusun untuk memudahkan **Karyawan**, **HRD Wilayah**, dan **Super 
    - Klik kotak tanggal mana saja pada grid untuk langsung melakukan koreksi pada tanggal tersebut.
    - Klik **Export Excel** atau **Export PDF** untuk mengunduh laporan bulanan.
 
+### E. Persetujuan Cuti & Sakit serta Master Jenis Cuti
+1. Buka menu **Pengajuan ESS**.
+2. **Tab Persetujuan Cuti & Sakit:**
+   - **HRD** memproses antrean **Menunggu HRD** (pengajuan *Sakit* langsung final disetujui, sedangkan *Cuti* diteruskan ke **Menunggu Super Admin**).
+   - **Super Admin** memproses antrean **Menunggu Super Admin** hingga berstatus **Disetujui** dan nomor surat cuti terbit otomatis.
+   - Pada modal Review pengajuan Cuti, sisa kuota pemohon ditampilkan otomatis sebagai bahan pertimbangan.
+   - Untuk pengajuan yang sudah **Disetujui**, admin dapat mengunduh **Surat PDF** atau menekan **Cabut** (wajib alasan ≥ 5 karakter) bila cuti dibatalkan.
+3. **Tab Master Jenis Cuti:** Tambah, ubah, atau nonaktifkan/aktifkan kembali jenis cuti (gunakan tombol filter **Aktif / Nonaktif**).
+
+### F. Mengelola Kompensasi & BPJS
+1. Buka menu **Kompensasi & BPJS**.
+2. **Tab Kompensasi Karyawan:** Klik **Atur Kompensasi** pada baris karyawan untuk mengisi Gaji Pokok, Tunjangan Tetap, iuran BPJS Kesehatan & Ketenagakerjaan (porsi karyawan & perusahaan), serta tanggal mulai berlaku.
+3. **Tab Import Massal (.xlsx):** Klik **Unduh Template .xlsx**, isi data sesuai kolom (sheet `COMPENSATION`), lalu unggah untuk memperbarui kompensasi banyak karyawan sekaligus. Baris yang gagal akan ditampilkan pada tabel error.
+
+### G. Membuat & Menerbitkan Slip Gaji
+1. Buka menu **Slip Gaji**, pilih **Bulan**, **Tahun**, dan **Satker**.
+2. Klik **Generate Draft** untuk menghitung slip gaji otomatis dari absensi, cuti, denda telat, dan data kompensasi. Jika ada karyawan belum memiliki kompensasi, gunakan tautan **Kelola Kompensasi →** pada banner ringkasan.
+3. Pada slip berstatus **Draft**, klik **Ubah Draft** bila perlu menambah/mengubah potongan manual dan catatan, lalu klik **Detail** untuk melihat rincian lengkap atau mengunduh PDF.
+4. Klik **Terbitkan** (satuan) atau **Terbitkan Massal** agar slip menjadi final dan dapat dilihat oleh karyawan. Slip yang sudah terbit tidak dapat diubah kembali.
+
 ---
 
 ## 4. Tanya Jawab Singkat (Kendala Umum)
 
 - **Lokasi terdeteksi di luar radius padahal sudah di kantor:** Tekan ikon target GPS untuk memuat ulang koordinat, atau pindah sebentar ke area terbuka agar akurasi GPS membaik (batas maksimal akurasi 100m).
 - **Kamera tidak muncul:** Pastikan izin kamera di browser tidak diblokir dan kamera tidak sedang dipakai aplikasi lain, lalu klik **Aktifkan Ulang Kamera**.
-- **Menu tertentu menampilkan pesan "Tahap 2 / Belum Tersedia":** Fitur Cuti (ESS), Slip Gaji, Potongan Bulanan, dan Audit Log sedang dalam tahap pengembangan lanjutan di sisi server.
+- **Menu tertentu menampilkan pesan "Dinonaktifkan / Belum Tersedia":** Saat ini hanya fitur **Rekrutmen** dan **Audit Log** yang masih dinonaktifkan sambil menunggu ketersediaan endpoint API. Fitur **Cuti & Sakit (ESS)**, **Kompensasi & BPJS**, dan **Slip Gaji** sudah aktif dan dapat digunakan.

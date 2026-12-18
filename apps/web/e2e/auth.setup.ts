@@ -28,7 +28,17 @@ async function loginAndSave(
   await page.goto('/login');
   await page.getByTestId('auth-login-identifier-input').fill(identifier);
   await page.getByTestId('auth-login-password-input').fill(password);
-  await page.getByTestId('auth-login-submit-btn').click();
+  const [loginRes] = await Promise.all([
+    page.waitForResponse(
+      (res) => new URL(res.url()).pathname === '/api/v1/auth/login' && res.request().method() === 'POST',
+      { timeout: 15_000 },
+    ),
+    page.getByTestId('auth-login-submit-btn').click(),
+  ]);
+  if (!loginRes.ok()) {
+    const body = await loginRes.text().catch(() => '');
+    throw new Error(`Login gagal untuk ${identifier} (HTTP ${loginRes.status()}): ${body}`);
+  }
   await page.waitForURL((url) => url.pathname.startsWith(expectedPathPrefix), { timeout: 15_000 });
   await page.context().storageState({ path: targetPath });
 }

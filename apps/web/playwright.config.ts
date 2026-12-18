@@ -24,11 +24,6 @@ export default defineConfig({
       },
   projects: [
     {
-      name: 'frontend-scenarios',
-      testMatch: /(frontend-scenarios|frontend-coverage-complete)\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
       name: 'setup',
       testMatch: /.*\.setup\.ts/,
     },
@@ -68,6 +63,11 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         storageState: 'e2e/.auth/super-admin.json',
       },
+    },
+    {
+      name: 'e2e-interactive',
+      testMatch: /(05-interactive-flows|06-hr-payroll)\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
     },
   ],
 });

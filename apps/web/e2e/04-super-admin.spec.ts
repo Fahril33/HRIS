@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { skipIfMissingCredentials } from './helpers';
 
-test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master & Recap)', () => {
+test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS, Payroll)', () => {
   test.beforeEach(({}, testInfo) => {
     skipIfMissingCredentials(
       testInfo,
@@ -10,13 +10,38 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master & Recap)', 
       'super-admin',
     );
   });
-  test('navigates Dashboard, Wilayah, Karyawan, Recap (Daily & Monthly + Modal), and blocks /m/absen', async ({ page }) => {
+
+  test('navigates all active admin modules, checks minimized popover, and blocks /m/absen', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const api500s: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/api/v1/') && res.status() >= 500) {
+        api500s.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
     await page.goto('/admin/dashboard');
     await expect(page).toHaveURL(/\/admin\/dashboard/);
     await expect(page.getByTestId('admin-dashboard-date-input')).toBeVisible();
     await page.getByTestId('admin-dashboard-refresh-btn').click();
     await expect(page.getByTestId('admin-dashboard-export-excel-btn')).toBeVisible();
     await expect(page.getByTestId('admin-dashboard-export-pdf-btn')).toBeVisible();
+
+    // Verify Super Admin sidebar counts (7 active links, 2 disabled: Rekrutmen + Audit Log)
+    const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
+    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.locator('[aria-disabled=true]')).toHaveCount(2);
+
+    // Verify minimized sidebar profile popover retains readable width (>= 200px)
+    await page.getByRole('button', { name: 'Perkecil sidebar' }).click();
+    await page.getByTestId('shell-admin-user-menu-btn').click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(200);
+    await page.getByRole('button', { name: 'Perluas sidebar' }).click();
 
     await page.goto('/admin/wilayah');
     await expect(page).toHaveURL(/\/admin\/wilayah/);
@@ -41,10 +66,39 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master & Recap)', 
     await expect(page.getByTestId('admin-recap-export-excel-btn')).toBeVisible();
     await expect(page.getByTestId('admin-recap-export-pdf-btn')).toBeVisible();
 
+    // ESS (Super Admin defaults to PENDING_SUPERADMIN stage)
+    await page.goto('/admin/ess');
+    await expect(page).toHaveURL(/\/admin\/ess/);
+    await expect(page.getByTestId('admin-ess-tab-requests')).toBeVisible();
+    await expect(page.getByTestId('admin-ess-status-pending_superadmin')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.getByTestId('admin-ess-tab-types').click();
+    await expect(page.getByTestId('admin-ess-create-leave-type-btn')).toBeVisible();
+
+    // Kompensasi & BPJS
+    await page.goto('/admin/potongan');
+    await expect(page).toHaveURL(/\/admin\/potongan/);
+    await expect(page.getByTestId('admin-comp-tab-employees')).toBeVisible();
+    await page.getByTestId('admin-comp-tab-import').click();
+    await expect(page.getByTestId('admin-comp-download-template-btn')).toBeVisible();
+
+    // Slip Gaji
+    await page.goto('/admin/kasbon-slip');
+    await expect(page).toHaveURL(/\/admin\/kasbon-slip/);
+    await expect(page.getByTestId('admin-payslip-generate-btn')).toBeVisible();
+
+    // Rekrutmen (disabled placeholder)
+    await page.goto('/admin/rekrutmen');
+    await expect(page.getByRole('heading', { name: 'Rekrutmen (Dinonaktifkan)' })).toBeVisible();
+
     await page.goto('/admin/audit');
     await expect(page).toHaveURL(/\/admin\/audit/);
 
     await page.goto('/m/absen');
     await expect(page).toHaveURL(/\/admin\/dashboard/);
+
+    expect(api500s).toEqual([]);
   });
 });
