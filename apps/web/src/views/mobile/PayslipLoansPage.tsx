@@ -11,19 +11,22 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type { Payslip } from '@hris/shared';
-import { Badge, Button, Card, CardContent, EmptyState } from '@/components/ui';
+import { Badge, Button, Card, CardContent, EmptyState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
-import { apiClient } from '@/core/connection/apiClient';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { downloadBlob } from '@/features/admin-ops/format';
 import { formatMonthYear, formatRupiah, shiftMonthYear } from '@/features/mobile/formatters';
-import { downloadPayslipPdfV2, extractManualNote } from '@/features/payroll/payrollHelpers';
+import { extractManualNote } from '@/features/payroll/payrollHelpers';
 
 export function PayslipLoansPage() {
   const { isAuthenticated } = useAuth();
+  const toast = useToast();
   const initialDate = useMemo(() => new Date(), []);
   const [period, setPeriod] = useState<{ month: number; year: number }>({
     month: initialDate.getMonth() + 1,
     year: initialDate.getFullYear(),
   });
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const { data: slips = [], isLoading } = useQuery({
     queryKey: ['payslips', 'mobile', period.year, period.month],
@@ -225,10 +228,27 @@ export function PayslipLoansPage() {
             variant="primary"
             fullWidth
             data-testid="mobile-slip-download-btn"
+            loading={isDownloadingPdf}
             leftIcon={<Download className="w-4 h-4" />}
-            onClick={() => downloadPayslipPdfV2(slip)}
+            onClick={() => {
+              void (async () => {
+                setIsDownloadingPdf(true);
+                try {
+                  const { blob, filename } = await apiClient.getBlob(`/payslips/${slip.id}/pdf`);
+                  const fallbackName = `slip-gaji-${(slip.employee_code || slip.id).replace(/[^a-zA-Z0-9_-]/g, '_')}-${slip.period_year}-${String(slip.period_month).padStart(2, '0')}.pdf`;
+                  downloadBlob(blob, filename ?? fallbackName);
+                } catch (err) {
+                  toast.error(
+                    'Gagal mengunduh PDF',
+                    err instanceof ApiClientError ? err.message : 'Gagal mengunduh slip gaji.',
+                  );
+                } finally {
+                  setIsDownloadingPdf(false);
+                }
+              })();
+            }}
           >
-            Unduh Ringkasan Slip (PDF)
+            Unduh Slip Gaji (PDF)
           </Button>
         </>
       )}

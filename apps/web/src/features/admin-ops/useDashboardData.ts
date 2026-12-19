@@ -7,7 +7,6 @@ import {
   normalizeAttendanceRecord,
   type BackendAttendanceDTO,
 } from '@/features/admin-ops/attendanceAdapter';
-import { exportDailyAttendanceToExcel, exportDailyAttendanceToPdf } from '@/features/admin-ops/exporters';
 import { formatDateShort } from '@/features/admin-ops/format';
 import type { EmployeeWithRelations } from '@/features/admin-ops/types';
 
@@ -258,10 +257,11 @@ export function useDashboardData({
         regionsMap,
       };
 
+      const exporters = await import('@/features/admin-ops/exporters');
       if (kind === 'excel') {
-        await exportDailyAttendanceToExcel(rows, meta, `kehadiran-${selectedDate}.xlsx`);
+        await exporters.exportDailyAttendanceToExcel(rows, meta, `kehadiran-${selectedDate}.xlsx`);
       } else {
-        exportDailyAttendanceToPdf(rows, meta, `kehadiran-${selectedDate}.pdf`);
+        exporters.exportDailyAttendanceToPdf(rows, meta, `kehadiran-${selectedDate}.pdf`);
       }
       toast.success(`Export ${kind.toUpperCase()} berhasil diunduh`);
     } catch (err) {

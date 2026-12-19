@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   // double-initializes the same DOM node under React 18 StrictMode ("Map container is already initialized").
   // Re-enable after upgrading to React 19 + react-leaflet@5.
   reactStrictMode: false,
+  devIndicators: false,
   output: 'standalone',
   poweredByHeader: false,
   async headers() {

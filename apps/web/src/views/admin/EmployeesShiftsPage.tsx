@@ -373,12 +373,11 @@ export function EmployeesShiftsPage() {
             <Button
               variant="secondary"
               size="md"
-              disabled
-              title="Endpoint /employees/import belum tersedia di backend"
+              data-testid="admin-employees-import-btn"
               leftIcon={<Upload className="w-4 h-4" />}
               onClick={() => setBulkImportOpen(true)}
             >
-              Bulk Import (Segera)
+              Bulk Import
             </Button>
             <Button
               variant="primary"

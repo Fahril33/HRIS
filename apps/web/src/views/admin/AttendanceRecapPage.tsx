@@ -27,12 +27,6 @@ import {
   type NormalizedAttendance,
 } from '@/features/admin-ops/attendanceAdapter';
 import {
-  exportDailyAttendanceToExcel,
-  exportDailyAttendanceToPdf,
-  exportMonthlyMatrixToExcel,
-  exportMonthlyMatrixToPdf,
-} from '@/features/admin-ops/exporters';
-import {
   formatAttendanceStatusLabel,
   formatCurrencyIdr,
   formatDateShort,
@@ -308,10 +302,19 @@ export function AttendanceRecapPage() {
           periodLabel: `${formatDateShort(dateFrom)} s/d ${formatDateShort(dateTo)}`,
           regionsMap,
         };
+        const exporters = await import('@/features/admin-ops/exporters');
         if (kind === 'excel') {
-          await exportDailyAttendanceToExcel(allRows, meta, `rekap-harian-${dateFrom}-${dateTo}.xlsx`);
+          await exporters.exportDailyAttendanceToExcel(
+            allRows,
+            meta,
+            `rekap-harian-${dateFrom}-${dateTo}.xlsx`,
+          );
         } else {
-          exportDailyAttendanceToPdf(allRows, meta, `rekap-harian-${dateFrom}-${dateTo}.pdf`);
+          exporters.exportDailyAttendanceToPdf(
+            allRows,
+            meta,
+            `rekap-harian-${dateFrom}-${dateTo}.pdf`,
+          );
         }
       } else {
         const periodLabel = `${MONTH_NAMES[selectedMonth - 1] ?? selectedMonth} ${selectedYear}`;
@@ -322,15 +325,16 @@ export function AttendanceRecapPage() {
           regionsMap,
         };
         const slug = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+        const exporters = await import('@/features/admin-ops/exporters');
         if (kind === 'excel') {
-          await exportMonthlyMatrixToExcel(
+          await exporters.exportMonthlyMatrixToExcel(
             matrixRows,
             monthRange.daysInMonth,
             meta,
             `matriks-absensi-${slug}.xlsx`,
           );
         } else {
-          exportMonthlyMatrixToPdf(matrixRows, meta, `matriks-absensi-${slug}.pdf`);
+          exporters.exportMonthlyMatrixToPdf(matrixRows, meta, `matriks-absensi-${slug}.pdf`);
         }
       }
       toast.success(`Laporan ${kind.toUpperCase()} berhasil diunduh`);

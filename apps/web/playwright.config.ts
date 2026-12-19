@@ -66,8 +66,20 @@ export default defineConfig({
     },
     {
       name: 'e2e-interactive',
-      testMatch: /(05-interactive-flows|06-hr-payroll)\.spec\.ts/,
+      testMatch: /(05-interactive-flows|06-hr-payroll|08-admin-master-recap)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'e2e-auth-mobile',
+      testMatch: /07-auth-mobile\.spec\.ts/,
+      use: {
+        ...devices['Pixel 7'],
+        permissions: ['geolocation', 'camera'],
+        geolocation: { latitude: -0.8904, longitude: 119.8791 },
+        launchOptions: {
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+        },
+      },
     },
   ],
 });

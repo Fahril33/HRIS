@@ -663,11 +663,11 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                 </Badge>
               </div>
 
-              {employeeScheduleData.weekly_schedules.length > 0 && (
+              {(employeeScheduleData.weekly_schedules ?? []).length > 0 && (
                 <div className="flex flex-col gap-2">
                   <span className="font-label text-label-md text-on-surface">Jadwal Mingguan</span>
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-                    {employeeScheduleData.weekly_schedules.map((ws) => {
+                    {(employeeScheduleData.weekly_schedules ?? []).map((ws) => {
                       const sh = ws.shift_id ? shiftsMap.get(ws.shift_id) : null;
                       return (
                         <div key={ws.day_of_week} className="rounded border border-border bg-surface-card p-2.5 flex flex-col gap-1">
@@ -686,7 +686,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
 
               <div className="flex flex-col gap-2">
                 <span className="font-label text-label-md text-on-surface">Override Tanggal Khusus</span>
-                {employeeScheduleData.date_overrides.length === 0 ? (
+                {(employeeScheduleData.date_overrides ?? []).length === 0 ? (
                   <p className="font-body text-body-sm text-outline">
                     Belum ada override tanggal khusus.
                   </p>

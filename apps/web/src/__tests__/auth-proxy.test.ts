@@ -136,6 +136,49 @@ describe('Same-origin credential boundary', () => {
       ['compensations', 'import'],
     );
     expect(imp.status).toBe(200);
+
+    vi.mocked(fetch).mockResolvedValue(
+      new Response('pdf-bytes', {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'attachment; filename="slip-gaji-EMP-001-2027-01.pdf"',
+        },
+      }),
+    );
+    const pdfRes = await proxyApi(
+      request('payslips/slip-1/pdf', 'GET', cookies),
+      ['payslips', 'slip-1', 'pdf'],
+    );
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfRes.headers.get('content-disposition')).toContain('slip-gaji-EMP-001-2027-01.pdf');
+
+    vi.mocked(fetch).mockResolvedValue(
+      new Response('xlsx-bytes', {
+        status: 200,
+        headers: {
+          'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'content-disposition': 'attachment; filename="rekap-gaji-2027-01.xlsx"',
+        },
+      }),
+    );
+    const exportRes = await proxyApi(
+      request('payslips/export?period_year=2027&period_month=1', 'GET', cookies),
+      ['payslips', 'export'],
+    );
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('content-disposition')).toContain('rekap-gaji-2027-01.xlsx');
+
+    vi.mocked(fetch).mockResolvedValue(
+      json({ total_rows: 2, success_count: 2, failed_count: 0, errors: [] }),
+    );
+    const empImp = await proxyApi(
+      request('employees/import', 'POST', cookies),
+      ['employees', 'import'],
+    );
+    expect(empImp.status).toBe(200);
+    expect((await empImp.json()).data.success_count).toBe(2);
   });
 
   it('takes refresh token only from the HttpOnly cookie, rotates without exposing tokens', async () => {

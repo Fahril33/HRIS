@@ -278,6 +278,17 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
       if (path === `/payslips/${budiId}` && method === 'PATCH') {
         return fail(route, 400, 'PAYSLIP_ALREADY_PUBLISHED', 'Slip gaji sudah diterbitkan dan tidak dapat diubah.');
       }
+      if (path === `/payslips/${budiId}/pdf` && method === 'GET') {
+        const mm = String(slips[0]!.period_month).padStart(2, '0');
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/pdf',
+          headers: {
+            'content-disposition': `attachment; filename="slip-gaji-PLU-001-${slips[0]!.period_year}-${mm}.pdf"`,
+          },
+          body: '%PDF-1.4 test payslip',
+        });
+      }
       if (path === '/payslips/publish' && method === 'POST') {
         publishBody = route.request().postDataJSON() as Record<string, unknown>;
         const before = slips.filter((s) => !s.is_published).length;
@@ -325,7 +336,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
       page.waitForEvent('download'),
       page.getByTestId('modal-payslip-download-pdf-btn').click(),
     ]);
-    expect(pdf.suggestedFilename()).toMatch(/^Slip-Gaji-PLU-001-\d{4}-\d{2}\.pdf$/);
+    expect(pdf.suggestedFilename()).toMatch(/^slip-gaji-PLU-001-\d{4}-\d{2}\.pdf$/);
     await detail.getByRole('button', { name: 'Tutup', exact: true }).click();
 
     // Backend 400 PAYSLIP_ALREADY_PUBLISHED keeps the edit modal open with the message
@@ -368,6 +379,17 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
         const data = sameMonth ? [published] : [];
         return ok(route, data, 200, { page: 1, limit: 5, total: data.length });
       }
+      if (path === `/payslips/${published.id}/pdf` && method === 'GET') {
+        const mm = String(published.period_month).padStart(2, '0');
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/pdf',
+          headers: {
+            'content-disposition': `attachment; filename="slip-gaji-PLU-001-${published.period_year}-${mm}.pdf"`,
+          },
+          body: '%PDF-1.4 test payslip',
+        });
+      }
       return undefined;
     });
 
@@ -381,7 +403,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
       page.waitForEvent('download'),
       page.getByTestId('mobile-slip-download-btn').click(),
     ]);
-    expect(pdf.suggestedFilename()).toMatch(/^Slip-Gaji-PLU-001-\d{4}-\d{2}\.pdf$/);
+    expect(pdf.suggestedFilename()).toMatch(/^slip-gaji-PLU-001-\d{4}-\d{2}\.pdf$/);
 
     await page.getByTestId('mobile-slip-next').click();
     await expect(page.getByText('Slip Gaji Belum Terbit')).toBeVisible();

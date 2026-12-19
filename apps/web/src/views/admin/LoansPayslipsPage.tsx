@@ -5,6 +5,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertTriangle,
   Download,
+  FileSpreadsheet,
   FileText,
   Pencil,
   RefreshCw,
@@ -39,7 +40,8 @@ import {
   getErrorMessage,
   getYearOptions,
 } from '@/features/admin-hr/formatters';
-import { downloadPayslipPdfV2, extractManualNote } from '@/features/payroll/payrollHelpers';
+import { downloadBlob } from '@/features/admin-ops/format';
+import { extractManualNote } from '@/features/payroll/payrollHelpers';
 
 type PublishedFilter = '' | 'draft' | 'published';
 
@@ -67,6 +69,8 @@ export function LoansPayslipsPage() {
 
   // Publish confirmation modal (null = closed, 'batch' = whole period/satker, Payslip = single)
   const [publishTarget, setPublishTarget] = useState<'batch' | Payslip | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
   const yearOptions = useMemo(() => getYearOptions(now.getFullYear()), [now]);
   const periodLabel = formatPeriodLabel(periodMonth, periodYear);
@@ -188,6 +192,39 @@ export function LoansPayslipsPage() {
       toast.error('Gagal menerbitkan slip gaji', getErrorMessage(err));
     },
   });
+
+  const handleExportExcel = async () => {
+    setIsExportingExcel(true);
+    try {
+      const { blob, filename } = await apiClient.getBlob('/payslips/export', {
+        query: {
+          period_year: periodYear,
+          period_month: periodMonth,
+          satker_id: regionId ?? undefined,
+        },
+      });
+      const fallback = `rekap-gaji-${periodYear}-${String(periodMonth).padStart(2, '0')}.xlsx`;
+      downloadBlob(blob, filename ?? fallback);
+      toast.success('Export Excel berhasil diunduh', filename ?? fallback);
+    } catch (err) {
+      toast.error('Gagal export rekap gaji', getErrorMessage(err));
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const handleDownloadPayslipPdf = async (slip: Payslip) => {
+    setDownloadingPdfId(slip.id);
+    try {
+      const { blob, filename } = await apiClient.getBlob(`/payslips/${slip.id}/pdf`);
+      const fallback = `slip-gaji-${(slip.employee_code || slip.id).replace(/[^a-zA-Z0-9_-]/g, '_')}-${slip.period_year}-${String(slip.period_month).padStart(2, '0')}.pdf`;
+      downloadBlob(blob, filename ?? fallback);
+    } catch (err) {
+      toast.error('Gagal mengunduh PDF slip gaji', getErrorMessage(err));
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  };
 
   const openEditDraft = (slip: Payslip) => {
     setEditSlip(slip);
@@ -404,6 +441,16 @@ export function LoansPayslipsPage() {
             <Button
               variant="secondary"
               size="sm"
+              data-testid="admin-payslip-export-btn"
+              loading={isExportingExcel}
+              leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
+              onClick={() => void handleExportExcel()}
+            >
+              Export Excel
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               data-testid="admin-payslip-generate-btn"
               loading={generateMutation.isPending}
               leftIcon={<RefreshCw className="w-4 h-4" />}
@@ -495,8 +542,9 @@ export function LoansPayslipsPage() {
               <Button
                 variant="secondary"
                 data-testid="modal-payslip-download-pdf-btn"
+                loading={downloadingPdfId === detailSlip.id}
                 leftIcon={<Download className="w-4 h-4" />}
-                onClick={() => downloadPayslipPdfV2(detailSlip)}
+                onClick={() => void handleDownloadPayslipPdf(detailSlip)}
               >
                 Unduh PDF
               </Button>
