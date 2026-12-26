@@ -39,13 +39,38 @@ export const RefreshTokenSchema = z.object({
 });
 export type RefreshTokenInput = z.infer<typeof RefreshTokenSchema>;
 
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i += 1; // surrogate pair
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 export const ChangePasswordSchema = z
   .object({
-    new_password: z.string().min(8, 'Password minimal 8 karakter').max(72),
-    confirm_password: z.string(),
+    current_password: z
+      .string()
+      .min(1, 'Kata sandi saat ini wajib diisi')
+      .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi saat ini maksimal 72 byte'),
+    new_password: z
+      .string()
+      .min(8, 'Kata sandi baru minimal 8 karakter')
+      .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi baru maksimal 72 byte'),
+    confirm_password: z.string().min(1, 'Konfirmasi kata sandi baru wajib diisi'),
+  })
+  .refine((v) => v.new_password !== v.current_password, {
+    message: 'Kata sandi baru harus berbeda dari kata sandi saat ini',
+    path: ['new_password'],
   })
   .refine((v) => v.new_password === v.confirm_password, {
-    message: 'Konfirmasi password tidak sama',
+    message: 'Konfirmasi kata sandi tidak sama',
     path: ['confirm_password'],
   });
 export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;

@@ -22,7 +22,7 @@ export async function downloadCompensationTemplateXlsx(): Promise<void> {
     { header: 'NIK', key: 'nik', width: 20 },
     { header: 'Kode Karyawan', key: 'code', width: 16 },
     { header: 'Email', key: 'email', width: 26 },
-    { header: 'Gaji Pokok', key: 'base_salary', width: 18 },
+    { header: 'Gaji Pokok (IDR)', key: 'base_salary', width: 20 },
     { header: 'Tunjangan Tetap', key: 'allowance', width: 22 },
     { header: 'BPJS Kes Karyawan', key: 'bpjs_kes_emp', width: 24 },
     { header: 'BPJS Kes Perusahaan', key: 'bpjs_kes_cmp', width: 26 },

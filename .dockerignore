@@ -1,0 +1,28 @@
+# Git & VCS
+.git
+.gitignore
+
+# Backend directory (built & deployed separately by BE team)
+hris-attendance-api
+
+# Dependencies & build outputs
+node_modules
+**/node_modules
+apps/web/.next
+apps/web/out
+packages/shared/dist
+
+# Local env files & secrets (never bake into image)
+.env
+.env.*
+apps/web/.env
+apps/web/.env.*
+!apps/web/.env.example
+
+# Test artifacts, logs & docs
+apps/web/playwright-report
+apps/web/test-results
+apps/web/e2e
+docs
+*.log
+.DS_Store

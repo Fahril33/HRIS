@@ -218,9 +218,9 @@ describe('Same-origin credential boundary', () => {
     await proxyApi(request('employees', 'GET', { ...cookies, 'x-real-ip': '192.0.2.1' }), [
       'employees',
     ]);
-    expect(new Headers(vi.mocked(fetch).mock.calls[0]![1]!.headers).get('x-real-ip')).toBe(
-      '192.0.2.1',
-    );
+    const forwardedHeaders = new Headers(vi.mocked(fetch).mock.calls[0]![1]!.headers);
+    expect(forwardedHeaders.get('x-real-ip')).toBe('192.0.2.1');
+    expect(forwardedHeaders.get('x-forwarded-for')).toBe('192.0.2.1');
   });
 
   it('rejects refresh without cookie without contacting Go', async () => {

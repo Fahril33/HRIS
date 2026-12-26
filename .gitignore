@@ -12,6 +12,7 @@ apps/web/e2e/.auth/
 .env
 .env.*
 !.env.example
+!.env.web.prod.example
 *.local
 .DS_Store
 *.log

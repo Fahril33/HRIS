@@ -138,7 +138,10 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     // Configure only behind an ingress that overwrites this header and blocks direct access.
     const trustedIPHeader = process.env.TRUSTED_CLIENT_IP_HEADER;
     const trustedIP = trustedIPHeader ? request.headers.get(trustedIPHeader) : null;
-    if (trustedIP && isIP(trustedIP)) headers.set('X-Real-IP', trustedIP);
+    if (trustedIP && isIP(trustedIP)) {
+      headers.set('X-Real-IP', trustedIP);
+      headers.set('X-Forwarded-For', trustedIP);
+    }
     for (const key of [
       'content-type',
       'x-request-locale',

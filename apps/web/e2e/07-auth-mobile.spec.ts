@@ -302,10 +302,11 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
     await expect(page.getByText('Profil diperbarui')).toBeVisible();
     expect(session.getPhone()).toBe('081299998888');
 
-    // 2. Change password (mismatch guard -> valid submit)
+    // 2. Change password (mismatch guard -> valid submit -> auto logout to /login)
     await page.getByRole('button', { name: 'Ubah Kata Sandi' }).click();
     const pwDialog = page.getByRole('dialog', { name: 'Ubah Kata Sandi' });
     await expect(pwDialog).toBeVisible();
+    await pwDialog.getByPlaceholder('Masukkan kata sandi saat ini').fill('SandiLama123!');
     await pwDialog.getByPlaceholder('Minimal 8 karakter').fill('SandiBaru123!');
     await pwDialog.getByPlaceholder('Ulangi kata sandi baru').fill('TidakCocok123!');
     await pwDialog.getByRole('button', { name: 'Simpan Sandi' }).click();
@@ -313,18 +314,11 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
 
     await pwDialog.getByPlaceholder('Ulangi kata sandi baru').fill('SandiBaru123!');
     await pwDialog.getByRole('button', { name: 'Simpan Sandi' }).click();
-    await expect(page.getByText('Kata sandi diubah')).toBeVisible();
-    expect(passwordPayload).toEqual({
-      new_password: 'SandiBaru123!',
-      confirm_password: 'SandiBaru123!',
-    });
-
-    // 3. Logout confirmation
-    await page.getByRole('button', { name: 'Keluar dari Akun' }).click();
-    const logoutDialog = page.getByRole('dialog', { name: 'Keluar dari Akun?' });
-    await expect(logoutDialog).toBeVisible();
-    await logoutDialog.getByRole('button', { name: 'Ya, Keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
+    expect(passwordPayload).toEqual({
+      current_password: 'SandiLama123!',
+      new_password: 'SandiBaru123!',
+    });
     expect(logoutCalled).toBe(true);
   });
 });

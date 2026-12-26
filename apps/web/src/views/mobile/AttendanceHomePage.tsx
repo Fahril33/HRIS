@@ -877,9 +877,9 @@ export function AttendanceHomePage() {
 
                 {cameraStatus === 'ready' && (
                   <>
-                    {/* Face-guide oval overlay */}
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-28 h-36 sm:w-40 sm:h-52 rounded-full border-2 border-dashed border-on-primary/80" />
+                    {/* Face-guide oval overlay (true 3:4 ellipse scaled to camera frame) */}
+                    <div className="absolute inset-0 pt-2 pb-8 flex items-center justify-center pointer-events-none">
+                      <div className="h-[68%] aspect-[3/4] max-w-[60%] rounded-[50%] border-2 border-dashed border-on-primary/85 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
                     </div>
 
                     {/* Live badge */}

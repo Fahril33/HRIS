@@ -73,6 +73,8 @@ export function ProfilePage() {
   const [savingPhone, setSavingPhone] = useState(false);
 
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -94,6 +96,15 @@ export function ProfilePage() {
       setPhoneError(null);
     }
   }, [phoneModalOpen, profile?.phone]);
+
+  useEffect(() => {
+    if (passwordModalOpen) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordError(null);
+    }
+  }, [passwordModalOpen]);
 
   const satkerName = profile?.satker?.name ?? profile?.work_location?.name ?? profile?.region?.name ?? null;
   const tz = (profile?.satker?.timezone ?? profile?.region?.timezone ?? DEFAULT_TIMEZONE) as keyof typeof REGION_TIMEZONE_ABBR;
@@ -151,31 +162,53 @@ export function ProfilePage() {
     setPasswordError(null);
 
     const parsed = ChangePasswordSchema.safeParse({
+      current_password: currentPassword,
       new_password: newPassword,
       confirm_password: confirmPassword,
     });
     if (!parsed.success) {
-      setPasswordError(parsed.error.issues[0]?.message ?? 'Periksa kembali kata sandi baru');
+      setPasswordError(parsed.error.issues[0]?.message ?? 'Periksa kembali kata sandi Anda');
       return;
     }
 
     try {
       setSavingPassword(true);
-      await apiClient.post('/auth/change-password', parsed.data, {
-        lockKey: 'auth:change-password',
-        criticalOperation: 'mutation',
-      });
-      toast.success('Kata sandi diubah', 'Kata sandi baru Anda sudah aktif.');
+      await apiClient.post(
+        '/auth/change-password',
+        {
+          current_password: parsed.data.current_password,
+          new_password: parsed.data.new_password,
+        },
+        {
+          lockKey: 'auth:change-password',
+          criticalOperation: 'mutation',
+        },
+      );
       setPasswordModalOpen(false);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      toast.success(
+        'Kata sandi diubah',
+        'Semua sesi aktif telah dicabut. Silakan masuk kembali dengan kata sandi baru Anda.',
+      );
+      await logout().catch(() => undefined);
+      navigate('/login', { replace: true });
     } catch (err) {
-      const msg =
-        err instanceof ApiClientError && (err.status === 404 || err.status === 405)
-          ? 'Fitur ubah kata sandi mandiri belum tersedia di API. Hubungi Admin Wilayah.'
-          : err instanceof ApiClientError
-            ? err.message
-            : 'Gagal mengubah kata sandi.';
+      let msg = 'Gagal mengubah kata sandi.';
+      if (err instanceof ApiClientError) {
+        if (err.status === 401) {
+          msg = err.message || 'Kata sandi saat ini salah.';
+        } else if (err.status === 400) {
+          msg = err.message || 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.';
+        } else if (err.status === 422) {
+          msg = err.message || 'Kata sandi baru harus terdiri dari 8 hingga 72 byte.';
+        } else if (err.status === 404 || err.status === 405) {
+          msg = 'Fitur ubah kata sandi mandiri belum tersedia di API. Hubungi Admin Wilayah.';
+        } else {
+          msg = err.message;
+        }
+      }
       setPasswordError(msg);
       toast.error('Gagal mengubah kata sandi', msg);
     } finally {
@@ -491,10 +524,30 @@ export function ProfilePage() {
           if (!savingPassword) setPasswordModalOpen(false);
         }}
         title="Ubah Kata Sandi"
-        description="Gunakan minimal 8 karakter untuk keamanan akun Anda."
+        description="Gunakan 8–72 karakter. Setelah berhasil, semua sesi aktif akan keluar dan Anda perlu masuk ulang."
         size="sm"
       >
         <form noValidate onSubmit={(e) => void handleChangePassword(e)} className="flex flex-col gap-4">
+          <Input
+            label="Kata Sandi Saat Ini"
+            type={showCurrentPassword ? 'text' : 'password'}
+            autoComplete="current-password"
+            maxLength={72}
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Masukkan kata sandi saat ini"
+            rightElement={
+              <button
+                type="button"
+                aria-label={showCurrentPassword ? 'Sembunyikan sandi saat ini' : 'Tampilkan sandi saat ini'}
+                onClick={() => setShowCurrentPassword((prev) => !prev)}
+                className="p-1 text-outline hover:text-on-surface rounded"
+              >
+                {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            }
+          />
           <Input
             label="Kata Sandi Baru"
             type={showNewPassword ? 'text' : 'password'}
@@ -505,11 +558,6 @@ export function ProfilePage() {
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="Minimal 8 karakter"
-            error={
-              passwordError && passwordError.toLowerCase().includes('minimal')
-                ? passwordError
-                : undefined
-            }
             rightElement={
               <button
                 type="button"
@@ -531,12 +579,12 @@ export function ProfilePage() {
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="Ulangi kata sandi baru"
-            error={
-              passwordError && !passwordError.toLowerCase().includes('minimal')
-                ? passwordError
-                : undefined
-            }
           />
+          {passwordError && (
+            <div role="alert" className="rounded bg-error-bg border border-error/30 px-3 py-2 text-body-sm text-on-error-bg">
+              {passwordError}
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2.5">
             <Button
               variant="secondary"

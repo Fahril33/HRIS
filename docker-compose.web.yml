@@ -1,0 +1,40 @@
+services:
+  hris-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-/api/v1}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-HRIS Absensi}
+        NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-id-ID}
+        API_ORIGIN: ${API_ORIGIN:-https://api.yudhanusantara.com}
+    image: hris-web:latest
+    container_name: hris-web
+    restart: unless-stopped
+    env_file:
+      - path: .env.web.prod
+        required: false
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      API_ORIGIN: ${API_ORIGIN:-https://api.yudhanusantara.com}
+      APP_ORIGIN: ${APP_ORIGIN:-https://hris.yudhanusantara.com}
+      TRUSTED_CLIENT_IP_HEADER: ${TRUSTED_CLIENT_IP_HEADER:-x-real-ip}
+    # Bind strictly to localhost so only Nginx on the VPS can reach port 3000.
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/healthz > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    # Uncomment and attach to the existing BE Docker network if using internal API_ORIGIN (e.g. http://hris-api:8080):
+    # networks:
+    #   - hris-net
+
+# networks:
+#   hris-net:
+#     external: true

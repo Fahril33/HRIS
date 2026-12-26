@@ -26,6 +26,7 @@ const ENTITY_OPTIONS = [
   { value: '', label: 'Semua Entitas' },
   { value: 'user', label: 'Karyawan (user)' },
   { value: 'satker', label: 'Satker (satker)' },
+  { value: 'position', label: 'Jabatan (position)' },
   { value: 'shift', label: 'Shift (shift)' },
   { value: 'user_schedule', label: 'Jadwal Karyawan (user_schedule)' },
   { value: 'holiday', label: 'Hari Libur (holiday)' },
@@ -163,7 +164,7 @@ export function AuditLogsPage() {
         ),
       },
     ],
-    [displayTz],
+    [],
   );
 
   return (
