@@ -1,3 +1,4 @@
+
 # syntax=docker/dockerfile:1.7
 # Multi-stage production Dockerfile for HRIS Frontend (@hris/web + @hris/shared)
 # Monorepo workspace using pnpm@11.6.0 and Next.js standalone output.
@@ -26,7 +27,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY apps/web ./apps/web
 
