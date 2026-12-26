@@ -120,21 +120,27 @@ export async function captureAndStampSelfie(
   for (let round = 0; round < 3; round++) {
     const canvas = drawWatermarkedFrame(videoEl, width, height, watermark);
 
-    for (const format of formatAttempts) {
-      for (const quality of format.qualities) {
-        const blob = await canvasToBlob(canvas, format.mimeType, quality);
-        if (!blob || blob.type !== format.mimeType) continue;
-        if (blob.size <= PHOTO_MAX_BYTES) {
-          const dataUrl = await blobToDataUrl(blob);
-          return {
-            blob,
-            dataUrl,
-            ext: format.ext,
-            mimeType: format.mimeType,
-            sizeBytes: blob.size,
-          };
+    try {
+      for (const format of formatAttempts) {
+        for (const quality of format.qualities) {
+          const blob = await canvasToBlob(canvas, format.mimeType, quality);
+          if (!blob || blob.type !== format.mimeType) continue;
+          if (blob.size <= PHOTO_MAX_BYTES) {
+            const dataUrl = await blobToDataUrl(blob);
+            return {
+              blob,
+              dataUrl,
+              ext: format.ext,
+              mimeType: format.mimeType,
+              sizeBytes: blob.size,
+            };
+          }
         }
       }
+    } finally {
+      // Release canvas backing buffer immediately on iOS Safari / low-end mobile devices.
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     // Downscale further if even lowest quality exceeded 120 KB

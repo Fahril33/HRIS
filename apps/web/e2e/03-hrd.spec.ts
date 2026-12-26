@@ -20,11 +20,11 @@ test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
     await page.goto('/admin/dashboard');
     await expect(page).toHaveURL(/\/admin\/dashboard/);
 
-    // Verify HRD sidebar menu counts (7 active links, 1 disabled Rekrutmen, no Audit Log)
+    // Verify HRD sidebar menu counts (10 active links including Laporan, Leaderboard, Audit Log; 1 disabled Rekrutmen)
     const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
-    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.getByRole('link')).toHaveCount(10);
     await expect(nav.locator('[aria-disabled=true]')).toHaveCount(1);
-    await expect(nav.getByText('Audit Log')).toHaveCount(0);
+    await expect(nav.getByText('Audit Log')).toHaveCount(1);
 
     // Verify minimized sidebar profile popover retains readable width (>= 200px)
     await page.getByRole('button', { name: 'Perkecil sidebar' }).click();
@@ -56,7 +56,7 @@ test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
     await expect(page.getByTestId('admin-ess-tab-requests')).toBeVisible();
     await expect(page.getByTestId('admin-ess-status-pending_hrd')).toHaveAttribute('aria-selected', 'true');
     await page.getByTestId('admin-ess-tab-types').click();
-    await expect(page.getByTestId('admin-ess-create-leave-type-btn')).toBeVisible();
+    await expect(page.getByTestId('admin-ess-create-leave-type-btn')).toHaveCount(0);
 
     // Kompensasi & BPJS
     await page.goto('/admin/potongan');
@@ -75,12 +75,18 @@ test.describe('Wave 3 — HRD Role (Branch Admin Scoped)', () => {
     await page.goto('/admin/rekrutmen');
     await expect(page.getByRole('heading', { name: 'Rekrutmen (Dinonaktifkan)' })).toBeVisible();
 
-    // RBAC blocks
+    // Audit Log, Daily Reports, Leaderboard & Mobile Attendance Mode (supported by BE for HRD)
+    await page.goto('/admin/laporan');
+    await expect(page).toHaveURL(/\/admin\/laporan/);
+
+    await page.goto('/admin/leaderboard');
+    await expect(page).toHaveURL(/\/admin\/leaderboard/);
+
     await page.goto('/admin/audit');
-    await expect(page).toHaveURL(/\/admin\/dashboard/);
+    await expect(page).toHaveURL(/\/admin\/audit/);
 
     await page.goto('/m/absen');
-    await expect(page).toHaveURL(/\/admin\/dashboard/);
+    await expect(page).toHaveURL(/\/m\/absen/);
 
     expect(api500s).toEqual([]);
   });

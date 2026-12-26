@@ -8,8 +8,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import {
   AuthUserSchema,
   isAdminRole,
@@ -18,6 +19,7 @@ import {
   type UserRole,
 } from '@hris/shared';
 import { ApiClientError, apiClient, configureApiClient } from '../connection/apiClient';
+import { clearAllFormDrafts } from '../storage/formDraftCache';
 
 const SESSION_STORAGE_KEY = 'absensipro.auth.session';
 const EXPIRY_HINT_KEY = 'hris.auth.refreshAtExpiry';
@@ -43,10 +45,38 @@ async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   return task();
 }
 
+function isOfflineOrNetworkFailure(err: unknown): boolean {
+  if (err instanceof ApiClientError) {
+    if (err.status >= 400 && err.status < 500) return false;
+    if (
+      err.status === 0 ||
+      err.code === 'OFFLINE' ||
+      err.code === 'OFFLINE_BLOCKED' ||
+      err.code === 'NETWORK_ERROR' ||
+      err.code === 'TIMEOUT'
+    ) {
+      return true;
+    }
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  return err instanceof TypeError;
+}
+
+function isTransientServerFailure(err: unknown): boolean {
+  return err instanceof ApiClientError && err.status >= 500 && err.status < 600;
+}
+
+export type SessionUnavailableKind = 'offline' | 'server_error' | null;
+
 export interface AuthContextValue {
   session: BrowserSession | null;
   user: AuthUser | null;
   isLoading: boolean;
+  isSessionOffline: boolean;
+  sessionUnavailableKind: SessionUnavailableKind;
+  isRetryingSession: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
   isSuperAdmin: boolean;
@@ -56,6 +86,7 @@ export interface AuthContextValue {
   login: (input: LoginInput) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<BrowserSession | null>;
+  retrySessionRestore: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
 }
 
@@ -106,6 +137,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [session, setSession] = useState<BrowserSession | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionUnavailableKind, setSessionUnavailableKind] = useState<SessionUnavailableKind>(null);
+  const [isRetryingSession, setIsRetryingSession] = useState(false);
+  const isSessionOffline = sessionUnavailableKind !== null;
   const sessionRef = useRef<BrowserSession | null>(null);
   const refreshFlightRef = useRef<Promise<BrowserSession | null> | null>(null);
   const generation = useRef(0);
@@ -116,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const previous = sessionRef.current;
       sessionRef.current = next;
       setSession(next);
+      setSessionUnavailableKind(null);
       try {
         if (next) window.sessionStorage.setItem(EXPIRY_HINT_KEY, String(next.expires_at));
         else window.sessionStorage.removeItem(EXPIRY_HINT_KEY);
@@ -127,8 +162,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         previous?.user.id !== next.user.id ||
         previous?.user.role !== next.user.role ||
         previous?.user.region_id !== next.user.region_id
-      )
+      ) {
         queryClient.clear();
+        if (!next || (previous && previous.user.id !== next.user.id)) {
+          clearAllFormDrafts();
+        }
+      }
     },
     [queryClient],
   );
@@ -154,12 +193,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         commitSession(updated);
         return updated;
       } catch (err) {
-        if (
-          generation.current === currentGeneration &&
-          ((err instanceof ApiClientError && [400, 401, 403].includes(err.status)) ||
-            (sessionRef.current && isSessionExpired(sessionRef.current)))
-        )
-          commitSession(null);
+        if (generation.current === currentGeneration) {
+          if (isOfflineOrNetworkFailure(err)) {
+            setSessionUnavailableKind('offline');
+          } else if (isTransientServerFailure(err)) {
+            setSessionUnavailableKind('server_error');
+          } else if (
+            (err instanceof ApiClientError && [400, 401, 403].includes(err.status)) ||
+            (sessionRef.current && isSessionExpired(sessionRef.current))
+          ) {
+            setSessionUnavailableKind(null);
+            commitSession(null);
+          }
+        }
         return null;
       }
     }).finally(() => {
@@ -179,6 +225,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     channelRef.current?.postMessage('logout');
   }, [commitSession]);
 
+  const runSessionRestore = useCallback(async () => {
+    let expiry = 0;
+    try {
+      expiry = Number(window.sessionStorage.getItem(EXPIRY_HINT_KEY));
+    } catch {
+      /* Fall back to cookie refresh. */
+    }
+    if (Number.isSafeInteger(expiry) && expiry > nowEpochSeconds() + REFRESH_LEEWAY_SECONDS) {
+      const version = generation.current;
+      try {
+        const raw = await apiClient.get<AuthUser | RawV2User>('/auth/me', { skipAuth: true });
+        const user = AuthUserSchema.parse(normalizeUserIdentity(raw));
+        if (generation.current === version) {
+          commitSession({ user, expires_at: expiry });
+        }
+        return;
+      } catch (error) {
+        if (isOfflineOrNetworkFailure(error)) {
+          if (generation.current === version) setSessionUnavailableKind('offline');
+          return;
+        }
+        if (isTransientServerFailure(error)) {
+          if (generation.current === version) setSessionUnavailableKind('server_error');
+          return;
+        }
+        if (!(error instanceof ApiClientError && error.status === 401)) return;
+      }
+      if (generation.current !== version) return;
+    }
+    await refreshSession();
+  }, [commitSession, refreshSession]);
+
+  const retrySessionRestore = useCallback(async () => {
+    setIsRetryingSession(true);
+    try {
+      await runSessionRestore();
+    } finally {
+      setIsRetryingSession(false);
+    }
+  }, [runSessionRestore]);
+
   useEffect(() => {
     configureApiClient({
       getAccessToken: () => null,
@@ -191,35 +278,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       /* Storage may be disabled. */
     }
     let active = true;
-    const restore = async () => {
-      let expiry = 0;
-      try {
-        expiry = Number(window.sessionStorage.getItem(EXPIRY_HINT_KEY));
-      } catch {
-        /* Fall back to cookie refresh. */
-      }
-      if (Number.isSafeInteger(expiry) && expiry > nowEpochSeconds() + REFRESH_LEEWAY_SECONDS) {
-        const version = generation.current;
-        try {
-          const raw = await apiClient.get<AuthUser | RawV2User>('/auth/me', { skipAuth: true });
-          const user = AuthUserSchema.parse(normalizeUserIdentity(raw));
-          if (active && generation.current === version)
-            commitSession({ user, expires_at: expiry });
-          return;
-        } catch (error) {
-          if (!(error instanceof ApiClientError && error.status === 401)) return;
-        }
-        if (!active || generation.current !== version) return;
-      }
-      await refreshSession();
-    };
-    void restore().finally(() => {
+    void runSessionRestore().finally(() => {
       if (active) setIsLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [refreshSession, commitSession]);
+  }, [refreshSession, runSessionRestore]);
+
+  // Automatically recover an offline cold-start session as soon as connectivity returns.
+  useEffect(() => {
+    if (!isSessionOffline || session) return;
+    const handleOnline = () => {
+      void retrySessionRestore();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [isSessionOffline, session, retrySessionRestore]);
 
   useEffect(() => {
     if (!session) return;
@@ -233,15 +308,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session, refreshSession]);
 
   useEffect(() => {
-    const channel =
-      typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('hris-auth') : null;
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel =
+        typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('hris-auth') : null;
+    } catch {
+      channel = null;
+    }
     channelRef.current = channel;
     if (channel)
       channel.onmessage = (event) => {
         // Notifications contain no credentials or profile data. Identity always comes from the API.
         generation.current++;
-        commitSession(null);
-        if (event.data === 'login') void refreshSession();
+        refreshFlightRef.current = null;
+        if (event.data === 'login') {
+          // Do not wipe current session/drafts before verifying the new cookie session;
+          // commitSession will automatically clear caches only if user/role/region changed.
+          void refreshSession();
+        } else {
+          commitSession(null);
+        }
       };
     const onVisible = () => {
       if (
@@ -310,6 +396,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       user,
       isLoading,
+      isSessionOffline,
+      sessionUnavailableKind,
+      isRetryingSession,
       isAuthenticated: Boolean(!isLoading && session && user && !isSessionExpired(session)),
       isAdmin: Boolean(
         !isLoading && session && user && !isSessionExpired(session) && isAdminRole(user.role),
@@ -327,9 +416,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       refreshSession,
+      retrySessionRestore,
       refreshUser,
     }),
-    [session, user, isLoading, hasRole, login, logout, refreshSession, refreshUser],
+    [
+      session,
+      user,
+      isLoading,
+      isSessionOffline,
+      sessionUnavailableKind,
+      isRetryingSession,
+      hasRole,
+      login,
+      logout,
+      refreshSession,
+      retrySessionRestore,
+      refreshUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -343,8 +446,57 @@ export function useAuth(): AuthContextValue {
   return ctx;
 }
 
+export function OfflineSessionGate() {
+  const { retrySessionRestore, isRetryingSession, sessionUnavailableKind } = useAuth();
+  const isServerError = sessionUnavailableKind === 'server_error';
+  return (
+    <main className="min-h-[100dvh] bg-surface flex items-center justify-center p-6">
+      <div
+        role="alert"
+        data-testid="auth-offline-gate"
+        className="w-full max-w-md rounded-md border border-border bg-surface-card p-6 text-center shadow-sm flex flex-col items-center gap-3"
+      >
+        <span className="font-label text-label-sm uppercase tracking-wider text-accent">
+          Yudha Nusantara HRIS
+        </span>
+        <div className="w-12 h-12 rounded-md bg-warning-bg border border-warning/30 text-on-warning-bg flex items-center justify-center">
+          <WifiOff className="w-6 h-6" aria-hidden="true" />
+        </div>
+        <h1 className="font-title text-title-lg text-on-surface-card">
+          {isServerError ? 'Layanan Server Sementara Terganggu' : 'Perangkat Sedang Offline'}
+        </h1>
+        <p className="font-body text-body-sm text-outline">
+          {isServerError
+            ? 'Server HRIS sedang sibuk atau belum merespons. Sesi dan halaman Anda tetap terjaga — silakan coba sambungkan ulang beberapa saat lagi.'
+            : 'Sesi akun belum dapat diverifikasi karena tidak ada koneksi internet. Halaman Anda tetap terjaga dan akan tersambung otomatis begitu jaringan kembali aktif.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            disabled={isRetryingSession}
+            onClick={() => void retrySessionRestore()}
+            className="inline-flex items-center gap-1.5 rounded px-4 py-2 bg-primary text-on-primary font-label text-label-md hover:opacity-95 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isRetryingSession ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{isRetryingSession ? 'Menyambungkan...' : 'Coba Sambungkan Ulang'}</span>
+          </button>
+          <Link
+            to="/login"
+            className="inline-flex items-center rounded px-4 py-2 border border-border bg-surface-card text-on-surface font-label text-label-md hover:bg-surface-muted"
+          >
+            Halaman Login
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, isSessionOffline } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -356,6 +508,10 @@ export function RequireAuth({ children }: { children: ReactNode }) {
         </div>
       </div>
     );
+  }
+
+  if (!isAuthenticated && isSessionOffline) {
+    return <OfflineSessionGate />;
   }
 
   if (!isAuthenticated) {

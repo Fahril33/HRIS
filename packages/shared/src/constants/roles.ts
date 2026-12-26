@@ -10,7 +10,7 @@ export type AdminRole = (typeof ADMIN_ROLES)[number];
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
-  branch_admin: 'Admin Wilayah',
+  branch_admin: 'Admin HRD',
   employee: 'Karyawan',
 };
 

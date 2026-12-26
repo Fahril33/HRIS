@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import type { StorageBucket } from '@hris/shared';
-import { apiClient } from '@/core/connection/apiClient';
 
 interface SignedUrlResponse {
   signed_url: string;
@@ -8,22 +7,20 @@ interface SignedUrlResponse {
 }
 
 export function useSignedStorageUrl(bucket: StorageBucket, path: string | null | undefined, enabled = true) {
-  const isDirectUrl = Boolean(path && (/^https?:\/\//i.test(path) || path.startsWith('/')));
+  const isDirectUrl = Boolean(path && (/^https?:\/\/|^data:image\/|^\//i.test(path)));
 
   return useQuery({
     queryKey: ['storage-signed-url', bucket, path],
-    queryFn: async () => {
+    queryFn: async (): Promise<SignedUrlResponse | null> => {
       if (isDirectUrl && path) {
         return { signed_url: path, expires_in: 0 };
       }
-      return apiClient.post<SignedUrlResponse>('/storage/signed-url', {
-        bucket,
-        path,
-      });
+      // Backend returns presigned URLs directly on attendance/report payloads and does not expose /storage/signed-url.
+      return null;
     },
-    enabled: Boolean(enabled && path),
+    enabled: Boolean(enabled && path && isDirectUrl),
     staleTime: 4 * 60 * 1000,
-    retry: 1,
+    retry: false,
   });
 }
 

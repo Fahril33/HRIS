@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Settings2, UserCheck, XCircle } from 'lucide-react';
-import { Badge, Button, Card, CardContent, Input, Modal, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { useRegionFilter } from '@/core/region/RegionFilterContext';
 
 interface RegistrationWindow {
   is_open: boolean;
@@ -25,6 +26,7 @@ interface PendingEmployee {
 export function RegistrationVerifyTabPanel() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { regionId } = useRegionFilter();
 
   const { data: regWindow } = useQuery({
     queryKey: ['settings', 'registration'],
@@ -63,11 +65,22 @@ export function RegistrationVerifyTabPanel() {
     },
   });
 
-  const { data: pendingRes, isLoading } = useQuery({
-    queryKey: ['employees', 'pending-approval-list'],
+  const {
+    data: pendingRes,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ['employees', 'pending-approval-list', regionId],
     queryFn: () =>
       apiClient.getPaginated<PendingEmployee[]>('/employees', {
-        query: { account_status: 'PENDING_APPROVAL', limit: 50 },
+        query: {
+          satker_id: regionId ?? undefined,
+          account_status: 'PENDING_APPROVAL',
+          limit: 50,
+        },
       }),
   });
   const pendingList = pendingRes?.data ?? [];
@@ -128,6 +141,12 @@ export function RegistrationVerifyTabPanel() {
               </Button>
             </div>
           </div>
+
+          {isOpen && !requireApproval && (
+            <div className="rounded border border-warning/35 bg-warning-bg px-3 py-2 text-body-sm text-on-warning-bg">
+              <strong>Peringatan Keamanan:</strong> Menonaktifkan Wajib Verifikasi HRD membuat setiap pendaftar publik dari halaman <code className="font-mono">/register</code> langsung aktif dan bisa login tanpa tinjauan HRD.
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -145,6 +164,13 @@ export function RegistrationVerifyTabPanel() {
 
           {isLoading ? (
             <div className="h-24 rounded bg-surface-muted animate-pulse" />
+          ) : isError ? (
+            <QueryErrorState
+              title="Gagal memuat antrean verifikasi"
+              message={error instanceof ApiClientError ? error.message : 'Terjadi kesalahan saat mengambil daftar pendaftar.'}
+              onRetry={() => void refetch()}
+              isRetrying={isFetching}
+            />
           ) : pendingList.length === 0 ? (
             <p className="font-body text-body-sm text-outline py-6 text-center">
               Tidak ada pendaftar yang menunggu verifikasi.
@@ -226,7 +252,7 @@ export function RegistrationVerifyTabPanel() {
         <p className="font-body text-body-sm text-on-surface-muted">
           {verifyTarget?.action === 'APPROVE'
             ? `Akun ${verifyTarget.emp.full_name} (${verifyTarget.emp.nik ?? verifyTarget.emp.email}) akan diaktifkan dan dapat langsung melakukan login serta absensi.`
-            : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak.`}
+            : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak secara permanen. Jika diperlukan di kemudian hari, karyawan perlu didaftarkan ulang oleh HRD.`}
         </p>
       </Modal>
     </div>

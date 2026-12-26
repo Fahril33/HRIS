@@ -11,7 +11,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type { Payslip } from '@hris/shared';
-import { Badge, Button, Card, CardContent, EmptyState, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, EmptyState, QueryErrorState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { downloadBlob } from '@/features/admin-ops/format';
@@ -28,7 +28,14 @@ export function PayslipLoansPage() {
   });
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
-  const { data: slips = [], isLoading } = useQuery({
+  const {
+    data: slips = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ['payslips', 'mobile', period.year, period.month],
     queryFn: () =>
       apiClient.get<Payslip[]>('/payslips', {
@@ -84,8 +91,12 @@ export function PayslipLoansPage() {
             type="button"
             data-testid="mobile-slip-next"
             aria-label="Bulan berikutnya"
+            disabled={
+              period.year > new Date().getFullYear() ||
+              (period.year === new Date().getFullYear() && period.month >= new Date().getMonth() + 1)
+            }
             onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, 1))}
-            className="p-1 rounded-full hover:bg-white/10 transition-colors"
+            className="p-1 rounded-full hover:bg-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
@@ -97,6 +108,19 @@ export function PayslipLoansPage() {
           <div className="h-32 rounded-md border border-border bg-surface-card animate-pulse" />
           <div className="h-44 rounded-md border border-border bg-surface-card animate-pulse" />
         </div>
+      ) : isError ? (
+        <Card>
+          <QueryErrorState
+            title="Gagal memuat slip gaji"
+            message={
+              error instanceof ApiClientError
+                ? error.message
+                : 'Terjadi gangguan saat mengambil data slip gaji Anda.'
+            }
+            onRetry={() => void refetch()}
+            isRetrying={isFetching}
+          />
+        </Card>
       ) : !slip ? (
         <Card>
           <EmptyState

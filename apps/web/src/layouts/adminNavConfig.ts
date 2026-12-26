@@ -1,7 +1,9 @@
 import {
+  Award,
   Banknote,
   Briefcase,
   CalendarDays,
+  ClipboardList,
   Inbox,
   LayoutDashboard,
   MapPinned,
@@ -43,6 +45,8 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { to: '/admin/wilayah', label: 'Satker & Geofencing', shortLabel: 'Satker', group: 'utama', icon: MapPinned },
   { to: '/admin/karyawan', label: 'Karyawan & Shift', shortLabel: 'Karyawan & Shift', group: 'operasional', icon: Users },
   { to: '/admin/rekap', label: 'Rekap Absensi', shortLabel: 'Rekap Absensi', group: 'operasional', icon: CalendarDays },
+  { to: '/admin/laporan', label: 'Laporan Harian', shortLabel: 'Laporan Harian', group: 'operasional', icon: ClipboardList },
+  { to: '/admin/leaderboard', label: 'Leaderboard Kepatuhan', shortLabel: 'Leaderboard', group: 'operasional', icon: Award },
   {
     to: '/admin/ess',
     label: 'Persetujuan ESS',
@@ -79,8 +83,5 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     shortLabel: 'Audit Log',
     group: 'sistem',
     icon: ShieldAlert,
-    roles: ['super_admin'],
-    disabled: true,
-    disabledReason: 'Belum tersedia di API',
   },
 ];

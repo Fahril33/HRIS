@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Check, Download, ExternalLink, FileText, Paperclip, RotateCcw, X } from 'lucide-react';
@@ -17,6 +17,7 @@ import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { cn } from '@/lib/cn';
+import { toSafeExternalUrl } from '@/lib/safeUrl';
 import {
   Badge,
   Button,
@@ -60,6 +61,10 @@ export function EssApprovalsPage() {
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  useEffect(() => {
+    setPage(1);
+  }, [regionId]);
 
   // Attachment preview modal
   const [previewReq, setPreviewReq] = useState<LeaveRequestItem | null>(null);
@@ -574,9 +579,12 @@ export function EssApprovalsPage() {
                 <Input
                   type="date"
                   aria-label="Tanggal mulai"
+                  max={dateTo || undefined}
                   value={dateFrom}
                   onChange={(e) => {
-                    setDateFrom(e.target.value);
+                    const next = e.target.value;
+                    setDateFrom(next);
+                    if (dateTo && next && next > dateTo) setDateTo(next);
                     setPage(1);
                   }}
                   wrapperClassName="w-40"
@@ -584,9 +592,12 @@ export function EssApprovalsPage() {
                 <Input
                   type="date"
                   aria-label="Tanggal akhir"
+                  min={dateFrom || undefined}
                   value={dateTo}
                   onChange={(e) => {
-                    setDateTo(e.target.value);
+                    const next = e.target.value;
+                    setDateTo(next);
+                    if (dateFrom && next && next < dateFrom) setDateFrom(next);
                     setPage(1);
                   }}
                   wrapperClassName="w-40"
@@ -615,6 +626,10 @@ export function EssApprovalsPage() {
               columns={columns}
               data={rows}
               isLoading={listQuery.isLoading}
+              isError={listQuery.isError}
+              errorTitle="Gagal memuat pengajuan ESS"
+              errorMessage={getErrorMessage(listQuery.error, 'Terjadi kesalahan saat memuat daftar pengajuan cuti/sakit.')}
+              onRetry={() => void listQuery.refetch()}
               pagination={pagination}
               onPageChange={setPage}
               getRowId={(r) => r.id}
@@ -636,9 +651,9 @@ export function EssApprovalsPage() {
         size="lg"
         footer={
           <>
-            {previewReq?.attachment_url && (
+            {toSafeExternalUrl(previewReq?.attachment_url) && (
               <a
-                href={previewReq.attachment_url}
+                href={toSafeExternalUrl(previewReq?.attachment_url) ?? '#'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-border bg-surface-card font-label text-label-md text-on-surface hover:bg-surface-muted"
@@ -653,8 +668,8 @@ export function EssApprovalsPage() {
           </>
         }
       >
-        {previewReq?.attachment_url &&
-          (isPdfAttachment(previewReq.attachment_url) ? (
+        {toSafeExternalUrl(previewReq?.attachment_url) &&
+          (isPdfAttachment(previewReq!.attachment_url!) ? (
             <div className="min-h-[240px] flex flex-col items-center justify-center gap-3 text-center">
               <FileText className="w-10 h-10 text-accent" aria-hidden="true" />
               <p className="font-body text-body-md text-on-surface">
@@ -663,8 +678,8 @@ export function EssApprovalsPage() {
             </div>
           ) : (
             <img
-              src={previewReq.attachment_url}
-              alt={`Lampiran ${previewReq.employee_name}`}
+              src={toSafeExternalUrl(previewReq!.attachment_url!) ?? undefined}
+              alt={`Lampiran ${previewReq!.employee_name}`}
               className="w-full rounded border border-border object-contain max-h-[65vh]"
             />
           ))}
@@ -716,7 +731,7 @@ export function EssApprovalsPage() {
         }
       >
         {reviewReq && (
-          <form id="ess-review-form" onSubmit={handleReviewSubmit} className="flex flex-col gap-4">
+          <form id="ess-review-form" noValidate onSubmit={handleReviewSubmit} className="flex flex-col gap-4">
             <div className="p-3.5 rounded-md bg-surface-muted border border-border flex flex-col gap-1.5 text-body-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-outline">Kategori</span>
@@ -805,7 +820,7 @@ export function EssApprovalsPage() {
           </>
         }
       >
-        <form id="ess-revoke-form" onSubmit={handleRevokeSubmit} className="flex flex-col gap-4">
+        <form id="ess-revoke-form" noValidate onSubmit={handleRevokeSubmit} className="flex flex-col gap-4">
           <p className="font-body text-body-sm text-on-surface-muted">
             Mencabut pengajuan yang sudah disetujui akan mengubah status menjadi Dibatalkan, menghapus nomor surat cuti, dan menghapus baris absensi otomatis terkait pada tanggal tersebut secara atomik.
           </p>

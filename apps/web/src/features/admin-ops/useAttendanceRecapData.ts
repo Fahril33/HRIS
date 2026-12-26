@@ -1,3 +1,4 @@
+import { fetchAllPages } from './pagination';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { APP_CONSTANTS, type AttendanceStatus, type Region } from '@hris/shared';
@@ -24,39 +25,12 @@ export async function fetchAllAttendances(
   regionsMap?: Map<string, Region>,
   employeesMap?: Map<string, EmployeeWithRelations>,
 ): Promise<NormalizedAttendance[]> {
-  const first = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-    query: { ...query, page: 1, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
-  });
-  const combined = first.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap));
-  const totalPages = first.meta?.total_pages ?? 1;
-
-  for (let p = 2; p <= totalPages && p <= 20; p++) {
-    const next = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-      query: { ...query, page: p, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
-    });
-    combined.push(
-      ...next.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap)),
-    );
-  }
-  return combined;
+  const rows = await fetchAllPages<BackendAttendanceDTO>('/attendances', query);
+  return rows.map(row => normalizeAttendanceRecord(row, regionsMap, employeesMap));
 }
 
-export async function fetchAllEmployees(
-  query: Record<string, string | undefined>,
-): Promise<EmployeeWithRelations[]> {
-  const first = await apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-    query: { ...query, page: 1, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
-  });
-  const combined = [...first.data];
-  const totalPages = first.meta?.total_pages ?? 1;
-
-  for (let p = 2; p <= totalPages && p <= 10; p++) {
-    const next = await apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
-      query: { ...query, page: p, limit: APP_CONSTANTS.MAX_PAGE_SIZE },
-    });
-    combined.push(...next.data);
-  }
-  return combined;
+export async function fetchAllEmployees(query: Record<string, string | undefined>): Promise<EmployeeWithRelations[]> {
+  return fetchAllPages<EmployeeWithRelations>('/employees', query);
 }
 
 interface UseAttendanceRecapParams {
@@ -97,12 +71,17 @@ export function useAttendanceRecapData({
     return allSites.filter((s) => s.id === regionId);
   }, [sitesRes?.data, regionId]);
 
-  const { data: rawEmployees = [], isLoading: isLoadingEmployees } = useQuery({
+  const {
+    data: rawEmployees = [],
+    isLoading: isLoadingEmployees,
+    isFetching: fetchingEmployees,
+    isError: employeesError,
+    refetch: refetchEmployees,
+  } = useQuery({
     queryKey: ['employees', 'recap-all', regionId, siteFilter],
     queryFn: () =>
       fetchAllEmployees({
-        satker_id: siteFilter || regionId || undefined,
-        account_status: 'ACTIVE',
+        satker_id: regionId || siteFilter || undefined,
         role: 'EMPLOYEE',
       }),
     staleTime: 60_000,
@@ -119,7 +98,13 @@ export function useAttendanceRecapData({
     return map;
   }, [employees]);
 
-  const { data: dailyRes, isLoading: isLoadingDaily } = useQuery({
+  const {
+    data: dailyRes,
+    isLoading: isLoadingDaily,
+    isError: isErrorDaily,
+    error: dailyError,
+    refetch: refetchDaily,
+  } = useQuery({
     queryKey: [
       'attendances',
       'daily-recap',
@@ -133,7 +118,7 @@ export function useAttendanceRecapData({
     queryFn: () =>
       apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
         query: {
-          satker_id: siteFilter || regionId || undefined,
+          satker_id: regionId || siteFilter || undefined,
           status: toBackendAttendanceStatus(statusFilter),
           start_date: dateFrom || undefined,
           end_date: dateTo || undefined,
@@ -152,21 +137,25 @@ export function useAttendanceRecapData({
     [dailyRes?.data, regionsMap, employeesMap],
   );
 
-  const { data: rawMonthlyAttendances = [], isLoading: isLoadingMonthly } = useQuery({
+  const {
+    data: rawMonthlyAttendances = [],
+    isLoading: isLoadingMonthly,
+    isFetching: fetchingMonthly,
+    isError: monthlyError,
+    refetch: refetchMonthlyAttendances,
+  } = useQuery({
     queryKey: [
       'attendances',
       'monthly-matrix',
       regionId,
       siteFilter,
-      statusFilter,
       monthRange.dateFrom,
       monthRange.dateTo,
     ],
     queryFn: () =>
       fetchAllAttendances(
         {
-          satker_id: siteFilter || regionId || undefined,
-          status: toBackendAttendanceStatus(statusFilter),
+          satker_id: regionId || siteFilter || undefined,
           start_date: monthRange.dateFrom,
           end_date: monthRange.dateTo,
         },
@@ -202,7 +191,8 @@ export function useAttendanceRecapData({
       attByEmp.set(row.employee_id, list);
     }
 
-    return employees.map((emp) => {
+    return employees.filter(emp => !statusFilter ||
+      (attByEmp.get(emp.id) ?? []).some(row => row.status === statusFilter)).map((emp) => {
       const rows = attByEmp.get(emp.id) ?? [];
       const byDay: Record<number, AttendanceWithRelations> = {};
       let present = 0;
@@ -258,9 +248,11 @@ export function useAttendanceRecapData({
         byDay,
       };
     });
-  }, [employees, monthlyAttendances]);
+  }, [employees, monthlyAttendances, statusFilter]);
 
   return {
+    monthlyExportError: employeesError || monthlyError,
+    monthlyExportReady: !isLoadingEmployees && !isLoadingMonthly && !fetchingEmployees && !fetchingMonthly && !employeesError && !monthlyError,
     sites,
     employees,
     employeesMap,
@@ -268,7 +260,14 @@ export function useAttendanceRecapData({
     dailyRows,
     dailyMeta: dailyRes?.meta,
     isLoadingDaily,
+    isErrorDaily,
+    dailyError,
+    refetchDaily,
     isLoadingMonthly,
+    refetchMonthly: () => {
+      void refetchEmployees();
+      void refetchMonthlyAttendances();
+    },
     matrixRows,
   };
 }

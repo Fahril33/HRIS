@@ -29,10 +29,10 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS
     await expect(page.getByTestId('admin-dashboard-export-excel-btn')).toBeVisible();
     await expect(page.getByTestId('admin-dashboard-export-pdf-btn')).toBeVisible();
 
-    // Verify Super Admin sidebar counts (7 active links, 2 disabled: Rekrutmen + Audit Log)
+    // Verify Super Admin sidebar counts (10 active links, 1 disabled: Rekrutmen)
     const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
-    await expect(nav.getByRole('link')).toHaveCount(7);
-    await expect(nav.locator('[aria-disabled=true]')).toHaveCount(2);
+    await expect(nav.getByRole('link')).toHaveCount(10);
+    await expect(nav.locator('[aria-disabled=true]')).toHaveCount(1);
 
     // Verify minimized sidebar profile popover retains readable width (>= 200px)
     await page.getByRole('button', { name: 'Perkecil sidebar' }).click();
@@ -93,11 +93,17 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS
     await page.goto('/admin/rekrutmen');
     await expect(page.getByRole('heading', { name: 'Rekrutmen (Dinonaktifkan)' })).toBeVisible();
 
+    await page.goto('/admin/laporan');
+    await expect(page).toHaveURL(/\/admin\/laporan/);
+
+    await page.goto('/admin/leaderboard');
+    await expect(page).toHaveURL(/\/admin\/leaderboard/);
+
     await page.goto('/admin/audit');
     await expect(page).toHaveURL(/\/admin\/audit/);
 
     await page.goto('/m/absen');
-    await expect(page).toHaveURL(/\/admin\/dashboard/);
+    await expect(page).toHaveURL(/\/m\/absen/);
 
     expect(api500s).toEqual([]);
   });

@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertTriangle,
+  Eye,
+  EyeOff,
   KeyRound,
   Pencil,
   Plus,
@@ -34,7 +37,30 @@ export function EmployeesShiftsPage() {
   const { user: currentUser } = useAuth();
   const { regionId, regions, activeTimezone } = useRegionFilter();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('employees');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab');
+  const initialTab: ActiveTab =
+    urlTab === 'shifts' || urlTab === 'verification' ? urlTab : 'employees';
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(initialTab);
+
+  useEffect(() => {
+    if (urlTab === 'employees' || urlTab === 'shifts' || urlTab === 'verification') {
+      setActiveTabState(urlTab);
+    }
+  }, [urlTab]);
+
+  const setActiveTab = (next: ActiveTab) => {
+    setActiveTabState(next);
+    setSearchParams(
+      (prev) => {
+        const updated = new URLSearchParams(prev);
+        if (next === 'employees') updated.delete('tab');
+        else updated.set('tab', next);
+        return updated;
+      },
+      { replace: true },
+    );
+  };
 
   // Employee Directory filters + server pagination
   const [page, setPage] = useState(1);
@@ -52,13 +78,14 @@ export function EmployeesShiftsPage() {
   const [deactivateTarget, setDeactivateTarget] = useState<EmployeeWithRelations | null>(null);
   const [resetPwdTarget, setResetPwdTarget] = useState<EmployeeWithRelations | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [showResetPwd, setShowResetPwd] = useState(false);
 
   // Satkers dropdown
   const { data: sitesRes } = useQuery({
     queryKey: ['satkers', 'employees-filter', regionId],
     queryFn: () =>
       apiClient.getPaginated<WorkLocationWithRegion[]>('/satkers', {
-        query: { satker_id: regionId ?? undefined, limit: 200 },
+        query: { limit: 100 },
       }),
     staleTime: 60_000,
   });
@@ -76,8 +103,20 @@ export function EmployeesShiftsPage() {
   });
   const pendingApprovalCount = pendingCountRes?.meta?.total ?? pendingCountRes?.data?.length ?? 0;
 
+  // Reset local site filter & page when global Satker filter changes
+  useEffect(() => {
+    setSiteFilter('');
+    setPage(1);
+  }, [regionId]);
+
   // Paginated Employees query (aligned with BE GET /employees)
-  const { data: employeesRes, isLoading: isLoadingEmployees } = useQuery({
+  const {
+    data: employeesRes,
+    isLoading: isLoadingEmployees,
+    isError: isErrorEmployees,
+    error: employeesError,
+    refetch: refetchEmployees,
+  } = useQuery({
     queryKey: [
       'employees',
       'directory',
@@ -91,7 +130,7 @@ export function EmployeesShiftsPage() {
     queryFn: () =>
       apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
         query: {
-          satker_id: siteFilter || regionId || undefined,
+          satker_id: regionId || siteFilter || undefined,
           account_status: statusFilter === 'all' ? undefined : statusFilter,
           role: roleFilter === 'all' ? undefined : roleFilter,
           search: search.trim() || undefined,
@@ -133,11 +172,19 @@ export function EmployeesShiftsPage() {
   });
 
   const resetPasswordMutation = useMutation({
-    mutationFn: ({ id, password }: { id: string; password: string }) => {
+    mutationFn: ({ target, password }: { target: EmployeeWithRelations; password: string }) => {
       const check = AdminResetPasswordSchema.parse({ new_password: password });
-      return apiClient.put(`/employees/${id}`, { password: check.new_password }, {
-        criticalOperation: 'mutation',
-      });
+      // Include existing nik/employee_code/phone to avoid wiping them on partial PUT /employees/{id}.
+      return apiClient.put(
+        `/employees/${target.id}`,
+        {
+          nik: target.nik ?? undefined,
+          employee_code: target.employee_code ?? undefined,
+          phone: target.phone ?? undefined,
+          password: check.new_password,
+        },
+        { criticalOperation: 'mutation' },
+      );
     },
     onSuccess: () => {
       toast.success('Password karyawan berhasil direset');
@@ -277,29 +324,32 @@ export function EmployeesShiftsPage() {
                 variant="ghost"
                 size="sm"
                 title="Edit karyawan"
+                aria-label={`Edit karyawan ${emp.full_name}`}
                 onClick={() => {
                   setEditingEmployee(emp);
                   setEmpModalOpen(true);
                 }}
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 title="Reset password"
+                aria-label={`Reset password ${emp.full_name}`}
                 onClick={() => {
                   setResetPwdTarget(emp);
                   setNewPassword('');
                 }}
               >
-                <KeyRound className="w-3.5 h-3.5 text-accent" />
+                <KeyRound className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
               </Button>
               {isActiveAccount && !isSelf && (
                 <Button
                   variant="ghost"
                   size="sm"
                   title="Nonaktifkan karyawan"
+                  aria-label={`Nonaktifkan karyawan ${emp.full_name}`}
                   className="text-error hover:bg-error-bg"
                   onClick={() => setDeactivateTarget(emp)}
                 >
@@ -467,6 +517,14 @@ export function EmployeesShiftsPage() {
               columns={columns}
               data={employees}
               isLoading={isLoadingEmployees}
+              isError={isErrorEmployees}
+              errorTitle="Gagal memuat daftar karyawan"
+              errorMessage={
+                employeesError instanceof ApiClientError
+                  ? employeesError.message
+                  : 'Terjadi gangguan saat memuat direktori karyawan.'
+              }
+              onRetry={() => void refetchEmployees()}
               pagination={paginationMeta}
               onPageChange={setPage}
               getRowId={(row) => row.id}
@@ -554,32 +612,57 @@ export function EmployeesShiftsPage() {
               Batal
             </Button>
             <Button
+              type="submit"
+              form="admin-reset-password-form"
               variant="primary"
               loading={resetPasswordMutation.isPending}
-              onClick={() => {
-                if (!resetPwdTarget) return;
-                const check = AdminResetPasswordSchema.safeParse({ new_password: newPassword });
-                if (!check.success) {
-                  toast.error('Password tidak valid', check.error.issues[0]?.message ?? 'Minimal 8 karakter');
-                  return;
-                }
-                resetPasswordMutation.mutate({ id: resetPwdTarget.id, password: newPassword });
-              }}
             >
               Simpan Password Baru
             </Button>
           </>
         }
       >
-        <Input
-          label="Password Baru"
-          type="text"
-          required
-          placeholder="Minimal 8 karakter"
-          hint="Berikan password baru ini secara langsung kepada karyawan."
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-        />
+        <form
+          id="admin-reset-password-form"
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!resetPwdTarget) return;
+            const check = AdminResetPasswordSchema.safeParse({ new_password: newPassword });
+            if (!check.success) {
+              toast.error('Password tidak valid', check.error.issues[0]?.message ?? 'Minimal 8 karakter');
+              return;
+            }
+            resetPasswordMutation.mutate({ target: resetPwdTarget, password: newPassword });
+          }}
+        >
+          <div className="rounded border border-warning/30 bg-warning-bg px-3 py-2 text-body-sm text-on-warning-bg">
+            Password aktif karyawan akan langsung diganti setelah disimpan.
+          </div>
+          <Input
+            label="Password Baru"
+            type={showResetPwd ? 'text' : 'password'}
+            autoComplete="new-password"
+            minLength={8}
+            maxLength={72}
+            required
+            placeholder="Minimal 8 karakter"
+            hint="Berikan password baru ini secara langsung kepada karyawan."
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            rightElement={
+              <button
+                type="button"
+                aria-label={showResetPwd ? 'Sembunyikan password' : 'Tampilkan password'}
+                onClick={() => setShowResetPwd((prev) => !prev)}
+                className="p-1 text-outline hover:text-on-surface rounded"
+              >
+                {showResetPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            }
+          />
+        </form>
       </Modal>
     </div>
   );

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>Sedang Offline — Yudha Nusantara HRIS</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #F4F7FB;
+      --card: #FFFFFF;
+      --border: #DCE4EE;
+      --text: #162032;
+      --muted: #5B677A;
+      --primary: #0022B8;
+      --primary-hover: #001B94;
+      --warn-bg: #FEF6E7;
+      --warn-border: #F2D29B;
+      --warn-text: #8A5400;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+    .icon-wrap {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 16px;
+      border-radius: 12px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 19px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .brand {
+      display: inline-block;
+      margin-bottom: 14px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--primary);
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #D97706;
+    }
+    .btn {
+      width: 100%;
+      appearance: none;
+      border: 0;
+      border-radius: 8px;
+      padding: 11px 16px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .hint {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="card" role="main">
+    <span class="brand">Yudha Nusantara HRIS</span>
+    <div class="icon-wrap" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="2" y1="2" x2="22" y2="22"></line>
+        <path d="M8.5 16.5a5 5 0 0 1 7 0"></path>
+        <path d="M2 8.82a15 15 0 0 1 4.17-2.65"></path>
+        <path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"></path>
+        <path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"></path>
+        <path d="M5 13a10 10 0 0 1 5.24-2.76"></path>
+        <line x1="12" y1="20" x2="12.01" y2="20"></line>
+      </svg>
+    </div>
+    <div class="status" id="net-status">
+      <span class="dot" aria-hidden="true"></span>
+      <span>Perangkat Sedang Offline</span>
+    </div>
+    <h1>Koneksi Internet Tidak Tersedia</h1>
+    <p>
+      Halaman ini membutuhkan koneksi internet untuk memuat aplikasi HRIS. Pastikan Wi-Fi atau data seluler aktif, lalu coba muat ulang.
+    </p>
+    <button type="button" class="btn" id="retry-btn">Coba Muat Ulang</button>
+    <p class="hint">Halaman akan dimuat ulang otomatis saat koneksi internet kembali tersambung.</p>
+  </main>
+  <script>
+    (function () {
+      var btn = document.getElementById('retry-btn');
+      var statusEl = document.getElementById('net-status');
+      function reloadNow() {
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyambungkan...';
+        }
+        window.location.reload();
+      }
+      if (btn) btn.addEventListener('click', reloadNow);
+      window.addEventListener('online', function () {
+        if (statusEl) statusEl.textContent = 'Koneksi tersambung, memuat ulang...';
+        reloadNow();
+      });
+    })();
+  </script>
+</body>
+</html>

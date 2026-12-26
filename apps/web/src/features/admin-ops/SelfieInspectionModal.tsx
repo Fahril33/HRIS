@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Camera, Clock, MapPin, ShieldAlert } from 'lucide-react';
-import { DEFAULT_TIMEZONE, STORAGE_BUCKETS, type Region } from '@hris/shared';
+import { DEFAULT_TIMEZONE, type Region } from '@hris/shared';
 import { Badge, Button, Modal } from '@/components/ui';
-import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import {
   formatAttendanceStatusLabel,
   formatDateShort,
@@ -10,7 +9,7 @@ import {
   formatPositionLabel,
   formatTimeOnly,
 } from './format';
-import { ATTENDANCE_STATUS_BADGE_VARIANT, type AttendanceWithRelations, type SignedUrlResponse } from './types';
+import { ATTENDANCE_STATUS_BADGE_VARIANT, type AttendanceWithRelations } from './types';
 
 export interface SelfieInspectionModalProps {
   attendance: AttendanceWithRelations | null;
@@ -53,44 +52,21 @@ export function SelfieInspectionModal({
     setPhotoState({ inUrl: null, outUrl: null, expiresIn: null, loading: true, error: null });
 
     async function loadSignedUrls() {
-      try {
-        const isDirectUrl = (val: string) => /^https?:\/\//i.test(val) || val.startsWith('/');
-        const [inRes, outRes] = await Promise.all([
-          inPath
-            ? isDirectUrl(inPath)
-              ? Promise.resolve({ signed_url: inPath, expires_in: 0 })
-              : apiClient.post<SignedUrlResponse>('/storage/signed-url', {
-                  bucket: STORAGE_BUCKETS.attendancePhotos,
-                  path: inPath,
-                })
-            : Promise.resolve(null),
-          outPath
-            ? isDirectUrl(outPath)
-              ? Promise.resolve({ signed_url: outPath, expires_in: 0 })
-              : apiClient.post<SignedUrlResponse>('/storage/signed-url', {
-                  bucket: STORAGE_BUCKETS.attendancePhotos,
-                  path: outPath,
-                })
-            : Promise.resolve(null),
-        ]);
+      const isDirectUrl = (val: string) => /^https?:\/\/|^data:image\/|^\//i.test(val);
+      const resolvedIn = inPath && isDirectUrl(inPath) ? inPath : null;
+      const resolvedOut = outPath && isDirectUrl(outPath) ? outPath : null;
+      const missingPresign = Boolean((inPath && !resolvedIn) || (outPath && !resolvedOut));
 
-        if (!cancelled) {
-          setPhotoState({
-            inUrl: inRes?.signed_url ?? null,
-            outUrl: outRes?.signed_url ?? null,
-            expiresIn: inRes?.expires_in ?? outRes?.expires_in ?? null,
-            loading: false,
-            error: null,
-          });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          const message =
-            err instanceof ApiClientError
-              ? err.message
-              : 'Gagal memuat signed URL foto selfie.';
-          setPhotoState({ inUrl: null, outUrl: null, expiresIn: null, loading: false, error: message });
-        }
+      if (!cancelled) {
+        setPhotoState({
+          inUrl: resolvedIn,
+          outUrl: resolvedOut,
+          expiresIn: null,
+          loading: false,
+          error: missingPresign
+            ? 'Foto selfie belum memiliki URL presigned dari server.'
+            : null,
+        });
       }
     }
 

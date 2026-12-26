@@ -2,7 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -45,9 +47,23 @@ const iconMap: Record<ToastType, typeof CheckCircle2> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
 
   const dismiss = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
   }, []);
 
   const push = useCallback(
@@ -55,7 +71,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setItems((prev) => [...prev.slice(-4), { ...toast, id }]);
       if (durationMs > 0) {
-        window.setTimeout(() => dismiss(id), durationMs);
+        const timerId = window.setTimeout(() => {
+          timersRef.current.delete(id);
+          dismiss(id);
+        }, durationMs);
+        timersRef.current.set(id, timerId);
       }
     },
     [dismiss],

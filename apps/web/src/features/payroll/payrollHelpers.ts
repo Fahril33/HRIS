@@ -1,3 +1,4 @@
+import { downloadBlob } from '@/features/admin-ops/format';
 import ExcelJS from 'exceljs';
 import { jsPDF } from 'jspdf';
 import autoTableImport from 'jspdf-autotable';
@@ -21,12 +22,12 @@ export async function downloadCompensationTemplateXlsx(): Promise<void> {
     { header: 'NIK', key: 'nik', width: 20 },
     { header: 'Kode Karyawan', key: 'code', width: 16 },
     { header: 'Email', key: 'email', width: 26 },
-    { header: 'Gaji Pokok (IDR)', key: 'base_salary', width: 18 },
-    { header: 'Tunjangan Tetap (IDR)', key: 'allowance', width: 22 },
-    { header: 'BPJS Kes Karyawan (IDR)', key: 'bpjs_kes_emp', width: 24 },
-    { header: 'BPJS Kes Perusahaan (IDR)', key: 'bpjs_kes_cmp', width: 26 },
-    { header: 'BPJS TK Karyawan (IDR)', key: 'bpjs_tk_emp', width: 24 },
-    { header: 'BPJS TK Perusahaan (IDR)', key: 'bpjs_tk_cmp', width: 25 },
+    { header: 'Gaji Pokok', key: 'base_salary', width: 18 },
+    { header: 'Tunjangan Tetap', key: 'allowance', width: 22 },
+    { header: 'BPJS Kes Karyawan', key: 'bpjs_kes_emp', width: 24 },
+    { header: 'BPJS Kes Perusahaan', key: 'bpjs_kes_cmp', width: 26 },
+    { header: 'BPJS TK Karyawan', key: 'bpjs_tk_emp', width: 24 },
+    { header: 'BPJS TK Perusahaan', key: 'bpjs_tk_cmp', width: 25 },
     { header: 'Berlaku Sejak (YYYY-MM-DD)', key: 'effective_from', width: 26 },
   ];
 
@@ -48,17 +49,7 @@ export async function downloadCompensationTemplateXlsx(): Promise<void> {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  const url = URL.createObjectURL(blob);
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'template-import-kompensasi.xlsx';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-  }
+  downloadBlob(blob, 'template-import-kompensasi.xlsx');
 }
 
 export function extractManualNote(detail: Record<string, unknown> | undefined): string {

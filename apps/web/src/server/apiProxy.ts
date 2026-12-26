@@ -25,9 +25,11 @@ const modules = new Set([
   'leave-requests',
   'compensations',
   'payslips',
+  'daily-reports',
+  'audit-logs',
+  'leaderboard',
   'dashboard',
   'healthz',
-  'livez',
 ]);
 
 function error(status: number, message: string, code: string) {
@@ -120,7 +122,7 @@ export async function proxyApi(request: NextRequest, path: string[]) {
   }
 
   try {
-    const upstreamOrigin = new URL(process.env.API_ORIGIN ?? 'http://localhost:8080');
+    const upstreamOrigin = new URL((process.env.API_ORIGIN ?? 'http://localhost:8080').trim());
     if (
       !['http:', 'https:'].includes(upstreamOrigin.protocol) ||
       upstreamOrigin.username ||
@@ -128,7 +130,9 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     ) {
       throw new Error('Invalid API origin');
     }
-    const url = new URL(`/api/v1/${endpoint}`, upstreamOrigin);
+    const basePath = upstreamOrigin.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+    const apiBase = `${upstreamOrigin.origin}${basePath}/api/v1`;
+    const url = new URL(`${apiBase}/${endpoint}`);
     url.search = request.nextUrl.search;
     const headers = new Headers({ Accept: 'application/json' });
     // Configure only behind an ingress that overwrites this header and blocks direct access.
@@ -165,7 +169,7 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     let upstream = await call(url, { method, headers, body });
     // Logout must revoke even when the short-lived access cookie has expired.
     if (isLogout && upstream.status === 401) {
-      const renewed = await call(new URL('/api/v1/auth/refresh', upstreamOrigin), {
+      const renewed = await call(new URL(`${apiBase}/auth/refresh`), {
         method: 'POST',
         headers: new Headers({
           ...Object.fromEntries(headers),

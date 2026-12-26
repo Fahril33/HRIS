@@ -5,6 +5,7 @@ import {
   type AttendanceStatus,
   ATTENDANCE_STATUS_LABELS,
 } from '@hris/shared';
+import { sanitizeDownloadFilename } from '@/lib/safeUrl';
 
 export function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -87,14 +88,19 @@ export function getMonthRange(year: number, month: number): { dateFrom: string; 
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {
+  const safeName = sanitizeDownloadFilename(fileName);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = fileName;
+  anchor.download = safeName;
   document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  try {
+    anchor.click();
+    window.dispatchEvent(new CustomEvent('hris-document-ready', { detail: { blob, name: safeName } }));
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
 }
 
 export function getLocalTodayIso(timeZone: string = DEFAULT_TIMEZONE): string {

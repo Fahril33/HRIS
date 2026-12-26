@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, Clock, Moon, Pencil, Plus, Power, Trash2, Users } from 'lucide-react';
 import type { Region } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, QueryErrorState, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
@@ -113,6 +113,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
   });
 
   const [weeklyModalOpen, setWeeklyModalOpen] = useState(false);
+  const [loadingWeeklyEmp, setLoadingWeeklyEmp] = useState(false);
   const [weeklyForm, setWeeklyForm] = useState<{
     employee_id: string;
     days: Record<number, string>;
@@ -121,15 +122,45 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
     days: { 1: '', 2: '', 3: '', 4: '', 5: '', 6: '', 7: '' },
   });
 
+  const handleWeeklyEmployeeChange = async (empId: string) => {
+    setWeeklyForm({
+      employee_id: empId,
+      days: { 1: '', 2: '', 3: '', 4: '', 5: '', 6: '', 7: '' },
+    });
+    if (!empId) return;
+    setLoadingWeeklyEmp(true);
+    try {
+      const data = await apiClient.get<EmployeeSchedulesData>(`/employees/${empId}/schedules`);
+      const nextDays: Record<number, string> = { 1: '', 2: '', 3: '', 4: '', 5: '', 6: '', 7: '' };
+      for (const item of data.weekly_schedules ?? []) {
+        if (item.day_of_week >= 1 && item.day_of_week <= 7) {
+          nextDays[item.day_of_week] = item.shift_id ?? '';
+        }
+      }
+      setWeeklyForm((prev) => (prev.employee_id === empId ? { ...prev, days: nextDays } : prev));
+    } catch {
+      toast.error('Gagal memuat jadwal mingguan', 'Jadwal karyawan tidak dapat dimuat otomatis.');
+    } finally {
+      setLoadingWeeklyEmp(false);
+    }
+  };
+
   const [scheduleEmployeeFilter, setScheduleEmployeeFilter] = useState('');
   const selectedScheduleEmployeeId = scheduleEmployeeFilter || employees[0]?.id || '';
 
   // Queries
-  const { data: shifts = [], isLoading: isLoadingShifts } = useQuery({
+  const {
+    data: shifts = [],
+    isLoading: isLoadingShifts,
+    isError: isErrorShifts,
+    error: shiftsError,
+    refetch: refetchShifts,
+    isFetching: fetchingShifts,
+  } = useQuery({
     queryKey: ['shifts', regionId],
     queryFn: () =>
       apiClient.get<ShiftWithRegion[]>('/shifts', {
-        query: { satker_id: regionId ?? undefined },
+        query: { satker_id: regionId ?? undefined, limit: 100 },
       }),
   });
 
@@ -202,13 +233,6 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
       void queryClient.invalidateQueries({ queryKey: ['employee-shifts'] });
     },
     onError: (err) => {
-      if (err instanceof ApiClientError && (err.status === 404 || err.status === 405)) {
-        toast.warning(
-          'Endpoint belum tersedia di API',
-          'DELETE /api/v1/shifts/{id} belum ada di backend. Gunakan "Nonaktifkan" atau hubungi BE dev.',
-        );
-        return;
-      }
       toast.error(
         'Gagal menghapus shift',
         err instanceof ApiClientError ? err.message : 'Shift masih dirujuk oleh karyawan, jadwal, atau absensi.',
@@ -406,6 +430,17 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                 <div key={idx} className="h-12 rounded bg-surface-muted animate-pulse" />
               ))}
             </div>
+          ) : isErrorShifts ? (
+            <QueryErrorState
+              title="Gagal memuat master shift"
+              message={
+                shiftsError instanceof ApiClientError
+                  ? shiftsError.message
+                  : 'Daftar shift tidak dapat dimuat dari server.'
+              }
+              onRetry={() => void refetchShifts()}
+              isRetrying={fetchingShifts}
+            />
           ) : shifts.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-outline">
               Belum ada master shift untuk wilayah ini.
@@ -745,40 +780,48 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               Batal
             </Button>
             <Button
+              type="submit"
+              form="master-shift-form"
               variant="primary"
               loading={saveShiftMutation.isPending}
-              onClick={() => {
-                if (!shiftForm.code.trim() || shiftForm.code.trim().length > 20) {
-                  toast.error('Validasi gagal', 'Kode shift wajib diisi (maksimal 20 karakter).');
-                  return;
-                }
-                if (!shiftForm.name.trim() || shiftForm.name.trim().length > 100) {
-                  toast.error('Validasi gagal', 'Nama shift wajib diisi (maksimal 100 karakter).');
-                  return;
-                }
-                const targetMinutes = Number(shiftForm.work_minutes_target);
-                if (!Number.isFinite(targetMinutes) || targetMinutes < 60 || targetMinutes > 1440) {
-                  toast.error('Validasi gagal', 'Target menit kerja harus antara 60 sampai 1440 menit.');
-                  return;
-                }
-                const tolerance = Number(shiftForm.late_tolerance_minutes || 0);
-                if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 120) {
-                  toast.error('Validasi gagal', 'Toleransi terlambat harus antara 0 sampai 120 menit.');
-                  return;
-                }
-                saveShiftMutation.mutate();
-              }}
             >
               Simpan Shift
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <form
+          id="master-shift-form"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!shiftForm.code.trim() || shiftForm.code.trim().length > 20) {
+              toast.error('Validasi gagal', 'Kode shift wajib diisi (maksimal 20 karakter).');
+              return;
+            }
+            if (!shiftForm.name.trim() || shiftForm.name.trim().length > 100) {
+              toast.error('Validasi gagal', 'Nama shift wajib diisi (maksimal 100 karakter).');
+              return;
+            }
+            const targetMinutes = Number(shiftForm.work_minutes_target);
+            if (!Number.isFinite(targetMinutes) || targetMinutes < 60 || targetMinutes > 1440) {
+              toast.error('Validasi gagal', 'Target menit kerja harus antara 60 sampai 1440 menit.');
+              return;
+            }
+            const tolerance = Number(shiftForm.late_tolerance_minutes || 0);
+            if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 120) {
+              toast.error('Validasi gagal', 'Toleransi terlambat harus antara 0 sampai 120 menit.');
+              return;
+            }
+            saveShiftMutation.mutate();
+          }}
+        >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Select
               label="Satker (Opsional / Global)"
               disabled={!isSuperAdmin}
+              hint={!isSuperAdmin ? 'HRD hanya dapat mengelola shift pada Satkernya.' : undefined}
               value={shiftForm.satker_id}
               onChange={(e) => setShiftForm((p) => ({ ...p, satker_id: e.target.value }))}
               options={[
@@ -854,6 +897,8 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             <Input
               label="Target Kerja (Menit)"
               type="number"
+              inputMode="numeric"
+              step={1}
               required
               min={60}
               max={1440}
@@ -864,6 +909,8 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             <Input
               label="Toleransi Terlambat (Menit)"
               type="number"
+              inputMode="numeric"
+              step={1}
               min={0}
               max={120}
               hint="0–120 menit"
@@ -890,7 +937,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             />
             <span>Shift aktif digunakan</span>
           </label>
-        </div>
+        </form>
       </Modal>
 
       {/* Default Shift Assignment Modal */}
@@ -905,22 +952,29 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               Batal
             </Button>
             <Button
+              type="submit"
+              form="default-shift-form"
               variant="primary"
               loading={assignDefaultMutation.isPending}
-              onClick={() => {
-                if (!defaultForm.employee_id || !defaultForm.shift_id) {
-                  toast.error('Validasi gagal', 'Pilih karyawan dan shift.');
-                  return;
-                }
-                assignDefaultMutation.mutate();
-              }}
             >
               Simpan Shift Default
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <form
+          id="default-shift-form"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!defaultForm.employee_id || !defaultForm.shift_id) {
+              toast.error('Validasi gagal', 'Pilih karyawan dan shift.');
+              return;
+            }
+            assignDefaultMutation.mutate();
+          }}
+        >
           <Select
             label="Karyawan"
             required
@@ -949,7 +1003,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               label: `${s.name} (${formatShortShiftTime(s.start_time)}–${formatShortShiftTime(s.end_time)})`,
             }))}
           />
-        </div>
+        </form>
       </Modal>
 
       {/* Daily Override / Off-Day Modal */}
@@ -964,26 +1018,36 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               Batal
             </Button>
             <Button
+              type="submit"
+              form="override-shift-form"
               variant="primary"
               loading={assignOverrideMutation.isPending}
-              onClick={() => {
-                if (!overrideForm.employee_id || !overrideForm.specific_date) {
-                  toast.error('Validasi gagal', 'Pilih karyawan dan tanggal.');
-                  return;
-                }
-                if (!overrideForm.is_off_day && !overrideForm.shift_id) {
-                  toast.error('Validasi gagal', 'Pilih shift pengganti.');
-                  return;
-                }
-                assignOverrideMutation.mutate();
-              }}
             >
               Simpan Override
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <form
+          id="override-shift-form"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!overrideForm.employee_id || !overrideForm.specific_date) {
+              toast.error('Validasi gagal', 'Pilih karyawan dan tanggal.');
+              return;
+            }
+            if (!overrideForm.is_off_day && !overrideForm.shift_id) {
+              toast.error('Validasi gagal', 'Pilih shift pengganti.');
+              return;
+            }
+            assignOverrideMutation.mutate();
+          }}
+        >
+          <p className="font-body text-body-sm text-outline rounded border border-border bg-surface px-3 py-2">
+            Menyimpan override pada tanggal yang sama akan menggantikan override sebelumnya untuk karyawan tersebut.
+          </p>
           <Select
             label="Karyawan"
             required
@@ -1036,7 +1100,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             value={overrideForm.note}
             onChange={(e) => setOverrideForm((p) => ({ ...p, note: e.target.value }))}
           />
-        </div>
+        </form>
       </Modal>
 
       {/* Bulk Shift Assignment Modal */}
@@ -1045,30 +1109,37 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         onClose={() => setBulkModalOpen(false)}
         size="md"
         title="Tetapkan Shift Massal"
-        description="Pilih shift lalu centang karyawan dalam Satker yang sama."
+        description="Pilih shift lalu centang karyawan dalam Satker yang sama. Shift default sebelumnya akan ditimpa."
         footer={
           <>
             <Button variant="secondary" onClick={() => setBulkModalOpen(false)}>
               Batal
             </Button>
             <Button
+              type="submit"
+              form="bulk-shift-form"
               variant="primary"
               disabled={bulkForm.employee_ids.length === 0}
               loading={assignBulkMutation.isPending}
-              onClick={() => {
-                if (!bulkForm.shift_id || bulkForm.employee_ids.length === 0) {
-                  toast.error('Validasi gagal', 'Pilih shift dan minimal 1 karyawan.');
-                  return;
-                }
-                assignBulkMutation.mutate();
-              }}
             >
               Tetapkan ({bulkForm.employee_ids.length} Karyawan)
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <form
+          id="bulk-shift-form"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!bulkForm.shift_id || bulkForm.employee_ids.length === 0) {
+              toast.error('Validasi gagal', 'Pilih shift dan minimal 1 karyawan.');
+              return;
+            }
+            assignBulkMutation.mutate();
+          }}
+        >
           <Select
             label="Shift Target"
             required
@@ -1144,7 +1215,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               })
             )}
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* Weekly Schedule Modal */}
@@ -1160,62 +1231,76 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               Batal
             </Button>
             <Button
+              type="submit"
+              form="weekly-schedule-form"
               variant="primary"
+              disabled={loadingWeeklyEmp}
               loading={saveWeeklyMutation.isPending}
-              onClick={() => {
-                if (!weeklyForm.employee_id) {
-                  toast.error('Validasi gagal', 'Pilih karyawan terlebih dahulu.');
-                  return;
-                }
-                saveWeeklyMutation.mutate();
-              }}
             >
               Simpan Jadwal Mingguan
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-3">
+        <form
+          id="weekly-schedule-form"
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!weeklyForm.employee_id) {
+              toast.error('Validasi gagal', 'Pilih karyawan terlebih dahulu.');
+              return;
+            }
+            saveWeeklyMutation.mutate();
+          }}
+        >
           <Select
             label="Karyawan"
             required
             value={weeklyForm.employee_id}
-            onChange={(e) => setWeeklyForm((p) => ({ ...p, employee_id: e.target.value }))}
+            onChange={(e) => void handleWeeklyEmployeeChange(e.target.value)}
             options={employees.map((e) => ({
               value: e.id,
               label: formatEmployeeOptionLabel(e),
             }))}
           />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {[1, 2, 3, 4, 5, 6, 7].map((day) => (
-              <Select
-                key={day}
-                label={DAY_LABELS[day] ?? `Hari ${day}`}
-                value={weeklyForm.days[day] ?? ''}
-                onChange={(e) =>
-                  setWeeklyForm((p) => ({
-                    ...p,
-                    days: { ...p.days, [day]: e.target.value },
-                  }))
-                }
-                options={[
-                  { value: '', label: 'OFF / Libur' },
-                  ...getShiftsForEmployee(weeklyForm.employee_id).map((s) => ({
-                    value: s.id,
-                    label: `${s.name} (${formatShortShiftTime(s.start_time)}–${formatShortShiftTime(s.end_time)})`,
-                  })),
-                ]}
-              />
-            ))}
-          </div>
-        </div>
+          {loadingWeeklyEmp ? (
+            <div className="py-4 text-center font-body text-body-sm text-outline">
+              Memuat jadwal mingguan karyawan...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {[1, 2, 3, 4, 5, 6, 7].map((day) => (
+                <Select
+                  key={day}
+                  label={DAY_LABELS[day] ?? `Hari ${day}`}
+                  value={weeklyForm.days[day] ?? ''}
+                  onChange={(e) =>
+                    setWeeklyForm((p) => ({
+                      ...p,
+                      days: { ...p.days, [day]: e.target.value },
+                    }))
+                  }
+                  options={[
+                    { value: '', label: 'OFF / Libur' },
+                    ...getShiftsForEmployee(weeklyForm.employee_id).map((s) => ({
+                      value: s.id,
+                      label: `${s.name} (${formatShortShiftTime(s.start_time)}–${formatShortShiftTime(s.end_time)})`,
+                    })),
+                  ]}
+                />
+              ))}
+            </div>
+          )}
+        </form>
       </Modal>
 
       {/* Toggle / Deactivate Shift Confirmation */}
       <Modal
         open={Boolean(toggleShiftTarget)}
         onClose={() => setToggleShiftTarget(null)}
-        title={toggleShiftTarget?.nextActive ? 'Aktifkan Shift?' : 'Nonaktifkan / Hapus Shift?'}
+        title={toggleShiftTarget?.nextActive ? 'Aktifkan Shift?' : 'Nonaktifkan Shift?'}
         size="sm"
         footer={
           <>

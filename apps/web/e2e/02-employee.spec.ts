@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { skipIfMissingCredentials } from './helpers';
 
-test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/ess, /m/slip, /m/profil)', () => {
+test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/ess, /m/slip, /m/profil)', () => {
   test.beforeEach(({}, testInfo) => {
     skipIfMissingCredentials(testInfo, 'E2E_EMPLOYEE_EMAIL', 'E2E_EMPLOYEE_PASSWORD', 'employee');
   });
 
-  test('verifies all 5 active mobile menus, ESS/Slip sub-flows, and blocks admin routes', async ({
+  test('verifies all 6 active mobile menus, Laporan/ESS/Slip sub-flows, and blocks admin routes', async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -23,9 +23,9 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/ess, /m/slip, 
     await page.goto('/m/absen');
     await expect(page).toHaveURL(/\/m\/absen/);
 
-    // Verify all 5 bottom navigation items are now active
+    // Verify all 6 bottom navigation items are active
     const nav = page.getByRole('navigation', { name: 'Navigasi utama karyawan' });
-    await expect(nav.getByRole('link')).toHaveCount(5);
+    await expect(nav.getByRole('link')).toHaveCount(6);
     await expect(nav.locator('[aria-disabled=true]')).toHaveCount(0);
 
     const { data: today } = await (await todayResponse).json();
@@ -47,6 +47,11 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/ess, /m/slip, 
     await page.getByTestId('mobile-riwayat-month-prev').click();
     await page.getByTestId('mobile-riwayat-month-next').click();
 
+    // Laporan Harian (read-only navigation check)
+    await nav.getByRole('link', { name: 'Laporan' }).click();
+    await expect(page).toHaveURL(/\/m\/laporan/);
+    await expect(page.getByRole('heading', { name: 'Laporan Harian' })).toBeVisible();
+
     // ESS (Cuti & Sakit) — read-only inspection + client validation check without mutating DB
     await nav.getByRole('link', { name: 'ESS' }).click();
     await expect(page).toHaveURL(/\/m\/ess/);
@@ -55,6 +60,7 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/ess, /m/slip, 
     await page.getByTestId('mobile-ess-tab-approved').click();
     await page.getByTestId('mobile-ess-tab-all').click();
     await page.getByTestId('mobile-ess-create-btn').click();
+    await page.getByLabel('Kategori Pengajuan').selectOption('SICK');
     await page.getByLabel('Alasan / Keterangan').fill('abc');
     await page.getByTestId('mobile-ess-submit-btn').click();
     await expect(page.getByText('Alasan minimal 5 karakter')).toBeVisible();

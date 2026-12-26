@@ -36,6 +36,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [lastError, setLastError] = useState<string | null>(null);
 
   const inFlightRef = useRef<Promise<ConnectionStatus> | null>(null);
+  const activeCtrlRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
 
   const updateStatus = useCallback((next: ConnectionStatus) => {
@@ -64,6 +65,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current) setIsChecking(true);
       const started = performance.now();
       const ctrl = new AbortController();
+      activeCtrlRef.current = ctrl;
       const timeoutId = window.setTimeout(() => ctrl.abort(), APP_CONSTANTS.HEALTHCHECK_TIMEOUT_MS);
 
       try {
@@ -112,6 +114,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         return nextStatus;
       } finally {
         window.clearTimeout(timeoutId);
+        if (activeCtrlRef.current === ctrl) activeCtrlRef.current = null;
         if (mountedRef.current) setIsChecking(false);
         inFlightRef.current = null;
       }
@@ -136,17 +139,29 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setLastCheckedAt(new Date());
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkHealth();
+      }
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const intervalId = window.setInterval(() => {
+      // Pause periodic health polling while tab/PWA is backgrounded to save mobile battery & data.
+      if (typeof document !== 'undefined' && document.hidden) return;
       void checkHealth();
     }, APP_CONSTANTS.HEALTHCHECK_INTERVAL_MS);
 
     return () => {
       mountedRef.current = false;
+      activeCtrlRef.current?.abort();
+      activeCtrlRef.current = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(intervalId);
     };
   }, [checkHealth, updateStatus]);

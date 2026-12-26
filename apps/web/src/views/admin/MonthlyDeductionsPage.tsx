@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
@@ -28,6 +28,7 @@ import {
   DataTable,
   Input,
   Modal,
+  Select,
   useToast,
 } from '@/components/ui';
 import { formatDateId, formatRupiah, getErrorMessage } from '@/features/admin-hr/formatters';
@@ -76,8 +77,13 @@ export function MonthlyDeductionsPage() {
 
   const [activeTab, setActiveTab] = useState<CompTab>('employees');
   const [search, setSearch] = useState('');
+  const [compStatusFilter, setCompStatusFilter] = useState<'all' | 'true' | 'false'>('all');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  useEffect(() => {
+    setPage(1);
+  }, [regionId]);
 
   // Edit Compensation Modal
   const [selectedEmp, setSelectedEmp] = useState<EmployeeWithRelations | null>(null);
@@ -92,13 +98,14 @@ export function MonthlyDeductionsPage() {
   const [importResult, setImportResult] = useState<CompensationImportResult | null>(null);
 
   const employeesQuery = useQuery({
-    queryKey: ['compensation', 'employees', { regionId, search, page, pageSize }],
+    queryKey: ['compensation', 'employees', { regionId, search, compStatusFilter, page, pageSize }],
     queryFn: () =>
       apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
         query: {
           satker_id: regionId ?? undefined,
           account_status: 'ACTIVE',
           search: search.trim() || undefined,
+          has_compensation: compStatusFilter === 'all' ? undefined : compStatusFilter,
           page,
           limit: pageSize,
         },
@@ -108,12 +115,15 @@ export function MonthlyDeductionsPage() {
   const rows = employeesQuery.data?.data ?? [];
   const pagination = employeesQuery.data?.meta;
 
+  const [compLoadError, setCompLoadError] = useState<string | null>(null);
+
   const openCompensationModal = async (emp: EmployeeWithRelations) => {
     const seq = ++compLoadSeqRef.current;
     setSelectedEmp(emp);
     setForm(buildEmptyForm(todayIso));
     setExistingComp(null);
     setFormError(null);
+    setCompLoadError(null);
     setLoadingComp(true);
 
     try {
@@ -134,7 +144,9 @@ export function MonthlyDeductionsPage() {
       if (err instanceof ApiClientError && err.status === 404) {
         setExistingComp(null);
       } else {
-        toast.error('Gagal memuat data kompensasi', getErrorMessage(err));
+        const msg = getErrorMessage(err, 'Gagal memuat data kompensasi eksisting.');
+        setCompLoadError(msg);
+        toast.error('Gagal memuat data kompensasi', msg);
       }
     } finally {
       if (compLoadSeqRef.current === seq) {
@@ -282,6 +294,19 @@ export function MonthlyDeductionsPage() {
         ),
       },
       {
+        id: 'has_compensation',
+        header: 'Status Gaji',
+        accessorFn: (row) => (row.has_compensation ? 'Sudah Diatur' : 'Belum Diatur'),
+        cell: ({ row }) =>
+          row.original.has_compensation === undefined ? (
+            <span className="font-body text-body-sm text-outline">—</span>
+          ) : row.original.has_compensation ? (
+            <Badge variant="success">Sudah Diatur</Badge>
+          ) : (
+            <Badge variant="warning">Belum Diatur</Badge>
+          ),
+      },
+      {
         id: 'actions',
         header: () => <div className="text-right">Kompensasi &amp; BPJS</div>,
         enableSorting: false,
@@ -376,17 +401,33 @@ export function MonthlyDeductionsPage() {
                   </p>
                 </div>
               </div>
-              <div className="w-full sm:w-72">
-                <Input
-                  aria-label="Cari karyawan"
-                  placeholder="Cari nama, NIK, atau kode..."
-                  value={search}
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                <Select
+                  aria-label="Filter status kompensasi"
+                  value={compStatusFilter}
                   onChange={(e) => {
-                    setSearch(e.target.value);
+                    setCompStatusFilter(e.target.value as 'all' | 'true' | 'false');
                     setPage(1);
                   }}
-                  leftIcon={<Search className="w-4 h-4 text-outline" />}
+                  options={[
+                    { value: 'all', label: 'Semua Status Gaji' },
+                    { value: 'true', label: 'Sudah Diatur' },
+                    { value: 'false', label: 'Belum Diatur' },
+                  ]}
+                  wrapperClassName="w-44"
                 />
+                <div className="w-full sm:w-64">
+                  <Input
+                    aria-label="Cari karyawan"
+                    placeholder="Cari nama, NIK, atau kode..."
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPage(1);
+                    }}
+                    leftIcon={<Search className="w-4 h-4 text-outline" />}
+                  />
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -396,6 +437,10 @@ export function MonthlyDeductionsPage() {
               columns={columns}
               data={rows}
               isLoading={employeesQuery.isLoading}
+              isError={employeesQuery.isError}
+              errorTitle="Gagal memuat data kompensasi karyawan"
+              errorMessage={getErrorMessage(employeesQuery.error, 'Terjadi kesalahan saat mengambil daftar karyawan.')}
+              onRetry={() => void employeesQuery.refetch()}
               pagination={pagination}
               onPageChange={setPage}
               getRowId={(r) => r.id}
@@ -546,7 +591,7 @@ export function MonthlyDeductionsPage() {
               variant="primary"
               data-testid="modal-comp-submit-btn"
               loading={upsertMutation.isPending}
-              disabled={loadingComp}
+              disabled={loadingComp || Boolean(compLoadError)}
             >
               Simpan Kompensasi
             </Button>
@@ -559,9 +604,26 @@ export function MonthlyDeductionsPage() {
               <div key={i} className="h-11 rounded bg-surface-muted animate-pulse" />
             ))}
           </div>
+        ) : compLoadError ? (
+          <div className="rounded border border-error/30 bg-error-bg px-4 py-4 flex flex-col gap-3 text-body-sm text-on-error-bg">
+            <p className="font-label">Data kompensasi gagal dimuat</p>
+            <p>
+              {compLoadError} Penyimpanan dikunci sementara agar data gaji eksisting tidak tertimpa angka 0.
+            </p>
+            <div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => selectedEmp && void openCompensationModal(selectedEmp)}
+              >
+                Coba Muat Ulang
+              </Button>
+            </div>
+          </div>
         ) : (
           <form
             id="employee-compensation-form"
+            noValidate
             onSubmit={handleSaveSubmit}
             className="flex flex-col gap-4"
           >
@@ -575,6 +637,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="Gaji Pokok (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.base_salary_idr}
@@ -583,6 +647,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="Tunjangan Tetap (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.fixed_allowance_idr}
@@ -591,6 +657,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="BPJS Kesehatan Karyawan (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.bpjs_kesehatan_employee_idr}
@@ -601,6 +669,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="BPJS Kesehatan Perusahaan (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.bpjs_kesehatan_company_idr}
@@ -611,6 +681,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="BPJS TK Karyawan (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.bpjs_tk_employee_idr}
@@ -619,6 +691,8 @@ export function MonthlyDeductionsPage() {
               <Input
                 label="BPJS TK Perusahaan (IDR)"
                 type="number"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 required
                 value={form.bpjs_tk_company_idr}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   Calendar,
@@ -18,7 +18,7 @@ import {
   type AttendanceStatus,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, DataTable, Input, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, DataTable, Input, QueryErrorState, Select, useToast } from '@/components/ui';
 import { ApiClientError } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { AttendanceCorrectionModal } from '@/features/admin-ops/AttendanceCorrectionModal';
@@ -107,6 +107,12 @@ export function AttendanceRecapPage() {
     [selectedYear, selectedMonth],
   );
 
+  // Reset local siteFilter & page whenever global Satker filter changes
+  useEffect(() => {
+    setSiteFilter('');
+    setPage(1);
+  }, [regionId]);
+
   const {
     sites,
     employees,
@@ -115,8 +121,14 @@ export function AttendanceRecapPage() {
     dailyRows,
     dailyMeta,
     isLoadingDaily,
+    isErrorDaily,
+    dailyError,
+    refetchDaily,
     isLoadingMonthly,
+    refetchMonthly,
     matrixRows,
+    monthlyExportReady,
+    monthlyExportError,
   } = useAttendanceRecapData({
     viewMode,
     regionId,
@@ -281,6 +293,15 @@ export function AttendanceRecapPage() {
   );
 
   const handleExport = async (kind: 'excel' | 'pdf') => {
+    if (exportingType) return;
+    if (viewMode === 'monthly' && !monthlyExportReady) {
+      toast.error('Data rekap belum siap', 'Tunggu sampai seluruh data berhasil dimuat.');
+      return;
+    }
+    if (viewMode === 'daily' && (!dateFrom || !dateTo || dateFrom > dateTo)) {
+      toast.error('Periode tidak valid', 'Periksa tanggal awal dan akhir.');
+      return;
+    }
     setExportingType(kind);
     const regionLabel = activeRegion ? `${activeRegion.name} (${activeRegion.code})` : 'Semua Wilayah';
 
@@ -297,7 +318,7 @@ export function AttendanceRecapPage() {
           employeesMap,
         );
         const meta = {
-          title: 'Rekap Log Absensi Harian — AbsensiPro HRIS',
+          title: 'Rekap Log Absensi Harian — Yudha Nusantara HRIS',
           regionLabel,
           periodLabel: `${formatDateShort(dateFrom)} s/d ${formatDateShort(dateTo)}`,
           regionsMap,
@@ -319,7 +340,7 @@ export function AttendanceRecapPage() {
       } else {
         const periodLabel = `${MONTH_NAMES[selectedMonth - 1] ?? selectedMonth} ${selectedYear}`;
         const meta = {
-          title: 'Rekap Matriks Absensi Bulanan — AbsensiPro HRIS',
+          title: 'Rekap Matriks Absensi Bulanan — Yudha Nusantara HRIS',
           regionLabel,
           periodLabel,
           regionsMap,
@@ -334,12 +355,12 @@ export function AttendanceRecapPage() {
             `matriks-absensi-${slug}.xlsx`,
           );
         } else {
-          exporters.exportMonthlyMatrixToPdf(matrixRows, meta, `matriks-absensi-${slug}.pdf`);
+          exporters.exportMonthlyMatrixToPdf(matrixRows, meta, `matriks-absensi-${slug}.pdf`, monthRange.daysInMonth);
         }
       }
       toast.success(`Laporan ${kind.toUpperCase()} berhasil diunduh`);
     } catch (err) {
-      toast.error('Export gagal', err instanceof ApiClientError ? err.message : 'Gagal mengekspor laporan');
+      toast.error('Export gagal', err instanceof Error ? err.message : 'Gagal mengekspor laporan');
     } finally {
       setExportingType(null);
     }
@@ -406,6 +427,7 @@ export function AttendanceRecapPage() {
             variant="secondary"
             size="md"
             data-testid="admin-recap-export-excel-btn"
+            disabled={Boolean(exportingType) || (viewMode === 'monthly' && !monthlyExportReady)}
             loading={exportingType === 'excel'}
             leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
             onClick={() => void handleExport('excel')}
@@ -416,6 +438,7 @@ export function AttendanceRecapPage() {
             variant="dark"
             size="md"
             data-testid="admin-recap-export-pdf-btn"
+            disabled={Boolean(exportingType) || (viewMode === 'monthly' && !monthlyExportReady)}
             loading={exportingType === 'pdf'}
             leftIcon={<FileText className="w-4 h-4" />}
             onClick={() => void handleExport('pdf')}
@@ -425,6 +448,21 @@ export function AttendanceRecapPage() {
         </div>
       </div>
 
+      {viewMode === 'monthly' && monthlyExportError && (
+        <QueryErrorState
+          variant="banner"
+          title="Gagal memuat rekap bulanan"
+          message="Data rekap gagal dimuat atau belum lengkap. Coba muat ulang untuk melanjutkan."
+          onRetry={refetchMonthly}
+        />
+      )}
+
+      {viewMode === 'monthly' && statusFilter && (
+        <p className="text-sm text-outline">
+          Filter status memilih karyawan yang memiliki status tersebut. Ringkasan dan persentase tetap dihitung dari seluruh catatan bulan ini.
+        </p>
+      )}
+
       {/* Filter Bar */}
       <Card className="p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
@@ -433,18 +471,24 @@ export function AttendanceRecapPage() {
               <Input
                 label="Dari Tanggal"
                 type="date"
+                max={dateTo || undefined}
                 value={dateFrom}
                 onChange={(e) => {
-                  setDateFrom(e.target.value);
+                  const next = e.target.value;
+                  setDateFrom(next);
+                  if (dateTo && next && next > dateTo) setDateTo(next);
                   setPage(1);
                 }}
               />
               <Input
                 label="Sampai Tanggal"
                 type="date"
+                min={dateFrom || undefined}
                 value={dateTo}
                 onChange={(e) => {
-                  setDateTo(e.target.value);
+                  const next = e.target.value;
+                  setDateTo(next);
+                  if (dateFrom && next && next < dateFrom) setDateFrom(next);
                   setPage(1);
                 }}
               />
@@ -494,7 +538,7 @@ export function AttendanceRecapPage() {
             }}
             options={[
               { value: '', label: 'Semua Status' },
-              ...ATTENDANCE_STATUSES.map((st) => ({
+              ...ATTENDANCE_STATUSES.filter((st) => st !== 'holiday' && st !== 'off').map((st) => ({
                 value: st,
                 label: ATTENDANCE_STATUS_LABELS[st],
               })),
@@ -509,6 +553,14 @@ export function AttendanceRecapPage() {
             columns={dailyColumns}
             data={dailyRows}
             isLoading={isLoadingDaily}
+            isError={isErrorDaily}
+            errorTitle="Gagal memuat log absensi"
+            errorMessage={
+              dailyError instanceof ApiClientError
+                ? dailyError.message
+                : 'Terjadi gangguan saat memuat data absensi harian.'
+            }
+            onRetry={() => void refetchDaily()}
             pagination={dailyMeta}
             onPageChange={setPage}
             getRowId={(row) => row.id}
@@ -563,6 +615,12 @@ export function AttendanceRecapPage() {
                 <div key={i} className="h-12 rounded bg-surface-muted animate-pulse" />
               ))}
             </div>
+          ) : monthlyExportError && matrixRows.length === 0 ? (
+            <QueryErrorState
+              title="Gagal memuat matriks bulanan"
+              message="Data karyawan atau catatan absensi bulanan gagal diambil dari server."
+              onRetry={refetchMonthly}
+            />
           ) : matrixRows.length === 0 ? (
             <div className="p-10 text-center text-outline font-body text-body-sm">
               Tidak ada karyawan aktif untuk ditampilkan pada matriks bulan ini.

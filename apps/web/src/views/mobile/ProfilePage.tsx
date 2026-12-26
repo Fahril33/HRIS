@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Award,
   Banknote,
   ChevronRight,
   Edit3,
@@ -255,7 +256,7 @@ export function ProfilePage() {
                   ? `${formatMediumDateId(profile?.contract_start)} — ${formatMediumDateId(profile?.contract_end)}`
                   : profile?.join_date
                     ? formatMediumDateId(profile.join_date)
-                    : 'Aktif'}
+                    : '—'}
               </span>
             </div>
             <div className="py-2 flex items-center justify-between gap-2">
@@ -282,6 +283,9 @@ export function ProfilePage() {
               </span>
             </div>
           </div>
+          <p className="font-body text-body-sm text-outline pt-1">
+            Data kepegawaian (Nama, NIK, Email, Lokasi Site, Shift, Kontrak) dikelola oleh Admin HRD dan tidak dapat diubah mandiri.
+          </p>
         </CardContent>
       </Card>
 
@@ -326,6 +330,28 @@ export function ProfilePage() {
               </span>
               <span className="font-body text-body-sm text-outline truncate">
                 Lihat rincian pendapatan &amp; potongan bulanan
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
+          </div>
+        </Link>
+
+        <Link
+          to="/m/leaderboard"
+          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded bg-warning-bg text-on-warning-bg flex items-center justify-center shrink-0">
+              <Award className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-label text-label-lg text-on-surface-card">
+                Peringkat Kepatuhan
+              </span>
+              <span className="font-body text-body-sm text-outline truncate">
+                Lihat skor kehadiran &amp; laporan harian bulanan
               </span>
             </div>
           </div>
@@ -429,14 +455,18 @@ export function ProfilePage() {
         title="Ubah Nomor Telepon"
         size="sm"
       >
-        <form onSubmit={(e) => void handleSavePhone(e)} className="flex flex-col gap-4">
+        <form noValidate onSubmit={(e) => void handleSavePhone(e)} className="flex flex-col gap-4">
           <Input
             label="Nomor Telepon / WhatsApp"
             type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            maxLength={25}
             leftIcon={<Phone className="w-4 h-4" />}
             value={phoneValue}
             onChange={(e) => setPhoneValue(e.target.value)}
             placeholder="Contoh: 081234567890"
+            hint="Gunakan format angka (08... atau +62...). Kosongkan untuk menghapus nomor."
             error={phoneError ?? undefined}
           />
           <div className="flex items-center justify-end gap-2.5">
@@ -464,14 +494,22 @@ export function ProfilePage() {
         description="Gunakan minimal 8 karakter untuk keamanan akun Anda."
         size="sm"
       >
-        <form onSubmit={(e) => void handleChangePassword(e)} className="flex flex-col gap-4">
+        <form noValidate onSubmit={(e) => void handleChangePassword(e)} className="flex flex-col gap-4">
           <Input
             label="Kata Sandi Baru"
             type={showNewPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            minLength={8}
+            maxLength={72}
             required
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="Minimal 8 karakter"
+            error={
+              passwordError && passwordError.toLowerCase().includes('minimal')
+                ? passwordError
+                : undefined
+            }
             rightElement={
               <button
                 type="button"
@@ -486,11 +524,18 @@ export function ProfilePage() {
           <Input
             label="Konfirmasi Kata Sandi Baru"
             type={showNewPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            minLength={8}
+            maxLength={72}
             required
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="Ulangi kata sandi baru"
-            error={passwordError ?? undefined}
+            error={
+              passwordError && !passwordError.toLowerCase().includes('minimal')
+                ? passwordError
+                : undefined
+            }
           />
           <div className="flex items-center justify-end gap-2.5">
             <Button

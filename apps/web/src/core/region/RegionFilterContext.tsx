@@ -19,6 +19,8 @@ export interface RegionFilterContextValue {
   setRegionId: (nextRegionId: string | null) => void;
   regions: Region[];
   isLoadingRegions: boolean;
+  isRegionsError: boolean;
+  refetchRegions: () => void;
   activeRegion: Region | null;
   activeTimezone: RegionTimezone;
   isRegionLocked: boolean;
@@ -30,13 +32,22 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, isAdmin, isBranchAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const { data: regions = [], isLoading: isLoadingRegions } = useQuery({
+  const {
+    data: regions = [],
+    isLoading: isLoadingRegions,
+    isError: isRegionsError,
+    refetch: refetchRegionsQuery,
+  } = useQuery({
     queryKey: ['regions', 'global-filter'],
-    queryFn: () => apiClient.get<Region[]>('/satkers'),
+    queryFn: () => apiClient.get<Region[]>('/satkers', { query: { limit: 100 } }),
     enabled: isAuthenticated && isAdmin,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
+
+  const refetchRegions = useCallback(() => {
+    void refetchRegionsQuery();
+  }, [refetchRegionsQuery]);
 
   const urlRegionId = searchParams.get('region_id');
   const { pathname } = useLocation();
@@ -86,11 +97,17 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
 
   const activeTimezone: RegionTimezone = activeRegion?.timezone ?? DEFAULT_TIMEZONE;
 
+  // Only override X-Request-Timezone when an admin has an explicit Satker timezone selected;
+  // otherwise let apiClient detect the employee/user's local browser timezone.
   useEffect(() => {
+    const browserTz =
+      typeof Intl !== 'undefined'
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE
+        : DEFAULT_TIMEZONE;
     configureApiClient({
-      getTimezone: () => activeTimezone,
+      getTimezone: () => (isAdmin && activeRegion?.timezone ? activeRegion.timezone : browserTz),
     });
-  }, [activeTimezone]);
+  }, [isAdmin, activeRegion?.timezone]);
 
   const value = useMemo<RegionFilterContextValue>(
     () => ({
@@ -98,11 +115,24 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
       setRegionId,
       regions,
       isLoadingRegions,
+      isRegionsError,
+      refetchRegions,
       activeRegion,
       activeTimezone,
       isRegionLocked: Boolean(isBranchAdmin && user?.region_id),
     }),
-    [regionId, setRegionId, regions, isLoadingRegions, activeRegion, activeTimezone, isBranchAdmin, user?.region_id],
+    [
+      regionId,
+      setRegionId,
+      regions,
+      isLoadingRegions,
+      isRegionsError,
+      refetchRegions,
+      activeRegion,
+      activeTimezone,
+      isBranchAdmin,
+      user?.region_id,
+    ],
   );
 
   return <RegionFilterContext.Provider value={value}>{children}</RegionFilterContext.Provider>;

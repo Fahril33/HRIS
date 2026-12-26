@@ -38,8 +38,21 @@ interface FormValues {
   clock_in_time: string;
   clock_out_time: string;
   clock_out_next_day: boolean;
+  work_mode: 'WFO' | 'WFH' | 'BUSINESS_TRIP';
   status: (typeof ATTENDANCE_STATUSES)[number];
   notes: string;
+}
+
+function getIsoDateInTimezone(isoTimestamp: string | null | undefined, tz: string): string | null {
+  if (!isoTimestamp) return null;
+  const d = new Date(isoTimestamp);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
 }
 
 export function AttendanceCorrectionModal({
@@ -69,6 +82,7 @@ export function AttendanceCorrectionModal({
       clock_in_time: '',
       clock_out_time: '',
       clock_out_next_day: false,
+      work_mode: 'WFO',
       status: 'present',
       notes: '',
     },
@@ -78,12 +92,20 @@ export function AttendanceCorrectionModal({
     if (!open) return;
     if (attendance) {
       const tz = regionsMap.get(attendance.region_id)?.timezone ?? activeTimezone;
+      const clockOutDate = getIsoDateInTimezone(attendance.clock_out_at, tz);
+      const isCrossDay = Boolean(
+        clockOutDate && attendance.attendance_date && clockOutDate > attendance.attendance_date,
+      );
+      const rawWorkMode = (attendance as AttendanceWithRelations & { work_mode?: string }).work_mode;
+      const resolvedWorkMode: FormValues['work_mode'] =
+        rawWorkMode === 'WFH' || rawWorkMode === 'BUSINESS_TRIP' ? rawWorkMode : 'WFO';
       reset({
         employee_id: attendance.employee_id,
         attendance_date: attendance.attendance_date,
         clock_in_time: formatTimeInputValue(attendance.clock_in_at, tz),
         clock_out_time: formatTimeInputValue(attendance.clock_out_at, tz),
-        clock_out_next_day: false,
+        clock_out_next_day: isCrossDay,
+        work_mode: resolvedWorkMode,
         status: attendance.status,
         notes: attendance.notes ?? '',
       });
@@ -94,6 +116,7 @@ export function AttendanceCorrectionModal({
         clock_in_time: '08:00',
         clock_out_time: '17:00',
         clock_out_next_day: false,
+        work_mode: 'WFO',
         status: 'present',
         notes: '',
       });
@@ -124,7 +147,7 @@ export function AttendanceCorrectionModal({
         user_id: validated.employee_id,
         attendance_date: validated.attendance_date,
         status: toBackendAttendanceStatus(validated.status) ?? 'PRESENT',
-        work_mode: 'WFO',
+        work_mode: values.work_mode || 'WFO',
         clock_in_at: validated.clock_in_time
           ? toRfc3339InTimezone(validated.attendance_date, validated.clock_in_time, tz, false)
           : null,
@@ -200,7 +223,7 @@ export function AttendanceCorrectionModal({
         </>
       }
     >
-      <form id="attendance-correction-form" onSubmit={onSubmit} className="flex flex-col gap-4">
+      <form id="attendance-correction-form" noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
         {attendance ? (
           <div className="p-3 rounded border border-border bg-surface">
             <p className="font-label text-label-md text-on-surface">
@@ -224,12 +247,14 @@ export function AttendanceCorrectionModal({
           />
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Input
             label="Tanggal Absensi"
             type="date"
             required
             readOnly={Boolean(attendance)}
+            className={attendance ? 'bg-surface-muted text-outline cursor-not-allowed' : undefined}
+            hint={attendance ? 'Tanggal terkunci saat mengoreksi absensi eksisting.' : undefined}
             {...register('attendance_date', { required: 'Tanggal wajib diisi' })}
             error={errors.attendance_date?.message}
           />
@@ -238,10 +263,21 @@ export function AttendanceCorrectionModal({
             label="Status Kehadiran"
             required
             {...register('status')}
-            options={ATTENDANCE_STATUSES.map((st) => ({
+            options={ATTENDANCE_STATUSES.filter((st) => st !== 'holiday' && st !== 'off').map((st) => ({
               value: st,
               label: ATTENDANCE_STATUS_LABELS[st],
             }))}
+          />
+
+          <Select
+            label="Mode Kerja"
+            required
+            {...register('work_mode')}
+            options={[
+              { value: 'WFO', label: 'WFO (Kantor / Site)' },
+              { value: 'WFH', label: 'WFH' },
+              { value: 'BUSINESS_TRIP', label: 'Dinas Luar' },
+            ]}
           />
         </div>
 

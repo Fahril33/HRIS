@@ -9,17 +9,19 @@ import {
   Clock,
   FileSpreadsheet,
   FileText,
+  Loader2,
   RefreshCw,
   ShieldAlert,
   UserCheck,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import {
   DEFAULT_TIMEZONE,
   daysUntil,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, StatCard } from '@/components/ui';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, StatCard } from '@/components/ui';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import {
   formatAttendanceStatusLabel,
@@ -71,8 +73,21 @@ export function DashboardPage() {
   const {
     exportingType,
     isLoadingActiveEmployees,
+    isLoadingAttendanceKpi,
     isLoadingAttendance,
+    isLoadingPendingKpi,
+    isLoadingPendingList,
     isLoadingContracts,
+    isAnyLoading,
+    isAnyFetching,
+    isSlowLoading,
+    hasError,
+    isActiveEmployeesError,
+    isAttendanceKpiError,
+    isAttendanceError,
+    isContractsError,
+    isPendingKpiError,
+    isPendingError,
     totalActiveEmployees,
     pendingRegistrationsList,
     pendingRegistrationsCount,
@@ -113,32 +128,33 @@ export function DashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Date Picker (?date=) */}
-          <label className="relative inline-flex items-center">
-            <Calendar className="w-4 h-4 text-outline pointer-events-none absolute left-3" aria-hidden="true" />
-            <input
-              type="date"
-              aria-label="Tanggal absensi"
-              data-testid="admin-dashboard-date-input"
-              value={selectedDate}
-              onChange={(e) => updateUrlParam('date', e.target.value || null)}
-              className="rounded border border-border bg-surface-card pl-9 pr-3 py-2 font-label text-label-md text-on-surface tabular-nums hover:bg-surface-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
-            />
-          </label>
+          <Input
+            type="date"
+            aria-label="Tanggal absensi"
+            data-testid="admin-dashboard-date-input"
+            leftIcon={<Calendar className="w-4 h-4" />}
+            value={selectedDate}
+            onChange={(e) => updateUrlParam('date', e.target.value || null)}
+            className="tabular-nums font-label text-label-md"
+            wrapperClassName="w-44"
+          />
 
           <Button
             variant="secondary"
             size="md"
             data-testid="admin-dashboard-refresh-btn"
+            loading={isAnyFetching}
             leftIcon={<RefreshCw className="w-4 h-4" />}
             onClick={handleRefreshAll}
           >
-            Muat Ulang
+            {isAnyFetching ? 'Memuat...' : 'Muat Ulang'}
           </Button>
 
           <Button
             variant="secondary"
             size="md"
             data-testid="admin-dashboard-export-excel-btn"
+            disabled={Boolean(exportingType)}
             loading={exportingType === 'excel'}
             leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
             onClick={() => void handleExport('excel')}
@@ -150,6 +166,7 @@ export function DashboardPage() {
             variant="dark"
             size="md"
             data-testid="admin-dashboard-export-pdf-btn"
+            disabled={Boolean(exportingType)}
             loading={exportingType === 'pdf'}
             leftIcon={<FileText className="w-4 h-4" />}
             onClick={() => void handleExport('pdf')}
@@ -159,7 +176,57 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {pendingRegistrationsCount > 0 && (
+      {isAnyLoading && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="admin-dashboard-loading-banner"
+          className={`rounded-md border px-4 py-3 flex items-center justify-between gap-3 ${
+            isSlowLoading
+              ? 'border-warning/40 bg-warning-bg/60 text-on-warning-bg'
+              : 'border-accent/25 bg-accent/5 text-on-surface'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-body-sm">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+            <span>
+              {isSlowLoading
+                ? 'Koneksi terasa lambat — masih berupaya memuat data dashboard dari server. Mohon tunggu sebentar...'
+                : 'Sedang memuat ringkasan kehadiran dan data dashboard...'}
+            </span>
+          </div>
+          {isSlowLoading && (
+            <Button variant="secondary" size="sm" onClick={handleRefreshAll}>
+              Coba Lagi
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!isAnyLoading && hasError && (
+        <div
+          role="alert"
+          data-testid="admin-dashboard-error-banner"
+          className="rounded-md border border-error/30 bg-error-bg/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-body-sm text-on-error-bg">
+            <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              Sebagian data dashboard gagal dimuat karena gangguan koneksi atau server. Angka yang tampil mungkin belum lengkap.
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+            onClick={handleRefreshAll}
+          >
+            Muat Ulang
+          </Button>
+        </div>
+      )}
+
+      {!isLoadingPendingKpi && pendingRegistrationsCount > 0 && (
         <div className="rounded-md border border-accent/30 bg-accent/5 px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-body-sm text-on-surface">
             <UserCheck className="w-4 h-4 text-accent shrink-0" />
@@ -167,7 +234,10 @@ export function DashboardPage() {
               Terdapat <strong>{pendingRegistrationsCount}</strong> pendaftar karyawan baru menunggu verifikasi HRD.
             </span>
           </div>
-          <Link to="/admin/karyawan" className="font-label text-label-md text-accent hover:underline shrink-0">
+          <Link
+            to={`/admin/karyawan?tab=verification${regionId ? `&region_id=${encodeURIComponent(regionId)}` : ''}`}
+            className="font-label text-label-md text-accent hover:underline shrink-0"
+          >
             Verifikasi Sekarang →
           </Link>
         </div>
@@ -177,32 +247,37 @@ export function DashboardPage() {
       <section aria-label="Indikator Kehadiran" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         <StatCard
           label="Karyawan Aktif"
-          value={isLoadingActiveEmployees ? '...' : totalActiveEmployees}
+          value={isActiveEmployeesError ? '—' : totalActiveEmployees}
+          loading={isLoadingActiveEmployees}
           icon={<Users className="w-4 h-4 text-accent" />}
         />
         <StatCard
           label="Hadir Hari Ini"
-          value={isLoadingAttendance ? '...' : presentCount}
-          badge={livePresentPct}
+          value={isAttendanceKpiError ? '—' : presentCount}
+          badge={isAttendanceKpiError ? undefined : livePresentPct}
+          loading={isLoadingAttendanceKpi}
           tone="success"
           icon={<UserCheck className="w-4 h-4 text-success" />}
         />
         <StatCard
           label="Terlambat"
-          value={isLoadingAttendance ? '...' : lateCount}
-          tone={lateCount > 0 ? 'warning' : 'default'}
+          value={isAttendanceKpiError ? '—' : lateCount}
+          loading={isLoadingAttendanceKpi}
+          tone={!isLoadingAttendanceKpi && lateCount > 0 ? 'warning' : 'default'}
           icon={<Clock className="w-4 h-4 text-warning" />}
         />
         <StatCard
           label="Belum Absen"
-          value={isLoadingActiveEmployees || isLoadingAttendance ? '...' : notYetCount}
+          value={isActiveEmployeesError || isAttendanceKpiError ? '—' : notYetCount}
+          loading={isLoadingActiveEmployees || isLoadingAttendanceKpi}
           tone="default"
           icon={<Clock className="w-4 h-4 text-outline" />}
         />
         <StatCard
           label="Menunggu Verifikasi"
-          value={pendingRegistrationsCount}
-          tone={pendingRegistrationsCount > 0 ? 'warning' : 'default'}
+          value={isPendingKpiError ? '—' : pendingRegistrationsCount}
+          loading={isLoadingPendingKpi}
+          tone={!isLoadingPendingKpi && pendingRegistrationsCount > 0 ? 'warning' : 'default'}
           icon={<ShieldAlert className="w-4 h-4 text-warning" />}
         />
       </section>
@@ -215,7 +290,11 @@ export function DashboardPage() {
             <div className="flex flex-col">
               <CardTitle>Log Absensi Terbaru</CardTitle>
               <p className="font-body text-body-sm text-outline">
-                {`Menampilkan ${liveAttendances.length} dari ${totalAttendanceToday} aktivitas tanggal ${formatDateShort(selectedDate)}`}
+                {isLoadingAttendance
+                  ? `Memuat aktivitas absensi tanggal ${formatDateShort(selectedDate)}...`
+                  : isAttendanceError
+                    ? 'Gagal memuat log absensi dari server.'
+                    : `Menampilkan ${liveAttendances.length} dari ${totalAttendanceToday} aktivitas tanggal ${formatDateShort(selectedDate)}`}
               </p>
             </div>
             <Link
@@ -228,10 +307,44 @@ export function DashboardPage() {
 
           <div className="overflow-x-auto">
             {isLoadingAttendance ? (
-              <div className="p-6 flex flex-col gap-3">
+              <div className="p-4 flex flex-col gap-3" aria-busy="true" aria-label="Memuat log absensi">
+                <div className="flex items-center gap-2 text-body-sm text-outline px-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" aria-hidden="true" />
+                  <span>Mengambil data log absensi terbaru...</span>
+                </div>
                 {Array.from({ length: 5 }).map((_, idx) => (
-                  <div key={idx} className="h-12 rounded bg-surface-muted animate-pulse" />
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-4 rounded-md border border-border/60 px-3 py-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-full bg-surface-muted animate-pulse shrink-0" />
+                      <div className="flex flex-col gap-1.5 flex-1 max-w-[200px]">
+                        <div className="h-3.5 w-3/4 rounded bg-surface-muted animate-pulse" />
+                        <div className="h-3 w-1/2 rounded bg-surface-muted/70 animate-pulse" />
+                      </div>
+                    </div>
+                    <div className="hidden sm:block h-3.5 w-24 rounded bg-surface-muted/80 animate-pulse" />
+                    <div className="h-3.5 w-20 rounded bg-surface-muted/80 animate-pulse" />
+                    <div className="h-6 w-16 rounded-full bg-surface-muted animate-pulse" />
+                  </div>
                 ))}
+              </div>
+            ) : isAttendanceError ? (
+              <div className="p-10 text-center flex flex-col items-center gap-2.5">
+                <WifiOff className="w-8 h-8 text-error/70" />
+                <p className="font-title text-title-md text-on-surface">Gagal memuat log absensi</p>
+                <p className="font-body text-body-sm text-outline max-w-sm">
+                  Koneksi ke server terputus atau terlalu lambat. Data belum dapat ditampilkan.
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                  onClick={handleRefreshAll}
+                >
+                  Coba Muat Ulang
+                </Button>
               </div>
             ) : liveAttendances.length === 0 ? (
               <div className="p-10 text-center flex flex-col items-center gap-2">
@@ -356,11 +469,24 @@ export function DashboardPage() {
                 <h3 className="font-title text-title-md text-on-surface-card">
                   Absen di Luar Radius
                 </h3>
-                <Badge variant={outsideRadiusRows.length > 0 ? 'error' : 'muted'}>
-                  {outsideRadiusRows.length}
-                </Badge>
+                {isLoadingAttendance ? (
+                  <span className="h-5 w-8 rounded-full bg-surface-muted animate-pulse" />
+                ) : (
+                  <Badge variant={outsideRadiusRows.length > 0 ? 'error' : 'muted'}>
+                    {isAttendanceError ? '—' : outsideRadiusRows.length}
+                  </Badge>
+                )}
               </div>
-              {outsideRadiusRows.length === 0 ? (
+              {isLoadingAttendance ? (
+                <div className="flex flex-col gap-2.5" aria-busy="true">
+                  <div className="h-10 rounded bg-surface-muted animate-pulse" />
+                  <div className="h-10 rounded bg-surface-muted/70 animate-pulse" />
+                </div>
+              ) : isAttendanceError ? (
+                <p className="font-body text-body-sm text-on-error-bg">
+                  Gagal memuat data luar radius. Silakan muat ulang.
+                </p>
+              ) : outsideRadiusRows.length === 0 ? (
                 <p className="font-body text-body-sm text-outline">
                   Tidak ada absensi di luar radius pada feed terbaru hari ini.
                 </p>
@@ -403,13 +529,26 @@ export function DashboardPage() {
                   </h3>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Badge variant={expiringTotal > 0 ? 'warning' : 'muted'}>{expiringTotal}</Badge>
+                  {isLoadingContracts ? (
+                    <span className="h-5 w-8 rounded-full bg-surface-muted animate-pulse" />
+                  ) : (
+                    <Badge variant={expiringTotal > 0 ? 'warning' : 'muted'}>
+                      {isContractsError ? '—' : expiringTotal}
+                    </Badge>
+                  )}
                   <AlertTriangle className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
                 </div>
               </div>
 
               {isLoadingContracts ? (
-                <div className="h-24 rounded bg-surface-muted animate-pulse" />
+                <div className="flex flex-col gap-2.5" aria-busy="true">
+                  <div className="h-10 rounded bg-surface-muted animate-pulse" />
+                  <div className="h-10 rounded bg-surface-muted/70 animate-pulse" />
+                </div>
+              ) : isContractsError ? (
+                <p className="font-body text-body-sm text-on-error-bg">
+                  Gagal memuat data kontrak karyawan. Silakan muat ulang.
+                </p>
               ) : expiringEmployees.length === 0 ? (
                 <p className="font-body text-body-sm text-outline">
                   Tidak ada kontrak karyawan yang berakhir dalam 30 hari ke depan.
@@ -454,12 +593,25 @@ export function DashboardPage() {
                 <h3 className="font-title text-title-md text-on-surface-card">
                   Verifikasi Pendaftar Baru
                 </h3>
-                <Badge variant={pendingRegistrationsCount > 0 ? 'warning' : 'muted'}>
-                  {pendingRegistrationsCount}
-                </Badge>
+                {isLoadingPendingList ? (
+                  <span className="h-5 w-8 rounded-full bg-surface-muted animate-pulse" />
+                ) : (
+                  <Badge variant={pendingRegistrationsCount > 0 ? 'warning' : 'muted'}>
+                    {isPendingError ? '—' : pendingRegistrationsCount}
+                  </Badge>
+                )}
               </div>
 
-              {pendingRegistrationsList.length === 0 ? (
+              {isLoadingPendingList ? (
+                <div className="flex flex-col gap-2.5" aria-busy="true">
+                  <div className="h-10 rounded bg-surface-muted animate-pulse" />
+                  <div className="h-10 rounded bg-surface-muted/70 animate-pulse" />
+                </div>
+              ) : isPendingError ? (
+                <p className="font-body text-body-sm text-on-error-bg">
+                  Gagal memuat daftar pendaftar baru. Silakan muat ulang.
+                </p>
+              ) : pendingRegistrationsList.length === 0 ? (
                 <div className="flex items-center gap-2 text-outline font-body text-body-sm">
                   <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
                   <span>Tidak ada pendaftar karyawan baru yang menunggu persetujuan.</span>

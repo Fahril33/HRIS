@@ -2,8 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Power } from 'lucide-react';
 import { LeaveTypeRequestSchema, type LeaveType } from '@hris/shared';
-import { Badge, Button, Card, EmptyState, Input, Modal, useToast } from '@/components/ui';
+import { Badge, Button, Card, EmptyState, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { apiClient } from '@/core/connection/apiClient';
+import { useAuth } from '@/core/auth/AuthContext';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
 
 interface LeaveTypeFormState {
@@ -27,10 +28,11 @@ const INITIAL_FORM: LeaveTypeFormState = {
 };
 
 export function LeaveTypesTabPanel() {
+  const { isSuperAdmin } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [activeFilter, setActiveFilter] = useState<'active' | 'inactive'>('active');
+  const [activeFilter, setActiveFilter] = useState<'active' | 'inactive' | 'all'>('active');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<LeaveTypeFormState>(INITIAL_FORM);
   const [formError, setFormError] = useState<string | null>(null);
@@ -40,7 +42,10 @@ export function LeaveTypesTabPanel() {
     queryKey: ['leave-types', activeFilter],
     queryFn: () =>
       apiClient.get<LeaveType[]>('/leave-types', {
-        query: { is_active: activeFilter === 'active' },
+        query:
+          activeFilter === 'all'
+            ? { include_inactive: true }
+            : { is_active: activeFilter === 'active' },
       }),
   });
 
@@ -184,16 +189,39 @@ export function LeaveTypesTabPanel() {
               >
                 Nonaktif
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeFilter === 'all'}
+                data-testid="leave-types-filter-all"
+                onClick={() => setActiveFilter('all')}
+                className={`px-3 py-1 rounded-sm font-label text-label-sm transition-colors ${
+                  activeFilter === 'all'
+                    ? 'bg-surface-card text-on-surface-card shadow-sm'
+                    : 'text-on-surface-muted hover:text-on-surface'
+                }`}
+              >
+                Semua
+              </button>
             </div>
-            <Button
-              variant="primary"
-              size="sm"
-              data-testid="admin-ess-create-leave-type-btn"
-              leftIcon={<Plus className="w-4 h-4" />}
-              onClick={handleOpenCreate}
-            >
-              Tambah Jenis Cuti
-            </Button>
+            {isSuperAdmin ? (
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="admin-ess-create-leave-type-btn"
+                leftIcon={<Plus className="w-4 h-4" />}
+                onClick={handleOpenCreate}
+              >
+                Tambah Jenis Cuti
+              </Button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Badge variant="muted">Read Only</Badge>
+                <span className="font-body text-body-sm text-outline hidden sm:inline">
+                  Dikelola khusus Super Admin
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -204,6 +232,13 @@ export function LeaveTypesTabPanel() {
                 <div key={i} className="h-11 rounded bg-surface-muted animate-pulse" />
               ))}
             </div>
+          ) : leaveTypesQuery.isError ? (
+            <QueryErrorState
+              title="Gagal memuat master jenis cuti"
+              message={getErrorMessage(leaveTypesQuery.error, 'Daftar jenis cuti tidak dapat diambil dari server.')}
+              onRetry={() => void leaveTypesQuery.refetch()}
+              isRetrying={leaveTypesQuery.isFetching}
+            />
           ) : items.length === 0 ? (
             <EmptyState
               title="Belum ada jenis cuti"
@@ -245,31 +280,35 @@ export function LeaveTypesTabPanel() {
                       </Badge>
                     </td>
                     <td className="py-3 px-4">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          data-testid={`leave-type-edit-${item.id}`}
-                          leftIcon={<Pencil className="w-3.5 h-3.5" />}
-                          onClick={() => handleOpenEdit(item)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          data-testid={`leave-type-toggle-${item.id}`}
-                          className={
-                            item.is_active
-                              ? 'text-warning hover:bg-warning-bg'
-                              : 'text-success hover:bg-success-bg'
-                          }
-                          leftIcon={<Power className="w-3.5 h-3.5" />}
-                          onClick={() => setToggleTarget(item)}
-                        >
-                          {item.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                        </Button>
-                      </div>
+                      {isSuperAdmin ? (
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`leave-type-edit-${item.id}`}
+                            leftIcon={<Pencil className="w-3.5 h-3.5" />}
+                            onClick={() => handleOpenEdit(item)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`leave-type-toggle-${item.id}`}
+                            className={
+                              item.is_active
+                                ? 'text-warning hover:bg-warning-bg'
+                                : 'text-success hover:bg-success-bg'
+                            }
+                            leftIcon={<Power className="w-3.5 h-3.5" />}
+                            onClick={() => setToggleTarget(item)}
+                          >
+                            {item.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="text-right font-body text-body-sm text-outline">—</div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -306,7 +345,7 @@ export function LeaveTypesTabPanel() {
           </>
         }
       >
-        <form id="leave-type-form" onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form id="leave-type-form" noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Kode Jenis Cuti"
@@ -319,6 +358,8 @@ export function LeaveTypesTabPanel() {
             <Input
               label="Kuota Tahunan (Hari)"
               type="number"
+              inputMode="numeric"
+              step={1}
               required
               min={0}
               max={365}

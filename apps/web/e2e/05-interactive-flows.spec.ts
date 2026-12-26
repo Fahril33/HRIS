@@ -502,6 +502,7 @@ test.describe('Wave 5 — Interactive Flows (Leaves, Compensations, Payslips, Po
     // 3. Payslips Generate, Edit Draft, and Publish (immutable)
     await page.goto('/admin/kasbon-slip');
     await page.getByTestId('admin-payslip-generate-btn').click();
+    await page.getByRole('button', { name: 'Ya, Generate Draft' }).click();
     await expect(page.getByText('Rp 3.895.000')).toBeVisible();
 
     await page.getByTestId(`admin-payslip-edit-${slipId}`).click();

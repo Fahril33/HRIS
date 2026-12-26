@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
@@ -17,10 +17,16 @@ import { REGION_TIMEZONE_ABBR, USER_ROLE_LABELS } from '@hris/shared';
 import { cn } from '@/lib/cn';
 import { useAuth } from '@/core/auth/AuthContext';
 import { apiClient } from '@/core/connection/apiClient';
+import {
+  ADMIN_WARMUP_ROUTES,
+  prefetchRouteChunk,
+  prefetchRouteData,
+  warmUpRoutesOnIdle,
+} from '@/core/navigation/routePreload';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { Button, Modal, ModuleLoader, YnLogo, useToast } from '@/components/ui';
+import { Button, Modal, ModuleLoader, RouteErrorBoundary, YnLogo, useToast } from '@/components/ui';
 import {
   ADMIN_NAV_ITEMS,
   NAV_GROUP_LABELS,
@@ -56,10 +62,19 @@ function getInitials(name: string): string {
 
 export function AdminDesktopShell() {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { user, logout, hasRole, isAuthenticated } = useAuth();
   const { status: connectionStatus, latencyMs } = useConnection();
-  const { regionId, setRegionId, regions, activeRegion, activeTimezone, isRegionLocked } =
-    useRegionFilter();
+  const {
+    regionId,
+    setRegionId,
+    regions,
+    isRegionsError,
+    refetchRegions,
+    activeRegion,
+    activeTimezone,
+    isRegionLocked,
+  } = useRegionFilter();
 
   const connectionRingClass =
     connectionStatus === 'online'
@@ -100,6 +115,16 @@ export function AdminDesktopShell() {
     visibleNavItems.find((item) => location.pathname.startsWith(item.to)) ??
     visibleNavItems[0] ??
     ADMIN_NAV_ITEMS[0]!;
+
+  // Warm up sibling admin route chunks during browser idle time for instant menu switching.
+  useEffect(() => {
+    return warmUpRoutesOnIdle(ADMIN_WARMUP_ROUTES, location.pathname);
+  }, [location.pathname]);
+
+  const handleNavIntent = (to: string) => {
+    prefetchRouteChunk(to);
+    prefetchRouteData(queryClient, to, regionId);
+  };
 
   // Pending ESS count badge in sidebar matching role approval stage
   const pendingEssStage = hasRole('super_admin') ? 'PENDING_SUPERADMIN' : 'PENDING_HRD';
@@ -274,6 +299,9 @@ export function AdminDesktopShell() {
                   to={buildNavTarget(to)}
                   title={isCompact ? label : undefined}
                   aria-label={isCompact ? label : undefined}
+                  onMouseEnter={() => handleNavIntent(to)}
+                  onFocus={() => handleNavIntent(to)}
+                  onTouchStart={() => handleNavIntent(to)}
                   className={({ isActive }) =>
                     cn(
                       'relative flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md transition-colors duration-state-change ease-state-change',
@@ -359,6 +387,7 @@ export function AdminDesktopShell() {
           type="button"
           data-testid="shell-admin-user-menu-btn"
           onClick={() => setUserMenuOpen((prev) => !prev)}
+          aria-label={`Menu akun ${user?.full_name ?? 'Admin'}`}
           aria-expanded={userMenuOpen}
           aria-haspopup="menu"
           title={connectionTitle}
@@ -413,7 +442,15 @@ export function AdminDesktopShell() {
 
       {/* Mobile Drawer Sidebar */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi admin"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setMobileOpen(false);
+          }}
+        >
           <div
             className="fixed inset-0 bg-primary/50 backdrop-blur-[1px]"
             onClick={() => setMobileOpen(false)}
@@ -515,6 +552,16 @@ export function AdminDesktopShell() {
                     />
                   </label>
                 )}
+                {isRegionsError && !isRegionLocked && (
+                  <button
+                    type="button"
+                    onClick={refetchRegions}
+                    title="Daftar Satker gagal dimuat. Klik untuk muat ulang."
+                    className="ml-1.5 px-2 py-1.5 rounded border border-error/30 bg-error-bg text-on-error-bg font-label text-label-sm hover:opacity-90"
+                  >
+                    Muat Satker
+                  </button>
+                )}
               </div>
             </div>
           </header>
@@ -523,9 +570,11 @@ export function AdminDesktopShell() {
         {/* Centered Main Content Workspace */}
         <main className="flex-1 min-w-0 p-4 lg:p-6 flex flex-col">
           <div className="w-full max-w-[1600px] mx-auto flex-1 min-w-0 flex flex-col gap-5 lg:gap-6">
-            <Suspense fallback={<ModuleLoader className="min-h-[280px]" />}>
-              <Outlet />
-            </Suspense>
+            <RouteErrorBoundary resetKey={location.pathname}>
+              <Suspense fallback={<ModuleLoader className="min-h-[280px]" />}>
+                <Outlet />
+              </Suspense>
+            </RouteErrorBoundary>
           </div>
         </main>
       </div>

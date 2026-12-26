@@ -48,6 +48,7 @@ export interface EmployeeWithRelations extends Omit<UserProfile, 'position'> {
   is_shift_locked?: boolean;
   join_date?: string | null;
   verified_at?: string | null;
+  has_compensation?: boolean;
   satker?: { id: string; code: string; name: string; timezone?: string } | null;
   default_shift?: { id: string; code: string; name: string; start_time?: string; end_time?: string } | null;
   region?: RegionRef | null;

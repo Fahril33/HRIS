@@ -13,6 +13,8 @@ export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { Input, type InputProps } from './Input';
 export { Dialog, Modal, type ModalProps, type ModalSize } from './Modal';
 export { ModuleLoader, type ModuleLoaderProps } from './ModuleLoader';
+export { QueryErrorState, type QueryErrorStateProps } from './QueryErrorState';
+export { RouteErrorBoundary, isOfflineOrChunkError, type RouteErrorBoundaryProps } from './RouteErrorBoundary';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { StatCard, type StatCardProps, type StatCardTone } from './StatCard';
 export { Textarea, type TextareaProps } from './Textarea';

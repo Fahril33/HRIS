@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -58,7 +58,11 @@ export function LoansPayslipsPage() {
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
-  const [lastGenerateSummary, setLastGenerateSummary] = useState<GeneratePayslipsResult | null>(null);
+  const [lastGenerateSummary, setLastGenerateSummary] = useState<{
+    result: GeneratePayslipsResult;
+    periodLabel: string;
+    satkerLabel: string;
+  } | null>(null);
   const [detailSlip, setDetailSlip] = useState<Payslip | null>(null);
 
   // Edit Draft modal
@@ -69,12 +73,19 @@ export function LoansPayslipsPage() {
 
   // Publish confirmation modal (null = closed, 'batch' = whole period/satker, Payslip = single)
   const [publishTarget, setPublishTarget] = useState<'batch' | Payslip | null>(null);
+  const [generateConfirmOpen, setGenerateConfirmOpen] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
   const yearOptions = useMemo(() => getYearOptions(now.getFullYear()), [now]);
   const periodLabel = formatPeriodLabel(periodMonth, periodYear);
   const satkerLabel = activeRegion?.name ?? 'Semua Satker';
+
+  // Reset pagination and stale generate banner when period or global Satker changes
+  useEffect(() => {
+    setPage(1);
+    setLastGenerateSummary(null);
+  }, [regionId, periodMonth, periodYear]);
 
   const payslipsQuery = useQuery({
     queryKey: [
@@ -116,6 +127,18 @@ export function LoansPayslipsPage() {
     [rawRows],
   );
 
+  // Batch publish operates across the entire period/Satker, not just the active page.
+  // Only disable when there are no slips at all, filter is strictly published, or a single-page result has 0 drafts.
+  const canBatchPublish = useMemo(() => {
+    if (payslipsQuery.isLoading || payslipsQuery.isError) return false;
+    if (publishedFilter === 'published') return false;
+    const total = pagination?.total ?? rawRows.length;
+    if (total === 0) return false;
+    if (publishedFilter === 'draft') return true;
+    const totalPages = pagination?.total_pages ?? 1;
+    return totalPages > 1 || draftCountOnPage > 0;
+  }, [payslipsQuery.isLoading, payslipsQuery.isError, publishedFilter, pagination, rawRows.length, draftCountOnPage]);
+
   const generateMutation = useMutation({
     mutationFn: () =>
       apiClient.post<GeneratePayslipsResult>(
@@ -128,7 +151,11 @@ export function LoansPayslipsPage() {
         { criticalOperation: 'mutation', timeoutMs: 30_000 },
       ),
     onSuccess: (res) => {
-      setLastGenerateSummary(res);
+      setLastGenerateSummary({
+        result: res,
+        periodLabel,
+        satkerLabel,
+      });
       toast.success(
         'Generate draft slip selesai',
         `${res.generated_count} draft dibuat/diperbarui, ${res.skipped_published_count} sudah terbit dilewati.`,
@@ -151,9 +178,10 @@ export function LoansPayslipsPage() {
       });
     },
     onSuccess: (updated) => {
+      const displayName = updated.employee_name || editSlip?.employee_name || 'Karyawan';
       toast.success(
         'Draft slip diperbarui',
-        `${updated.employee_name} • Gaji Bersih: ${formatRupiah(updated.net_salary_idr)}`,
+        `${displayName} • Gaji Bersih: ${formatRupiah(updated.net_salary_idr)}`,
       );
       setEditSlip(null);
       void queryClient.invalidateQueries({ queryKey: ['payslips'] });
@@ -429,7 +457,7 @@ export function LoansPayslipsPage() {
             />
             <Input
               aria-label="Cari karyawan pada halaman ini"
-              placeholder="Cari nama / kode..."
+              placeholder="Cari di halaman ini..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               leftIcon={<Search className="w-4 h-4 text-outline" />}
@@ -454,7 +482,7 @@ export function LoansPayslipsPage() {
               data-testid="admin-payslip-generate-btn"
               loading={generateMutation.isPending}
               leftIcon={<RefreshCw className="w-4 h-4" />}
-              onClick={() => generateMutation.mutate()}
+              onClick={() => setGenerateConfirmOpen(true)}
             >
               Generate Draft
             </Button>
@@ -462,7 +490,7 @@ export function LoansPayslipsPage() {
               variant="primary"
               size="sm"
               data-testid="admin-payslip-publish-batch-btn"
-              disabled={draftCountOnPage === 0}
+              disabled={!canBatchPublish}
               leftIcon={<Send className="w-4 h-4" />}
               onClick={() => setPublishTarget('batch')}
             >
@@ -478,7 +506,7 @@ export function LoansPayslipsPage() {
           <div className="flex items-start gap-2.5">
             <AlertTriangle
               className={`w-4 h-4 mt-0.5 shrink-0 ${
-                lastGenerateSummary.missing_compensation_count > 0
+                lastGenerateSummary.result.missing_compensation_count > 0
                   ? 'text-warning'
                   : 'text-success'
               }`}
@@ -486,19 +514,19 @@ export function LoansPayslipsPage() {
             />
             <div className="flex flex-col gap-0.5">
               <p className="font-label text-on-surface">
-                Ringkasan Generate {periodLabel} ({satkerLabel})
+                Ringkasan Generate {lastGenerateSummary.periodLabel} ({lastGenerateSummary.satkerLabel})
               </p>
               <p className="text-on-surface-muted tabular-nums">
-                Draft dibuat/diperbarui: <strong>{lastGenerateSummary.generated_count}</strong> •
-                Sudah terbit (dilewati): <strong>{lastGenerateSummary.skipped_published_count}</strong> •
-                Belum punya kompensasi: <strong>{lastGenerateSummary.missing_compensation_count}</strong>
+                Draft dibuat/diperbarui: <strong>{lastGenerateSummary.result.generated_count}</strong> •
+                Sudah terbit (dilewati): <strong>{lastGenerateSummary.result.skipped_published_count}</strong> •
+                Belum punya kompensasi: <strong>{lastGenerateSummary.result.missing_compensation_count}</strong>
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {lastGenerateSummary.missing_compensation_count > 0 && (
+            {lastGenerateSummary.result.missing_compensation_count > 0 && (
               <Link
-                to="/admin/potongan"
+                to={`/admin/potongan${regionId ? `?region_id=${encodeURIComponent(regionId)}` : ''}`}
                 className="font-label text-label-sm text-accent hover:underline"
               >
                 Kelola Kompensasi →
@@ -517,11 +545,19 @@ export function LoansPayslipsPage() {
           columns={columns}
           data={rows}
           isLoading={payslipsQuery.isLoading}
+          isError={payslipsQuery.isError}
+          errorTitle="Gagal memuat daftar slip gaji"
+          errorMessage={getErrorMessage(payslipsQuery.error, 'Terjadi gangguan saat memuat data slip gaji. Jangan generate ulang sebelum data berhasil dimuat.')}
+          onRetry={() => void payslipsQuery.refetch()}
           pagination={pagination}
           onPageChange={setPage}
           getRowId={(r) => r.id}
-          emptyTitle="Belum ada slip gaji"
-          emptyDescription={`Klik "Generate Draft" untuk menghitung slip gaji periode ${periodLabel}.`}
+          emptyTitle={searchTerm.trim() ? 'Tidak ditemukan pada halaman ini' : 'Belum ada slip gaji'}
+          emptyDescription={
+            searchTerm.trim()
+              ? `Tidak ada karyawan yang cocok dengan "${searchTerm.trim()}" di halaman ${pagination?.page ?? 1}. Coba pindah halaman di bawah atau hapus kata kunci.`
+              : `Klik "Generate Draft" untuk menghitung slip gaji periode ${periodLabel}.`
+          }
         />
       </Card>
 
@@ -565,6 +601,12 @@ export function LoansPayslipsPage() {
                 {detailSlip.is_published ? 'Terbit (Final)' : 'Draft'}
               </Badge>
             </div>
+
+            {detailSlip.is_published && (
+              <div className="rounded border border-info/30 bg-info-bg px-3 py-2 text-body-sm text-on-info-bg">
+                Slip gaji ini sudah <strong>Terbit (Final)</strong> dan terkunci permanen — tidak dapat diubah atau di-generate ulang.
+              </div>
+            )}
 
             <div className="grid grid-cols-5 gap-2 text-center">
               {[
@@ -668,10 +710,15 @@ export function LoansPayslipsPage() {
           </>
         }
       >
-        <form id="payslip-draft-form" onSubmit={handleEditSubmit} className="flex flex-col gap-4">
+        <form id="payslip-draft-form" noValidate onSubmit={handleEditSubmit} className="flex flex-col gap-4">
+          <div className="rounded border border-info/30 bg-info-bg px-3 py-2 text-body-sm text-on-info-bg">
+            Form ini hanya mengubah potongan manual &amp; catatan draft. Untuk mengubah gaji pokok, tunjangan, BPJS, atau denda absensi, perbarui melalui menu <strong>Kompensasi</strong> atau <strong>Koreksi Absensi</strong> lalu jalankan <strong>Generate Draft</strong> ulang.
+          </div>
           <Input
             label="Potongan Lainnya / Manual (IDR)"
             type="number"
+            inputMode="numeric"
+            step={1}
             min={0}
             required
             value={otherDeductions}
@@ -691,6 +738,40 @@ export function LoansPayslipsPage() {
             </div>
           )}
         </form>
+      </Modal>
+
+      {/* Generate Draft Confirmation Modal */}
+      <Modal
+        open={generateConfirmOpen}
+        onClose={() => !generateMutation.isPending && setGenerateConfirmOpen(false)}
+        title={`Generate Draft Slip Gaji (${periodLabel})?`}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={generateMutation.isPending}
+              onClick={() => setGenerateConfirmOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              loading={generateMutation.isPending}
+              onClick={() => {
+                setGenerateConfirmOpen(false);
+                generateMutation.mutate();
+              }}
+            >
+              Ya, Generate Draft
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Sistem akan menghitung ulang seluruh slip gaji berstatus <strong>Draft</strong> untuk periode{' '}
+          <strong>{periodLabel}</strong> ({satkerLabel}). Slip yang sudah <strong>Terbit (Final)</strong> tidak akan terpengaruh.
+        </p>
       </Modal>
 
       {/* Publish Confirmation Modal */}

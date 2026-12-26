@@ -47,6 +47,8 @@ interface FormState {
   is_location_locked: boolean;
   is_shift_locked: boolean;
   join_date: string;
+  contract_start: string;
+  contract_end: string;
 }
 
 function normalizeBackendRole(role?: string | null): BackendRole {
@@ -107,6 +109,8 @@ export function EmployeeFormModal({
     is_location_locked: true,
     is_shift_locked: true,
     join_date: '',
+    contract_start: '',
+    contract_end: '',
   });
 
   useEffect(() => {
@@ -128,6 +132,8 @@ export function EmployeeFormModal({
         is_location_locked: employee.is_location_locked ?? true,
         is_shift_locked: employee.is_shift_locked ?? true,
         join_date: employee.join_date ?? '',
+        contract_start: employee.contract_start ?? '',
+        contract_end: employee.contract_end ?? '',
       });
     } else {
       const initialSatker = isSuperAdmin
@@ -148,6 +154,8 @@ export function EmployeeFormModal({
         is_location_locked: true,
         is_shift_locked: true,
         join_date: '',
+        contract_start: '',
+        contract_end: '',
       });
     }
   }, [open, employee, isSuperAdmin, defaultRegionId, satkerOptions, user]);
@@ -159,19 +167,21 @@ export function EmployeeFormModal({
           (employee.account_status as BackendAccountStatus) ??
           (employee.is_active ? 'ACTIVE' : 'INACTIVE');
         const updatePayload: Record<string, unknown> = {
-          nik: form.nik.trim() || undefined,
-          employee_code: form.employee_code.trim() || undefined,
+          nik: form.nik.trim() || null,
+          employee_code: form.employee_code.trim() || null,
           full_name: form.full_name.trim(),
           email: form.email.trim(),
-          phone: form.phone.trim() || undefined,
+          phone: form.phone.trim() || null,
           role: form.role,
           ...(form.account_status !== currentStatus ? { account_status: form.account_status } : {}),
-          satker_id: form.satker_id || undefined,
-          position_id: form.position_id || undefined,
-          default_shift_id: form.default_shift_id || undefined,
+          satker_id: form.satker_id || null,
+          position_id: form.position_id || null,
+          default_shift_id: form.default_shift_id || null,
           is_location_locked: form.is_location_locked,
           is_shift_locked: form.is_shift_locked,
-          join_date: form.join_date || undefined,
+          join_date: form.join_date || null,
+          contract_start: form.contract_start || null,
+          contract_end: form.contract_end || null,
           ...(form.password.trim() ? { password: form.password.trim() } : {}),
         };
         return apiClient.put<EmployeeCreateResponse>(`/employees/${employee.id}`, updatePayload);
@@ -191,6 +201,8 @@ export function EmployeeFormModal({
         is_location_locked: form.is_location_locked,
         is_shift_locked: form.is_shift_locked,
         join_date: form.join_date || undefined,
+        contract_start: form.contract_start || undefined,
+        contract_end: form.contract_end || undefined,
       };
       return apiClient.post<EmployeeCreateResponse>('/employees', createPayload, {
         criticalOperation: 'mutation',
@@ -229,6 +241,10 @@ export function EmployeeFormModal({
     }
     if (employee && form.password.trim() && form.password.trim().length < 8) {
       toast.error('Validasi gagal', 'Password baru minimal 8 karakter.');
+      return;
+    }
+    if (form.contract_start && form.contract_end && form.contract_end < form.contract_start) {
+      toast.error('Validasi gagal', 'Tanggal berakhir kontrak tidak boleh lebih awal dari tanggal mulai.');
       return;
     }
     saveMutation.mutate();
@@ -272,10 +288,11 @@ export function EmployeeFormModal({
         </>
       }
     >
-      <form id="employee-form" onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form id="employee-form" noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <Input
             label="NIK / No. KTP"
+            inputMode="numeric"
             maxLength={30}
             placeholder="Contoh: 7271010101950001"
             value={form.nik}
@@ -313,6 +330,8 @@ export function EmployeeFormModal({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <Input
             label="Nomor HP / WhatsApp"
+            type="tel"
+            inputMode="tel"
             maxLength={25}
             placeholder="081234567890"
             value={form.phone}
@@ -333,10 +352,27 @@ export function EmployeeFormModal({
           />
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <Input
+            label="Awal Kontrak"
+            type="date"
+            value={form.contract_start}
+            onChange={(e) => setForm((p) => ({ ...p, contract_start: e.target.value }))}
+          />
+          <Input
+            label="Akhir Kontrak"
+            type="date"
+            min={form.contract_start || undefined}
+            value={form.contract_end}
+            onChange={(e) => setForm((p) => ({ ...p, contract_end: e.target.value }))}
+          />
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <Select
             label="Satker Penempatan"
             disabled={!isSuperAdmin}
+            hint={!isSuperAdmin ? 'Hanya Super Admin yang dapat memindahkan Satker.' : undefined}
             value={form.satker_id}
             onChange={(e) => setForm((p) => ({ ...p, satker_id: e.target.value }))}
             options={[

@@ -11,9 +11,10 @@ import {
   type Satker,
   type SatkerConfig,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, QueryErrorState, Select, Textarea, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { getErrorMessage } from '@/features/admin-hr/formatters';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { formatDateShort } from '@/features/admin-ops/format';
 import { GeofenceMap } from '@/features/admin-ops/GeofenceMap';
@@ -116,7 +117,13 @@ export function RegionsGeofencingPage() {
   const [deleteHolidayTarget, setDeleteHolidayTarget] = useState<HolidayItem | null>(null);
 
   // Fetch Satkers
-  const { data: satkersRes, isLoading: isLoadingSatkers } = useQuery({
+  const {
+    data: satkersRes,
+    isLoading: isLoadingSatkers,
+    isError: isErrorSatkers,
+    error: satkersError,
+    refetch: refetchSatkers,
+  } = useQuery({
     queryKey: ['satkers', 'manage', regionId],
     queryFn: () =>
       apiClient.getPaginated<Satker[]>('/satkers', {
@@ -203,7 +210,11 @@ export function RegionsGeofencingPage() {
         longitude: Number(state.longitude),
         radius_meters: Number(state.radius_meters),
         is_active: state.is_active,
-        config: state.config,
+        config: {
+          ...state.config,
+          default_late_tolerance_minutes: Math.max(0, state.config.default_late_tolerance_minutes),
+          cutoff_day: state.config.cutoff_day < 1 ? 31 : state.config.cutoff_day,
+        },
       });
 
       if (state.id) {
@@ -219,7 +230,7 @@ export function RegionsGeofencingPage() {
       void queryClient.invalidateQueries({ queryKey: ['regions', 'global-filter'] });
     },
     onError: (err) => {
-      toast.error('Gagal menyimpan Satker', err instanceof ApiClientError ? err.message : 'Periksa isian form');
+      toast.error('Gagal menyimpan Satker', getErrorMessage(err, 'Periksa isian form'));
     },
   });
 
@@ -238,7 +249,13 @@ export function RegionsGeofencingPage() {
   });
 
   // Holidays Query & Mutations
-  const { data: holidays = [], isLoading: isLoadingHolidays } = useQuery({
+  const {
+    data: holidays = [],
+    isLoading: isLoadingHolidays,
+    isError: isErrorHolidays,
+    error: holidaysError,
+    refetch: refetchHolidays,
+  } = useQuery({
     queryKey: ['holidays', regionId, holidayYear],
     queryFn: () =>
       apiClient.get<HolidayItem[]>('/holidays', {
@@ -248,19 +265,29 @@ export function RegionsGeofencingPage() {
   });
 
   const createHolidayMutation = useMutation({
-    mutationFn: async (state: HolidayFormState) =>
-      apiClient.post<HolidayItem>('/holidays', {
-        satker_id: state.satker_id ? state.satker_id : null,
+    mutationFn: async (state: HolidayFormState) => {
+      if (!state.holiday_date.trim()) {
+        throw new Error('Tanggal libur wajib diisi.');
+      }
+      if (!state.name.trim()) {
+        throw new Error('Nama hari libur wajib diisi.');
+      }
+      const effectiveSatkerId = isSuperAdmin
+        ? state.satker_id || null
+        : state.satker_id || user?.region_id || regionId || null;
+      return apiClient.post<HolidayItem>('/holidays', {
+        satker_id: effectiveSatkerId,
         holiday_date: state.holiday_date,
         name: state.name.trim(),
-      }),
+      });
+    },
     onSuccess: () => {
       toast.success('Hari libur ditambahkan');
       setHolidayModalOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['holidays'] });
     },
     onError: (err) => {
-      toast.error('Gagal menyimpan hari libur', err instanceof ApiClientError ? err.message : 'Terjadi kesalahan');
+      toast.error('Gagal menyimpan hari libur', getErrorMessage(err, 'Periksa tanggal dan nama hari libur.'));
     },
   });
 
@@ -399,6 +426,12 @@ export function RegionsGeofencingPage() {
                     <div key={idx} className="h-20 rounded-md bg-surface-muted animate-pulse" />
                   ))}
                 </div>
+              ) : isErrorSatkers ? (
+                <QueryErrorState
+                  title="Gagal memuat Satker"
+                  message={getErrorMessage(satkersError, 'Daftar Satker tidak dapat dimuat.')}
+                  onRetry={() => void refetchSatkers()}
+                />
               ) : filteredSatkers.length === 0 ? (
                 <p className="font-body text-body-sm text-outline text-center py-8 px-2">
                   Belum ada Satker terdaftar. Klik &ldquo;Tambah Satker&rdquo; untuk membuat Satker pertama.
@@ -491,6 +524,7 @@ export function RegionsGeofencingPage() {
             </header>
 
             <form
+              noValidate
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!isSuperAdmin) return;
@@ -499,6 +533,11 @@ export function RegionsGeofencingPage() {
               className="flex-1 min-h-0 flex flex-col"
             >
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3.5">
+                {!isSuperAdmin && (
+                  <div className="rounded border border-info/30 bg-info-bg px-3 py-2 text-body-sm text-on-info-bg">
+                    Mode <strong>Hanya Baca (Read Only)</strong> — perubahan data Satker, koordinat geofence, dan aturan kontrak hanya dapat dilakukan oleh Super Admin.
+                  </div>
+                )}
                 <div className="flex flex-col gap-2.5">
                   <span className="font-label text-label-sm uppercase tracking-wider text-[#5B677A]">
                     1. Identitas Satker
@@ -506,6 +545,7 @@ export function RegionsGeofencingPage() {
                   <div className="grid grid-cols-3 gap-2">
                     <Input
                       label="Kode"
+                      maxLength={20}
                       value={form.code}
                       disabled={!isSuperAdmin}
                       onChange={(e) => setForm((p) => ({ ...p, code: e.target.value }))}
@@ -528,6 +568,7 @@ export function RegionsGeofencingPage() {
 
                   <Input
                     label="Nama Satker / Kantor Klien"
+                    maxLength={120}
                     value={form.name}
                     disabled={!isSuperAdmin}
                     onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
@@ -535,8 +576,10 @@ export function RegionsGeofencingPage() {
                     required
                   />
 
-                  <Input
+                  <Textarea
                     label="Alamat Lengkap"
+                    rows={2}
+                    maxLength={500}
                     value={form.address}
                     disabled={!isSuperAdmin}
                     onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
@@ -552,6 +595,11 @@ export function RegionsGeofencingPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <Input
                       label="Latitude"
+                      type="number"
+                      step="any"
+                      inputMode="decimal"
+                      min={-90}
+                      max={90}
                       value={form.latitude}
                       disabled={!isSuperAdmin}
                       onChange={(e) => setForm((p) => ({ ...p, latitude: e.target.value }))}
@@ -559,6 +607,11 @@ export function RegionsGeofencingPage() {
                     />
                     <Input
                       label="Longitude"
+                      type="number"
+                      step="any"
+                      inputMode="decimal"
+                      min={-180}
+                      max={180}
                       value={form.longitude}
                       disabled={!isSuperAdmin}
                       onChange={(e) => setForm((p) => ({ ...p, longitude: e.target.value }))}
@@ -567,9 +620,25 @@ export function RegionsGeofencingPage() {
                   </div>
 
                   <div className="flex flex-col gap-1.5 bg-[#F4F7FB] border border-border rounded p-2.5">
-                    <div className="flex items-center justify-between text-label-sm font-label text-[#162032]">
-                      <span>Radius Geofence</span>
-                      <span className="font-mono text-[#0022B8] font-semibold">{form.radius_meters} m</span>
+                    <div className="flex items-center justify-between gap-2 text-label-sm font-label text-[#162032]">
+                      <span>Radius Geofence (meter)</span>
+                      <input
+                        type="number"
+                        aria-label="Radius Geofence dalam meter"
+                        inputMode="numeric"
+                        min={10}
+                        max={5000}
+                        step={10}
+                        disabled={!isSuperAdmin}
+                        value={form.radius_meters}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) {
+                            setForm((p) => ({ ...p, radius_meters: Math.max(10, Math.min(5000, Math.round(v))) }));
+                          }
+                        }}
+                        className="w-24 rounded border border-border bg-surface-card px-2 py-0.5 text-right font-mono text-label-sm text-[#0022B8] font-semibold"
+                      />
                     </div>
                     <input
                       type="range"
@@ -592,30 +661,82 @@ export function RegionsGeofencingPage() {
                     <Input
                       label="Toleransi Telat (mnt)"
                       type="number"
+                      inputMode="numeric"
+                      step={1}
                       min={0}
                       max={120}
                       disabled={!isSuperAdmin}
-                      value={String(form.config.default_late_tolerance_minutes)}
-                      onChange={(e) =>
-                        setForm((p) => ({
-                          ...p,
-                          config: { ...p.config, default_late_tolerance_minutes: Number(e.target.value) || 0 },
-                        }))
+                      value={
+                        form.config.default_late_tolerance_minutes < 0
+                          ? ''
+                          : String(form.config.default_late_tolerance_minutes)
                       }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setForm((p) => ({
+                            ...p,
+                            config: { ...p.config, default_late_tolerance_minutes: -1 },
+                          }));
+                          return;
+                        }
+                        const parsed = Number(raw);
+                        if (Number.isFinite(parsed)) {
+                          setForm((p) => ({
+                            ...p,
+                            config: {
+                              ...p.config,
+                              default_late_tolerance_minutes: Math.max(0, Math.min(120, Math.round(parsed))),
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (form.config.default_late_tolerance_minutes < 0) {
+                          setForm((p) => ({
+                            ...p,
+                            config: { ...p.config, default_late_tolerance_minutes: 0 },
+                          }));
+                        }
+                      }}
                     />
                     <Input
                       label="Cut-off Bulanan (Tgl)"
                       type="number"
+                      inputMode="numeric"
+                      step={1}
                       min={1}
                       max={31}
                       disabled={!isSuperAdmin}
-                      value={String(form.config.cutoff_day)}
-                      onChange={(e) =>
-                        setForm((p) => ({
-                          ...p,
-                          config: { ...p.config, cutoff_day: Number(e.target.value) || 31 },
-                        }))
-                      }
+                      value={form.config.cutoff_day < 1 ? '' : String(form.config.cutoff_day)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setForm((p) => ({
+                            ...p,
+                            config: { ...p.config, cutoff_day: 0 },
+                          }));
+                          return;
+                        }
+                        const parsed = Number(raw);
+                        if (Number.isFinite(parsed)) {
+                          setForm((p) => ({
+                            ...p,
+                            config: {
+                              ...p.config,
+                              cutoff_day: Math.max(1, Math.min(31, Math.round(parsed))),
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (form.config.cutoff_day < 1) {
+                          setForm((p) => ({
+                            ...p,
+                            config: { ...p.config, cutoff_day: 31 },
+                          }));
+                        }
+                      }}
                     />
                   </div>
 
@@ -726,7 +847,7 @@ export function RegionsGeofencingPage() {
             <div>
               <CardTitle>Kalender Hari Libur Nasional & Satker</CardTitle>
               <p className="font-body text-body-sm text-outline">
-                Hari libur nasional berlaku untuk seluruh Satker; libur Satker hanya berlaku di Satker terkait.
+                Hari libur nasional berlaku untuk seluruh Satker; libur Satker hanya berlaku di Satker terkait. Untuk mengubah hari libur, hapus lalu tambahkan ulang.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -744,6 +865,12 @@ export function RegionsGeofencingPage() {
           <CardContent>
             {isLoadingHolidays ? (
               <div className="h-32 rounded bg-surface-muted animate-pulse" />
+            ) : isErrorHolidays ? (
+              <QueryErrorState
+                title="Gagal memuat hari libur"
+                message={getErrorMessage(holidaysError, 'Daftar hari libur gagal diambil dari server.')}
+                onRetry={() => void refetchHolidays()}
+              />
             ) : holidays.length === 0 ? (
               <p className="font-body text-body-sm text-outline text-center py-8">
                 Belum ada hari libur terdaftar pada tahun {holidayYear}.
@@ -816,23 +943,37 @@ export function RegionsGeofencingPage() {
               Batal
             </Button>
             <Button
+              type="submit"
+              form="create-holiday-form"
               variant="primary"
               size="sm"
               loading={createHolidayMutation.isPending}
-              onClick={() => createHolidayMutation.mutate(holidayForm)}
             >
               Simpan
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-3">
+        <form
+          id="create-holiday-form"
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            createHolidayMutation.mutate(holidayForm);
+          }}
+        >
+          <p className="font-body text-body-sm text-outline">
+            Hari libur yang sudah tersimpan tidak dapat diedit; untuk merevisi, hapus lalu buat ulang.
+          </p>
           <Select
             label="Cakupan Satker"
-            value={holidayForm.satker_id}
+            disabled={!isSuperAdmin}
+            hint={!isSuperAdmin ? 'HRD hanya dapat menambahkan hari libur untuk Satkernya.' : undefined}
+            value={isSuperAdmin ? holidayForm.satker_id : (holidayForm.satker_id || user?.region_id || regionId || '')}
             onChange={(e) => setHolidayForm((p) => ({ ...p, satker_id: e.target.value }))}
             options={[
-              { value: '', label: 'Nasional (Semua Satker)' },
+              ...(isSuperAdmin ? [{ value: '', label: 'Nasional (Semua Satker)' }] : []),
               ...satkers.map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` })),
             ]}
           />
@@ -845,12 +986,13 @@ export function RegionsGeofencingPage() {
           />
           <Input
             label="Nama Hari Libur"
+            maxLength={120}
             value={holidayForm.name}
             onChange={(e) => setHolidayForm((p) => ({ ...p, name: e.target.value }))}
             placeholder="Hari Raya Idul Fitri"
             required
           />
-        </div>
+        </form>
       </Modal>
 
       {/* Delete Holiday Confirmation */}

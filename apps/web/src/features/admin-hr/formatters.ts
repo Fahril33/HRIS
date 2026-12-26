@@ -82,12 +82,23 @@ export function formatDateRangeId(startDate: string, endDate: string): string {
   return `${formatDateId(startDate)} – ${formatDateId(endDate)}`;
 }
 
-export function formatDateTimeId(isoTimestamp: string | null | undefined, timeZone = DEFAULT_TIMEZONE): string {
+function resolveDisplayTimezone(timeZone?: string): string {
+  if (timeZone) return timeZone;
+  try {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (detected) return detected;
+  } catch {
+    // Fallback to DEFAULT_TIMEZONE when Intl is unavailable.
+  }
+  return DEFAULT_TIMEZONE;
+}
+
+export function formatDateTimeId(isoTimestamp: string | null | undefined, timeZone?: string): string {
   if (!isoTimestamp) return '—';
   const parsed = new Date(isoTimestamp);
   if (Number.isNaN(parsed.getTime())) return isoTimestamp;
   return new Intl.DateTimeFormat(DEFAULT_LOCALE, {
-    timeZone,
+    timeZone: resolveDisplayTimezone(timeZone),
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -100,7 +111,22 @@ export function formatDateTimeId(isoTimestamp: string | null | undefined, timeZo
 
 export function getErrorMessage(err: unknown, fallback = 'Terjadi kesalahan saat memproses permintaan.'): string {
   if (err instanceof ApiClientError) {
+    if (err.details && typeof err.details === 'object' && !Array.isArray(err.details)) {
+      const detailEntries = Object.entries(err.details as Record<string, unknown>).filter(
+        ([, v]) => typeof v === 'string' && v.trim().length > 0,
+      );
+      if (detailEntries.length > 0) {
+        const [, firstMsg] = detailEntries[0]!;
+        return String(firstMsg);
+      }
+    }
     return err.message;
+  }
+  if (err && typeof err === 'object' && 'issues' in err && Array.isArray((err as { issues: unknown[] }).issues)) {
+    const firstIssue = (err as { issues: Array<{ message?: string }> }).issues[0];
+    if (firstIssue?.message) {
+      return firstIssue.message;
+    }
   }
   if (err instanceof Error && err.message) {
     return err.message;

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { fetchAllPages } from './pagination';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { daysUntil, type Region } from '@hris/shared';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
@@ -43,13 +44,17 @@ export function useDashboardData({
   const toast = useToast();
   const [exportingType, setExportingType] = useState<'excel' | 'pdf' | null>(null);
 
-  // Authoritative server-side KPI aggregation (never truncated by limit=100).
+  // Opt-in server-side KPI aggregation (backend currently does not expose /dashboard/summary).
+  const dashboardSummaryEnabled = process.env.NEXT_PUBLIC_ENABLE_DASHBOARD_SUMMARY === 'true';
   const {
     data: summaryData,
     isLoading: isLoadingSummary,
+    isFetching: isFetchingSummary,
+    isError: isErrorSummary,
     refetch: refetchSummary,
   } = useQuery({
     queryKey: ['dashboard', 'summary', regionId, selectedDate],
+    enabled: dashboardSummaryEnabled,
     queryFn: async () => {
       try {
         return await apiClient.get<DashboardSummaryDTO>('/dashboard/summary', {
@@ -59,21 +64,22 @@ export function useDashboardData({
           },
         });
       } catch (err) {
-        // Fallback gracefully if an older backend or test mock does not expose /dashboard/summary.
         if (err instanceof ApiClientError && err.status === 404) {
           return null;
         }
         throw err;
       }
     },
-    refetchInterval: 30_000,
+    refetchInterval: dashboardSummaryEnabled ? 30_000 : false,
     retry: false,
   });
 
   // Active employees sample for identity lookup & expiring contracts widget.
   const {
     data: activeEmployeesRes,
-    isLoading: isLoadingActiveEmployees,
+    isLoading: isLoadingActiveEmployeesRaw,
+    isFetching: isFetchingActiveEmployees,
+    isError: isErrorActiveEmployees,
     refetch: refetchActiveEmployees,
   } = useQuery({
     queryKey: ['employees', 'active-count', regionId],
@@ -87,7 +93,7 @@ export function useDashboardData({
         },
       }),
     staleTime: 60_000,
-    retry: false,
+    retry: 1,
   });
 
   const activeEmployeesList = useMemo(
@@ -107,6 +113,9 @@ export function useDashboardData({
   // Pending employee registrations (top 5 preview).
   const {
     data: pendingRegistrationsRes,
+    isLoading: isLoadingPendingRaw,
+    isFetching: isFetchingPending,
+    isError: isErrorPending,
     refetch: refetchPendingRegistrations,
   } = useQuery({
     queryKey: ['employees', 'pending-approval', regionId],
@@ -115,14 +124,38 @@ export function useDashboardData({
         query: { satker_id: regionId ?? undefined, account_status: 'PENDING_APPROVAL', limit: 5 },
       }),
     staleTime: 30_000,
-    retry: false,
+    retry: 1,
   });
   const pendingRegistrationsList = pendingRegistrationsRes?.data ?? [];
+
+  // Server-side expiring contracts query (never truncated by limit=100).
+  const {
+    data: expiringRes,
+    isLoading: isLoadingExpiringRaw,
+    isFetching: isFetchingExpiring,
+    refetch: refetchExpiring,
+  } = useQuery({
+    queryKey: ['employees', 'expiring-contracts', regionId],
+    queryFn: () =>
+      apiClient.getPaginated<EmployeeWithRelations[]>('/employees', {
+        query: {
+          satker_id: regionId ?? undefined,
+          account_status: 'ACTIVE',
+          role: 'EMPLOYEE',
+          contract_expiring_days: 30,
+          limit: 6,
+        },
+      }),
+    staleTime: 60_000,
+    retry: 1,
+  });
 
   // Live attendance feed (latest 20 rows for the table preview).
   const {
     data: attendanceRes,
     isLoading: isLoadingAttendance,
+    isFetching: isFetchingAttendance,
+    isError: isErrorAttendance,
     refetch: refetchAttendance,
   } = useQuery({
     queryKey: ['attendances', 'dashboard-feed', regionId, selectedDate],
@@ -201,7 +234,7 @@ export function useDashboardData({
   );
   const outsideRadiusCount = summaryData?.outside_radius_count ?? outsideRadiusRows.length;
 
-  const expiringEmployees = useMemo(() => {
+  const fallbackExpiringEmployees = useMemo(() => {
     return activeEmployeesList
       .filter((emp) => {
         if (!emp.contract_end) return false;
@@ -212,46 +245,68 @@ export function useDashboardData({
       .slice(0, 6);
   }, [activeEmployeesList, todayDefault]);
 
+  const expiringEmployees = expiringRes?.data ?? fallbackExpiringEmployees;
+  const expiringTotal = expiringRes?.meta?.total ?? expiringEmployees.length;
+
+  const hasSummary = summaryData !== undefined && summaryData !== null;
+  const isLoadingActiveEmployees = !hasSummary && (isLoadingSummary || isLoadingActiveEmployeesRaw);
+  const isLoadingAttendanceKpi = !hasSummary && (isLoadingSummary || isLoadingAttendance);
+  const isLoadingPendingKpi = !hasSummary && (isLoadingSummary || isLoadingPendingRaw);
+  const isLoadingPendingList = isLoadingPendingRaw;
+  const isLoadingContracts = isLoadingExpiringRaw && isLoadingActiveEmployeesRaw;
+
+  const isAnyLoading =
+    isLoadingActiveEmployees ||
+    isLoadingAttendance ||
+    isLoadingPendingList ||
+    isLoadingContracts;
+
+  const isAnyFetching =
+    isFetchingSummary ||
+    isFetchingActiveEmployees ||
+    isFetchingPending ||
+    isFetchingExpiring ||
+    isFetchingAttendance;
+
+  const isActiveEmployeesError = !hasSummary && isErrorActiveEmployees;
+  const isAttendanceKpiError = !hasSummary && isErrorAttendance;
+  const isPendingKpiError = !hasSummary && isErrorPending;
+  const hasError =
+    isErrorSummary || isErrorActiveEmployees || isErrorAttendance || isErrorPending;
+
+  const [isSlowLoading, setIsSlowLoading] = useState(false);
+  useEffect(() => {
+    if (!isAnyLoading) {
+      setIsSlowLoading(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsSlowLoading(true);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isAnyLoading]);
+
   const handleRefreshAll = () => {
     void Promise.all([
-      refetchSummary(),
+      ...(dashboardSummaryEnabled ? [refetchSummary()] : []),
       refetchActiveEmployees(),
       refetchPendingRegistrations(),
+      refetchExpiring(),
       refetchAttendance(),
     ]);
-    toast.info('Data dashboard diperbarui');
+    toast.info('Memuat ulang data dashboard...');
   };
 
   const handleExport = async (kind: 'excel' | 'pdf') => {
+    if (exportingType) return;
     setExportingType(kind);
     try {
-      const first = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-        query: {
-          satker_id: regionId ?? undefined,
-          start_date: selectedDate,
-          end_date: selectedDate,
-          page: 1,
-          limit: 100,
-        },
+      const records = await fetchAllPages<BackendAttendanceDTO>('/attendances', {
+        satker_id: regionId ?? undefined, start_date: selectedDate, end_date: selectedDate,
       });
-      const rows = first.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap));
-      const totalPages = first.meta?.total_pages ?? 1;
-      for (let p = 2; p <= totalPages && p <= 10; p++) {
-        const next = await apiClient.getPaginated<BackendAttendanceDTO[]>('/attendances', {
-          query: {
-            satker_id: regionId ?? undefined,
-            start_date: selectedDate,
-            end_date: selectedDate,
-            page: p,
-            limit: 100,
-          },
-        });
-        rows.push(
-          ...next.data.map((row) => normalizeAttendanceRecord(row, regionsMap, employeesMap)),
-        );
-      }
+      const rows = records.map(row => normalizeAttendanceRecord(row, regionsMap, employeesMap));
       const meta = {
-        title: 'Ringkasan Kehadiran Harian — AbsensiPro HRIS',
+        title: 'Ringkasan Kehadiran Harian — Yudha Nusantara HRIS',
         regionLabel: activeRegion ? `${activeRegion.name} (${activeRegion.code})` : 'Semua Wilayah',
         periodLabel: formatDateShort(selectedDate),
         regionsMap,
@@ -267,7 +322,7 @@ export function useDashboardData({
     } catch (err) {
       toast.error(
         'Export gagal',
-        err instanceof ApiClientError ? err.message : 'Gagal mengekspor data',
+        err instanceof Error ? err.message : 'Gagal mengekspor data',
       );
     } finally {
       setExportingType(null);
@@ -276,9 +331,22 @@ export function useDashboardData({
 
   return {
     exportingType,
-    isLoadingActiveEmployees: isLoadingSummary && isLoadingActiveEmployees,
+    isLoadingActiveEmployees,
+    isLoadingAttendanceKpi,
     isLoadingAttendance,
-    isLoadingContracts: isLoadingActiveEmployees,
+    isLoadingPendingKpi,
+    isLoadingPendingList,
+    isLoadingContracts,
+    isAnyLoading,
+    isAnyFetching,
+    isSlowLoading,
+    hasError,
+    isActiveEmployeesError,
+    isAttendanceKpiError,
+    isAttendanceError: isErrorAttendance,
+    isContractsError: isErrorActiveEmployees,
+    isPendingKpiError,
+    isPendingError: isErrorPending,
     totalActiveEmployees,
     pendingRegistrationsList,
     pendingRegistrationsCount,
@@ -291,7 +359,7 @@ export function useDashboardData({
     outsideRadiusRows,
     outsideRadiusCount,
     expiringEmployees,
-    expiringTotal: expiringEmployees.length,
+    expiringTotal,
     handleRefreshAll,
     handleExport,
   };

@@ -50,6 +50,16 @@ function MapInteractionBridge({
     map.flyTo(center, zoom, { duration: 0.5 });
   }, [map, center, zoom]);
 
+  useEffect(() => {
+    const container = map.getContainer();
+    if (typeof ResizeObserver === 'undefined' || !container) return;
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [map]);
+
   useMapEvents({
     click(e) {
       onMapClick(
@@ -121,6 +131,7 @@ export function GeofenceMap({
   }, [draftCenter, selectedLoc, locations]);
 
   const [mountKey, setMountKey] = useState<string | null>(null);
+  const [tileError, setTileError] = useState(false);
   useEffect(() => {
     setMountKey(`map-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     return () => setMountKey(null);
@@ -132,13 +143,17 @@ export function GeofenceMap({
         <MapContainer
           key={mountKey}
           center={mapView.center}
-        zoom={mapView.zoom}
-        zoomControl={false}
-        className={`w-full h-full min-h-[460px] ${isPickingLocation ? 'cursor-crosshair' : ''}`}
-      >
+          zoom={mapView.zoom}
+          zoomControl={false}
+          className={`w-full h-full min-h-[460px] ${isPickingLocation ? 'cursor-crosshair' : ''}`}
+        >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          eventHandlers={{
+            tileerror: () => setTileError(true),
+            tileload: () => setTileError(false),
+          }}
         />
         <MapInteractionBridge center={mapView.center} zoom={mapView.zoom} onMapClick={onMapClick} />
         <CustomZoomControls />
@@ -203,12 +218,23 @@ export function GeofenceMap({
         <div className="w-full h-full min-h-[460px] bg-surface-muted animate-pulse" />
       )}
 
-      <div className="pointer-events-none absolute top-4 left-4 z-[400] hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-card/95 border border-border shadow-sm">
-        <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-        <span className="font-label text-label-sm text-on-surface">
-          Klik pada peta untuk menetapkan koordinat titik geofence
-        </span>
-      </div>
+      {isPickingLocation && (
+        <div className="pointer-events-none absolute top-4 left-4 z-[400] hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-card/95 border border-border shadow-sm">
+          <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+          <span className="font-label text-label-sm text-on-surface">
+            Klik pada peta untuk menetapkan koordinat titik geofence
+          </span>
+        </div>
+      )}
+
+      {tileError && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-5 right-5 z-[400] px-3 py-1.5 rounded bg-warning-bg/95 border border-warning/30 text-on-warning-bg font-label text-label-sm shadow-sm"
+        >
+          Peta dasar tidak dapat dimuat (offline atau gangguan jaringan)
+        </div>
+      )}
     </div>
   );
 }

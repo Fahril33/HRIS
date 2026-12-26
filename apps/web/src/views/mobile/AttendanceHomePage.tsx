@@ -20,7 +20,7 @@ import {
   REGION_TIMEZONE_ABBR,
   haversineMeters,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, Modal, Select, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Modal, QueryErrorState, Select, Textarea, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
@@ -58,6 +58,14 @@ export function AttendanceHomePage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const cameraAttemptRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'paused' | 'error'>('initializing');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -75,6 +83,8 @@ export function AttendanceHomePage() {
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  // Stable per-capture idempotency key so network-timeout retries send the exact same key.
+  const submitIdempotencyKeyRef = useRef<string | null>(null);
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -86,6 +96,10 @@ export function AttendanceHomePage() {
     data: todayV2,
     dataUpdatedAt: todayFetchedAt,
     isLoading: loadingTodayAttendance,
+    isError: isErrorTodayAttendance,
+    error: todayAttendanceError,
+    refetch: refetchTodayAttendance,
+    isFetching: fetchingTodayAttendance,
   } = useQuery({
     queryKey: ['attendances', 'today-v2'],
     queryFn: () =>
@@ -143,8 +157,37 @@ export function AttendanceHomePage() {
   }, [todayV2?.server_time, todayFetchedAt]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+
+    const startTick = () => {
+      if (id !== null) return;
+      id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    };
+
+    const stopTick = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopTick();
+      } else {
+        setNowTick(Date.now());
+        startTick();
+      }
+    };
+
+    if (!document.hidden) {
+      startTick();
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopTick();
+    };
   }, []);
 
   const currentServerDateObj = useMemo(
@@ -252,6 +295,10 @@ export function AttendanceHomePage() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => undefined);
       }
+      // Guard against blur/unmount occurring while video.play() was pending
+      if (attemptId !== cameraAttemptRef.current || streamRef.current !== stream) {
+        return;
+      }
       setCameraStatus('ready');
     } catch (err) {
       if (attemptId !== cameraAttemptRef.current) return;
@@ -325,6 +372,7 @@ export function AttendanceHomePage() {
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!mountedRef.current) return;
         setGps({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -335,9 +383,11 @@ export function AttendanceHomePage() {
         setIsLocating(false);
       },
       (err) => {
+        if (!mountedRef.current) return;
         if (err.code === err.POSITION_UNAVAILABLE) {
           navigator.geolocation.getCurrentPosition(
             (pos) => {
+              if (!mountedRef.current) return;
               setGps({
                 lat: pos.coords.latitude,
                 lng: pos.coords.longitude,
@@ -348,9 +398,10 @@ export function AttendanceHomePage() {
               setIsLocating(false);
             },
             () => {
+              if (!mountedRef.current) return;
               setIsLocating(false);
               setGpsError(
-                'Lokasi perangkat belum tersedia (CoreLocation). Coba nyalakan Wi-Fi/Lokasi atau gunakan Simulasi GPS Demo.',
+                'Lokasi perangkat belum tersedia. Pastikan Wi-Fi dan layanan lokasi (GPS) aktif lalu coba muat ulang.',
               );
             },
             { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
@@ -375,9 +426,11 @@ export function AttendanceHomePage() {
       return;
     }
 
+    let cancelled = false;
     setIsLocating(true);
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        if (cancelled || !mountedRef.current) return;
         setGps({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -388,9 +441,11 @@ export function AttendanceHomePage() {
         setIsLocating(false);
       },
       (err) => {
+        if (cancelled || !mountedRef.current) return;
         if (err.code === err.POSITION_UNAVAILABLE) {
           navigator.geolocation.getCurrentPosition(
             (pos) => {
+              if (cancelled || !mountedRef.current) return;
               setGps({
                 lat: pos.coords.latitude,
                 lng: pos.coords.longitude,
@@ -401,9 +456,10 @@ export function AttendanceHomePage() {
               setIsLocating(false);
             },
             () => {
+              if (cancelled || !mountedRef.current) return;
               setIsLocating(false);
               setGpsError(
-                'Lokasi perangkat belum tersedia (CoreLocation). Aktifkan Wi-Fi/Lokasi atau gunakan Simulasi GPS Demo.',
+                'Lokasi perangkat belum tersedia. Pastikan Wi-Fi dan layanan lokasi (GPS) aktif lalu coba muat ulang.',
               );
             },
             { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
@@ -421,6 +477,7 @@ export function AttendanceHomePage() {
     );
 
     return () => {
+      cancelled = true;
       navigator.geolocation.clearWatch(watchId);
     };
   }, []);
@@ -551,7 +608,14 @@ export function AttendanceHomePage() {
     try {
       setIsSubmitting(true);
       const endpoint = pendingAction === 'in' ? '/attendances/clock-in' : '/attendances/clock-out';
-      const idempotencyKey = `${pendingAction}-${user.id}-${localDate}-${Date.now()}`;
+      if (!submitIdempotencyKeyRef.current) {
+        const suffix =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        submitIdempotencyKeyRef.current = `${pendingAction}-${user.id}-${localDate}-${suffix}`;
+      }
+      const idempotencyKey = submitIdempotencyKeyRef.current;
 
       const formData = new FormData();
       formData.append('latitude', String(effectiveGps.lat));
@@ -567,7 +631,7 @@ export function AttendanceHomePage() {
         }
       }
       if (captured.blob) {
-        formData.append('selfie', captured.blob, `selfie-${pendingAction}.webp`);
+        formData.append('selfie', captured.blob, `selfie-${pendingAction}.${captured.ext}`);
       }
 
       const result = await apiClient.post<{
@@ -587,6 +651,7 @@ export function AttendanceHomePage() {
         `Tercatat pukul ${formatTimeShort(ts, timeZone)} ${tzAbbr} • Status: ${statusLabel}`,
       );
 
+      submitIdempotencyKeyRef.current = null;
       setCaptured(null);
       setPendingAction(null);
       setNotes('');
@@ -606,6 +671,21 @@ export function AttendanceHomePage() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {isErrorTodayAttendance && !todayV2 && (
+        <Card>
+          <QueryErrorState
+            title="Gagal memuat jadwal absensi hari ini"
+            message={
+              todayAttendanceError instanceof ApiClientError
+                ? todayAttendanceError.message
+                : 'Tidak dapat terhubung ke layanan absensi. Periksa koneksi internet Anda lalu coba muat ulang.'
+            }
+            onRetry={() => void refetchTodayAttendance()}
+            isRetrying={fetchingTodayAttendance}
+          />
+        </Card>
+      )}
+
       {/* Hero Card: Live Server Clock & Shift */}
       <Card>
         <CardContent className="p-4 flex flex-col items-center text-center gap-2">
@@ -799,7 +879,7 @@ export function AttendanceHomePage() {
                   <>
                     {/* Face-guide oval overlay */}
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed border-on-primary/80" />
+                      <div className="w-28 h-36 sm:w-40 sm:h-52 rounded-full border-2 border-dashed border-on-primary/80" />
                     </div>
 
                     {/* Live badge */}
@@ -885,6 +965,11 @@ export function AttendanceHomePage() {
                       </button>
                     ))}
                   </div>
+                  <p className="font-body text-body-sm text-outline">
+                    {workMode === 'WFO'
+                      ? 'WFO mewajibkan posisi berada di dalam radius geofence site.'
+                      : 'Mode WFH / Dinas Luar mengizinkan absen di luar radius geofence. Mode & shift tidak dapat diubah sendiri setelah absen masuk.'}
+                  </p>
                 </div>
 
                 {todayV2 && !todayV2.is_shift_locked && todayV2.available_shifts.length > 0 && (
@@ -904,7 +989,7 @@ export function AttendanceHomePage() {
           )}
 
           {/* Mandatory or Optional Notes */}
-          {(notesRequired || isFlexible) && (
+          {(notesRequired || isFlexible || bypassGeofenceForMode) && (
             <Card>
               <CardContent className="p-3.5">
                 <Textarea
@@ -918,10 +1003,15 @@ export function AttendanceHomePage() {
                   maxLength={500}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
+                  error={
+                    notesRequired && !notes.trim()
+                      ? 'Catatan lokasi/penugasan wajib diisi sebelum absen.'
+                      : undefined
+                  }
                   placeholder={
                     notesRequired
                       ? 'Jelaskan lokasi tugas Anda karena absen di luar radius site...'
-                      : 'Contoh: Tugas pengawalan area parkir...'
+                      : 'Contoh: Tugas pengawalan area parkir / lokasi WFH...'
                   }
                   hint={
                     notesRequired
@@ -986,6 +1076,7 @@ export function AttendanceHomePage() {
         open={Boolean(captured && pendingAction)}
         onClose={() => {
           if (!isSubmitting) {
+            submitIdempotencyKeyRef.current = null;
             setCaptured(null);
             setPendingAction(null);
           }
@@ -994,12 +1085,14 @@ export function AttendanceHomePage() {
         description="Periksa hasil foto selfie dan watermark sebelum dikirim."
         size="sm"
         closeOnBackdrop={!isSubmitting}
+        closeOnEscape={!isSubmitting}
         footer={
           <>
             <Button
               variant="secondary"
               disabled={isSubmitting}
               onClick={() => {
+                submitIdempotencyKeyRef.current = null;
                 setCaptured(null);
                 setPendingAction(null);
               }}
@@ -1024,12 +1117,33 @@ export function AttendanceHomePage() {
               alt="Pratinjau selfie dengan watermark absensi"
               className="w-full rounded border border-border object-cover aspect-[4/3]"
             />
-            <div className="rounded bg-surface-muted px-3 py-2 flex items-center justify-between text-body-sm text-on-surface-muted tabular-nums">
-              <span>Ukuran kompresi ({captured.ext.toUpperCase()})</span>
-              <span className="font-mono text-mono-sm text-on-surface">
-                {Math.round(captured.sizeBytes / 1024)} KB / 120 KB
-              </span>
+            <div className="rounded bg-surface-muted px-3 py-2 flex flex-col gap-1 text-body-sm text-on-surface-muted">
+              <div className="flex items-center justify-between tabular-nums">
+                <span>Ukuran kompresi ({captured.ext.toUpperCase()})</span>
+                <span className="font-mono text-mono-sm text-on-surface">
+                  {Math.round(captured.sizeBytes / 1024)} KB / 120 KB
+                </span>
+              </div>
+              {pendingAction === 'in' && (
+                <div className="flex items-center justify-between">
+                  <span>Mode Kerja</span>
+                  <span className="font-label text-on-surface">
+                    {workMode === 'WFO' ? 'WFO' : workMode === 'WFH' ? 'WFH' : 'Dinas Luar'}
+                  </span>
+                </div>
+              )}
+              {pendingAction === 'in' && selectedShiftId && todayV2?.available_shifts?.length ? (
+                <div className="flex items-center justify-between">
+                  <span>Shift</span>
+                  <span className="font-label text-on-surface">
+                    {todayV2.available_shifts.find((s) => s.id === selectedShiftId)?.name ?? 'Aktif'}
+                  </span>
+                </div>
+              ) : null}
             </div>
+            <p className="font-body text-body-sm text-outline">
+              Data absensi tidak dapat diubah sendiri setelah dikirim. Untuk koreksi, hubungi Admin HRD.
+            </p>
             {notes.trim() && (
               <div className="rounded border border-border px-3 py-2 text-body-sm">
                 <span className="font-label text-label-sm text-outline block">Catatan:</span>

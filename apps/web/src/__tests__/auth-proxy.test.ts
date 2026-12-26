@@ -295,4 +295,13 @@ describe('Same-origin credential boundary', () => {
     expect(response.headers.get('set-cookie')).toContain('__Host-hris-access=');
     expect(response.headers.get('set-cookie')).toContain('Secure');
   });
+
+  it('normalizes API_ORIGIN with /api/v1/ suffix without duplicating /api/v1', async () => {
+    vi.stubEnv('API_ORIGIN', 'https://api.yudhanusantara.com/api/v1/');
+    vi.mocked(fetch).mockResolvedValue(json({ status: 'healthy' }));
+    const response = await proxyApi(request('healthz', 'GET'), ['healthz']);
+    expect(response.status).toBe(200);
+    const calledTarget = vi.mocked(fetch).mock.calls[0]?.[0];
+    expect(String(calledTarget)).toBe('https://api.yudhanusantara.com/api/v1/healthz');
+  });
 });

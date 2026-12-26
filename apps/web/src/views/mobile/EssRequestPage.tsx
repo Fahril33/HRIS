@@ -15,7 +15,6 @@ import {
   APPROVAL_STATUSES,
   APPROVAL_STATUS_LABELS,
   ESS_ATTACHMENT_MAX_BYTES,
-  ESS_ATTACHMENT_MIME_TYPES,
   LEAVE_CATEGORIES,
   LEAVE_CATEGORY_LABELS,
   LeaveRequestFormSchema,
@@ -34,6 +33,7 @@ import {
   EmptyState,
   Input,
   Modal,
+  QueryErrorState,
   Select,
   Textarea,
   useToast,
@@ -41,7 +41,10 @@ import {
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
+import { toSafeExternalUrl } from '@/lib/safeUrl';
 import { getLocalTodayIso } from '@/features/admin-ops/format';
+import { getErrorMessage } from '@/features/admin-hr/formatters';
+import { compressImageFile, formatFileSize } from '@/features/mobile/imageCompression';
 import {
   APPROVAL_STATUS_BADGE_VARIANT,
   LEAVE_CATEGORY_BADGE_VARIANT,
@@ -60,8 +63,6 @@ const STATUS_TABS: Array<{ key: StatusFilter; label: string }> = [
     label: APPROVAL_STATUS_LABELS[status],
   })),
 ];
-
-const ALLOWED_ATTACHMENT_MIMES = new Set<string>(ESS_ATTACHMENT_MIME_TYPES);
 
 export function EssRequestPage() {
   const { isAuthenticated } = useAuth();
@@ -103,7 +104,12 @@ export function EssRequestPage() {
     staleTime: 5 * 60_000,
   });
 
-  const { data: quotas = [] } = useQuery({
+  const {
+    data: quotas = [],
+    isLoading: isLoadingQuotas,
+    isError: isErrorQuotas,
+    refetch: refetchQuotas,
+  } = useQuery({
     queryKey: ['leave-requests', 'quota', currentYear],
     queryFn: () =>
       apiClient.get<LeaveQuotaItem[]>('/leave-requests/quota', {
@@ -112,7 +118,14 @@ export function EssRequestPage() {
     enabled: isAuthenticated,
   });
 
-  const { data: requests = [], isLoading } = useQuery({
+  const {
+    data: requests = [],
+    isLoading,
+    isError: isErrorRequests,
+    error: requestsError,
+    refetch: refetchRequests,
+    isFetching: fetchingRequests,
+  } = useQuery({
     queryKey: ['leave-requests', 'list', 'mobile', statusFilter],
     queryFn: () =>
       apiClient.get<LeaveRequestItem[]>('/leave-requests', {
@@ -163,23 +176,36 @@ export function EssRequestPage() {
     setModalMode('edit');
   };
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0] ?? null;
     if (!file) {
       setAttachmentFile(null);
       return;
     }
-    if (!ALLOWED_ATTACHMENT_MIMES.has(file.type)) {
-      toast.error('Format file tidak didukung', 'Lampiran harus berupa PDF, JPG, atau PNG.');
-      e.target.value = '';
-      return;
+    try {
+      const result = await compressImageFile(file, {
+        allowPdf: true,
+        maxBytes: Math.floor(1.5 * 1024 * 1024),
+        maxPdfBytes: ESS_ATTACHMENT_MAX_BYTES,
+        maxDimension: 1600,
+      });
+      setAttachmentFile(result.file);
+      if (result.wasCompressed) {
+        toast.info(
+          'Foto lampiran dikompresi',
+          `${formatFileSize(result.originalSize)} → ${formatFileSize(result.compressedSize)}`,
+        );
+      }
+    } catch (err) {
+      setAttachmentFile(null);
+      toast.error(
+        'Lampiran tidak valid',
+        err instanceof Error ? err.message : 'Lampiran harus berupa gambar (JPG/PNG/WebP/HEIC) atau PDF maks 2 MB.',
+      );
+    } finally {
+      inputEl.value = '';
     }
-    if (file.size > ESS_ATTACHMENT_MAX_BYTES) {
-      toast.error('Ukuran file terlalu besar', 'Ukuran lampiran maksimal 2 MB.');
-      e.target.value = '';
-      return;
-    }
-    setAttachmentFile(file);
   };
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -240,12 +266,7 @@ export function EssRequestPage() {
         queryClient.invalidateQueries({ queryKey: ['leave-requests'] }),
       ]);
     } catch (err) {
-      const msg =
-        err instanceof ApiClientError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Gagal mengirim pengajuan.';
+      const msg = getErrorMessage(err, 'Gagal mengirim pengajuan.');
       setFormError(msg);
       toast.error(modalMode === 'edit' ? 'Gagal memperbarui pengajuan' : 'Gagal mengajukan', msg);
     } finally {
@@ -303,8 +324,21 @@ export function EssRequestPage() {
               >
                 {primaryQuota
                   ? `${primaryQuota.name}: Sisa ${primaryQuota.remaining_days} Hari`
-                  : 'Memuat kuota cuti...'}
+                  : isLoadingQuotas
+                    ? 'Memuat kuota cuti...'
+                    : isErrorQuotas
+                      ? 'Gagal memuat kuota cuti'
+                      : 'Belum ada kuota cuti aktif'}
               </p>
+              {isErrorQuotas && (
+                <button
+                  type="button"
+                  onClick={() => void refetchQuotas()}
+                  className="text-left font-label text-label-sm text-accent hover:underline"
+                >
+                  Coba muat ulang kuota
+                </button>
+              )}
               {primaryQuota && (
                 <span className="font-body text-body-sm text-outline tabular-nums">
                   Kuota {primaryQuota.annual_quota} • Terpakai {primaryQuota.used_days} • Menunggu {primaryQuota.pending_days}
@@ -383,6 +417,15 @@ export function EssRequestPage() {
               />
             ))}
           </div>
+        ) : isErrorRequests ? (
+          <Card>
+            <QueryErrorState
+              title="Gagal memuat pengajuan ESS"
+              message={getErrorMessage(requestsError, 'Terjadi gangguan saat memuat riwayat pengajuan cuti/sakit.')}
+              onRetry={() => void refetchRequests()}
+              isRetrying={fetchingRequests}
+            />
+          </Card>
         ) : requests.length === 0 ? (
           <Card>
             <EmptyState
@@ -530,16 +573,21 @@ export function EssRequestPage() {
         description={
           modalMode === 'edit'
             ? 'Pengajuan hanya dapat diubah selama masih berstatus Menunggu HRD.'
-            : 'Pilih kategori, rentang tanggal kerja, dan lampiran pendukung bila diperlukan.'
+            : 'Pilih kategori, rentang tanggal kerja, dan lampiran pendukung bila diperlukan. Pengajuan akan terkunci setelah mulai diproses HRD.'
         }
         size="md"
         closeOnBackdrop={!isSubmitting}
       >
-        <form onSubmit={(e) => void handleFormSubmit(e)} className="flex flex-col gap-4">
+        <form noValidate onSubmit={(e) => void handleFormSubmit(e)} className="flex flex-col gap-4">
           <Select
             label="Kategori Pengajuan"
             required
             disabled={modalMode === 'edit'}
+            hint={
+              modalMode === 'edit'
+                ? 'Kategori tidak dapat diubah saat mengedit. Batalkan lalu buat pengajuan baru untuk mengganti kategori.'
+                : undefined
+            }
             value={category}
             onChange={(e) => {
               const next = e.target.value as LeaveCategory;
@@ -560,8 +608,19 @@ export function EssRequestPage() {
               required
               value={leaveTypeId}
               onChange={(e) => setLeaveTypeId(e.target.value)}
+              hint={
+                leaveTypes.length === 0
+                  ? 'Belum ada jenis cuti aktif yang tersedia. Hubungi HRD bila Anda memerlukan jenis cuti baru.'
+                  : undefined
+              }
               options={[
-                { value: '', label: '— Pilih Jenis Cuti —' },
+                {
+                  value: '',
+                  label:
+                    leaveTypes.length === 0
+                      ? '— Belum ada jenis cuti aktif —'
+                      : '— Pilih Jenis Cuti —',
+                },
                 ...leaveTypes.map((lt) => {
                   const q = quotaByTypeId.get(lt.id);
                   const quotaNote = q
@@ -576,7 +635,7 @@ export function EssRequestPage() {
             />
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Tanggal Mulai"
               type="date"
@@ -613,7 +672,9 @@ export function EssRequestPage() {
             label="Alasan / Keterangan"
             required
             rows={3}
+            minLength={5}
             maxLength={500}
+            hint="Minimal 5 karakter, maksimal 500 karakter."
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Jelaskan keperluan cuti, izin, atau keterangan sakit (min. 5 karakter)..."
@@ -639,8 +700,8 @@ export function EssRequestPage() {
               </div>
               <input
                 type="file"
-                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                onChange={handleFileChange}
+                accept=".pdf,image/*,.heic,.heif"
+                onChange={(e) => void handleFileChange(e)}
                 className="sr-only"
               />
               {attachmentFile && (
@@ -717,18 +778,18 @@ export function EssRequestPage() {
         title={previewAttachment?.title ?? 'Lampiran Pengajuan'}
         size="md"
       >
-        {previewAttachment?.url && (
+        {toSafeExternalUrl(previewAttachment?.url) && (
           <div className="flex flex-col gap-3">
-            {isPdfAttachment(previewAttachment.url) ? (
+            {isPdfAttachment(previewAttachment!.url) ? (
               <div className="rounded border border-border bg-surface p-5 flex flex-col items-center text-center gap-3">
                 <FileText className="w-10 h-10 text-accent" aria-hidden="true" />
                 <p className="font-body text-body-md text-on-surface">
                   Dokumen PDF siap dibuka melalui tautan aman.
                 </p>
                 <a
-                  href={previewAttachment.url}
+                  href={toSafeExternalUrl(previewAttachment!.url) ?? '#'}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 font-label text-label-md text-accent hover:underline"
                 >
                   <span>Buka Dokumen PDF</span>
@@ -737,8 +798,8 @@ export function EssRequestPage() {
               </div>
             ) : (
               <img
-                src={previewAttachment.url}
-                alt={previewAttachment.title}
+                src={toSafeExternalUrl(previewAttachment!.url) ?? undefined}
+                alt={previewAttachment!.title}
                 className="w-full rounded border border-border object-contain max-h-[60vh]"
               />
             )}

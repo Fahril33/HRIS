@@ -8,6 +8,7 @@ import {
   type RpcErrorCode,
 } from '@hris/shared';
 import { env } from '@/env';
+import { sanitizeDownloadFilename } from '@/lib/safeUrl';
 import { getConnectionStatus } from './connectionState';
 
 export type CriticalOperation = 'clock_in' | 'clock_out' | 'mutation';
@@ -114,8 +115,19 @@ function buildUrl(
   return qs ? `${fullPath}?${qs}` : fullPath;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function resolveOfflineMessage(op?: CriticalOperation): string {
@@ -171,10 +183,10 @@ async function performRequest<T>(
   const offline =
     (typeof navigator !== 'undefined' && !navigator.onLine) || getConnectionStatus() === 'offline';
 
-  if (!isGet && !options.allowOffline && offline) {
+  if (!options.allowOffline && offline) {
     throw new ApiClientError(resolveOfflineMessage(options.criticalOperation), {
       status: 0,
-      code: 'OFFLINE_BLOCKED',
+      code: isGet ? 'OFFLINE' : 'OFFLINE_BLOCKED',
     });
   }
 
@@ -308,10 +320,14 @@ async function performRequest<T>(
       }
 
       lastNetworkError = err;
-      const canRetry = isGet && attempt < maxAttempts - 1;
+      const stillOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const canRetry = isGet && !stillOffline && attempt < maxAttempts - 1;
       if (canRetry) {
         const backoffMs = 400 * Math.pow(2, attempt);
-        await sleep(backoffMs);
+        await sleep(backoffMs, options.signal);
+        if (options.signal?.aborted) {
+          throw new ApiClientError('Permintaan dibatalkan.', { status: 0, code: 'ABORTED' });
+        }
         continue;
       }
     }
@@ -349,7 +365,20 @@ export async function apiRequestWithMeta<T>(
 ): Promise<{ data: T; meta?: PaginationMeta }> {
   const exec = async () => {
     const res = await performRequest<T>(path, options);
-    return { data: res.data, meta: res.meta };
+    const rawMeta = res.meta as (PaginationMeta & { limit?: number }) | undefined;
+    const meta: PaginationMeta | undefined = rawMeta
+      ? (() => {
+          const pageSize = Math.max(1, rawMeta.page_size || rawMeta.limit || 20);
+          const total = rawMeta.total ?? 0;
+          return {
+            page: rawMeta.page || 1,
+            page_size: pageSize,
+            total,
+            total_pages: rawMeta.total_pages ?? Math.max(1, Math.ceil(total / pageSize)),
+          };
+        })()
+      : undefined;
+    return { data: res.data, meta };
   };
 
   if (options.lockKey) {
@@ -363,6 +392,15 @@ export async function downloadApiBlob(
   options: Omit<ApiRequestOptions, 'method' | 'body'> = {},
   hasRetriedUnauthorized = false,
 ): Promise<{ blob: Blob; filename: string | null }> {
+  const offline =
+    (typeof navigator !== 'undefined' && !navigator.onLine) || getConnectionStatus() === 'offline';
+  if (!options.allowOffline && offline) {
+    throw new ApiClientError('Koneksi internet terputus. Berkas tidak dapat diunduh saat offline.', {
+      status: 0,
+      code: 'OFFLINE',
+    });
+  }
+
   const url = buildUrl(path, options.query);
   const timeoutMs = options.timeoutMs ?? 25_000;
   const headers = new Headers(options.headers);
@@ -373,18 +411,35 @@ export async function downloadApiBlob(
   headers.set('X-Request-Timezone', options.timezone ?? clientConfig.getTimezone());
   headers.delete('Authorization');
 
-  const response = await executeFetchWithTimeout(
-    url,
-    {
-      method: 'GET',
-      headers,
-      signal: options.signal,
-      cache: 'no-store',
-      credentials: 'same-origin',
-      redirect: 'error',
-    },
-    timeoutMs,
-  );
+  let response: Response;
+  try {
+    response = await executeFetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers,
+        signal: options.signal,
+        cache: 'no-store',
+        credentials: 'same-origin',
+        redirect: 'error',
+      },
+      timeoutMs,
+    );
+  } catch (err) {
+    if (options.signal?.aborted) {
+      throw new ApiClientError('Unduhan dibatalkan.', { status: 0, code: 'ABORTED' });
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiClientError('Unduhan terlalu lama. Periksa koneksi lalu ulangi.', {
+        status: 0,
+        code: 'TIMEOUT',
+      });
+    }
+    throw new ApiClientError('Gagal menghubungi server untuk mengunduh berkas.', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  }
 
   if (
     response.status === 401 &&
@@ -427,10 +482,65 @@ export async function downloadApiBlob(
   const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
   const plainMatch = /filename="?([^";]+)"?/i.exec(disposition);
   const rawName = utf8Match?.[1] ?? plainMatch?.[1] ?? null;
-  const filename = rawName ? decodeURIComponent(rawName.trim()) : null;
+  let filename = rawName?.trim() ?? null;
+  if (utf8Match && filename) {
+    try { filename = decodeURIComponent(filename); } catch { /* Preserve a malformed encoded filename. */ }
+  }
+  filename = filename ? sanitizeDownloadFilename(filename) : null;
+
+  const reader = response.body?.getReader();
+  if (!reader) throw new ApiClientError('Berkas kosong.', { code: 'INVALID_DOCUMENT' });
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let downloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const onAbortStream = () => {
+    void reader.cancel();
+  };
+  if (options.signal) {
+    if (options.signal.aborted) {
+      void reader.cancel();
+      reader.releaseLock();
+      throw new ApiClientError('Unduhan dibatalkan.', { status: 0, code: 'ABORTED' });
+    }
+    options.signal.addEventListener('abort', onAbortStream, { once: true });
+  }
+  try {
+    downloadTimer = setTimeout(() => { timedOut = true; void reader.cancel(); }, timeoutMs);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(new Uint8Array(value));
+    }
+    if (options.signal?.aborted) {
+      throw new ApiClientError('Unduhan dibatalkan.', { status: 0, code: 'ABORTED' });
+    }
+    if (timedOut) throw new ApiClientError('Unduhan terlalu lama. Silakan ulangi.', { code: 'TIMEOUT' });
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    if (options.signal?.aborted) {
+      throw new ApiClientError('Unduhan dibatalkan.', { status: 0, code: 'ABORTED' });
+    }
+    throw new ApiClientError('Koneksi terputus saat mengunduh berkas. Silakan ulangi.', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  } finally {
+    clearTimeout(downloadTimer);
+    options.signal?.removeEventListener('abort', onAbortStream);
+    reader.releaseLock();
+  }
+  const blob = new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
+  const prefix = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  const isPdf = /(?:\/pdf|letter\.pdf)$/.test(path);
+  const isWorkbook = path === '/payslips/export' || path === '/attendances/export';
+  const pdfHeader = String.fromCharCode(...prefix.slice(0, 5)) === '%PDF-';
+  const zipHeader = prefix[0] === 0x50 && prefix[1] === 0x4b && prefix[2] === 3 && prefix[3] === 4;
+  if (!blob.size || (isPdf && !pdfHeader) || (isWorkbook && !zipHeader)) {
+    throw new ApiClientError('Berkas yang diterima tidak valid. Silakan ulangi unduhan.', { code: 'INVALID_DOCUMENT' });
+  }
 
   return {
-    blob: await response.blob(),
+    blob,
     filename,
   };
 }

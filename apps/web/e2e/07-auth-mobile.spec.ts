@@ -139,7 +139,8 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
     await page.getByLabel('Nomor HP').fill('081234560001');
     await page.getByLabel('Satker / Lokasi Penempatan').selectOption(SATKER_ID);
     await page.getByLabel('Jabatan').selectOption(POS_ID);
-    await page.getByLabel('Kata Sandi').fill('Password123!');
+    await page.getByLabel(/^Kata Sandi/).fill('Password123!');
+    await page.getByLabel(/^Konfirmasi Kata Sandi/).fill('Password123!');
     await page.getByRole('button', { name: 'Kirim Pendaftaran' }).click();
 
     await expect(page.getByRole('button', { name: 'Kembali ke Halaman Login' })).toBeVisible();
@@ -246,8 +247,8 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
           fine_amount_idr: 25_000,
           is_outside_radius: true,
           clock_in_distance_m: 185,
-          clock_in_photo_path: '2026/12/selfie-in-1.webp',
-          clock_out_photo_path: '2026/12/selfie-out-1.webp',
+          clock_in_photo_path: SAMPLE_PNG_DATA_URI,
+          clock_out_photo_path: SAMPLE_PNG_DATA_URI,
           notes: 'Macet di jalan poros',
           corrected_at: '2026-12-18T10:00:00Z',
           shift: shiftPagi,
@@ -255,12 +256,6 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
         },
       ]),
     );
-
-    let signedUrlCalls = 0;
-    await page.route('**/api/v1/storage/signed-url', async (route) => {
-      signedUrlCalls += 1;
-      return jsonOk(route, { signed_url: SAMPLE_PNG_DATA_URI, expires_in: 300 });
-    });
 
     await page.goto('/m/riwayat');
     const item = page.getByTestId('mobile-riwayat-item').first();
@@ -275,7 +270,6 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
     await expect(dialog.getByText('Macet di jalan poros')).toBeVisible();
     await expect(dialog.getByAltText('Selfie absen masuk')).toHaveAttribute('src', SAMPLE_PNG_DATA_URI);
     await expect(dialog.getByAltText('Selfie absen pulang')).toHaveAttribute('src', SAMPLE_PNG_DATA_URI);
-    expect(signedUrlCalls).toBeGreaterThanOrEqual(2);
   });
 
   test('Mobile /m/profil submits phone update, password change, and logout', async ({ page }) => {

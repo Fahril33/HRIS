@@ -30,7 +30,7 @@ export function downloadEmployeePayslipPdf(params: {
   doc.rect(0, 0, doc.internal.pageSize.getWidth(), 86, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(16);
-  doc.text('AbsensiPro — Slip Gaji Karyawan', 40, 38);
+  doc.text('Yudha Nusantara HRIS — Slip Gaji Karyawan', 40, 38);
   doc.setFontSize(10);
   doc.text(`Periode: ${periodLabel} • Status: ${deduction ? 'Terbit (Finalized)' : 'Estimasi Belum Final'}`, 40, 58);
 
@@ -107,7 +107,7 @@ export function downloadEmployeePayslipPdf(params: {
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `Dicetak otomatis oleh AbsensiPro pada ${new Date().toLocaleString('id-ID')}. Dokumen ini sah sebagai ringkasan digital.`,
+    `Dicetak otomatis oleh Yudha Nusantara HRIS pada ${new Date().toLocaleString('id-ID')}. Dokumen ini sah sebagai ringkasan digital.`,
     40,
     afterDeductionsY + 86,
   );

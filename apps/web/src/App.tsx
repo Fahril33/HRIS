@@ -1,23 +1,41 @@
 'use client';
 
-import { useState } from 'react';
-import { BrowserRouter } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { BrowserRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConnectionProvider } from '@/core/connection/ConnectionProvider';
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { RegionFilterProvider } from '@/core/region/RegionFilterContext';
 import { LayoutPreferenceProvider } from '@/core/ui/LayoutPreferenceContext';
-import { ToastProvider } from '@/components/ui';
+import { registerServiceWorker } from '@/core/pwa/registerServiceWorker';
+import { RouteErrorBoundary, ToastProvider } from '@/components/ui';
+import { DownloadNotice } from '@/features/documents/DownloadNotice';
 import { AppRoutes } from './routes';
 
+function RootRouteBoundary() {
+  const location = useLocation();
+  return (
+    <RouteErrorBoundary scope="app" resetKey={location.pathname}>
+      <AppRoutes />
+    </RouteErrorBoundary>
+  );
+}
+
 export function App() {
+  useEffect(() => {
+    registerServiceWorker();
+  }, []);
+
   const [queryClient] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            staleTime: 60_000,
+            gcTime: 15 * 60_000,
+            networkMode: 'offlineFirst',
             refetchOnWindowFocus: false,
+            refetchOnReconnect: true,
             retry: false,
           },
           mutations: {
@@ -35,7 +53,8 @@ export function App() {
             <RegionFilterProvider>
               <LayoutPreferenceProvider>
                 <ToastProvider>
-                  <AppRoutes />
+                  <RootRouteBoundary />
+                  <DownloadNotice />
                 </ToastProvider>
               </LayoutPreferenceProvider>
             </RegionFilterProvider>

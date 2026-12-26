@@ -1,10 +1,17 @@
-import { Suspense } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
-import { Banknote, CalendarCheck, Camera, FileText, LayoutDashboard, User } from 'lucide-react';
+import { Suspense, useEffect } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Banknote, CalendarCheck, Camera, ClipboardList, FileText, LayoutDashboard, User } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { ModuleLoader } from '@/components/ui';
+import { ModuleLoader, RouteErrorBoundary } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
+import {
+  MOBILE_WARMUP_ROUTES,
+  prefetchRouteChunk,
+  prefetchRouteData,
+  warmUpRoutesOnIdle,
+} from '@/core/navigation/routePreload';
 
 interface MobileNavItem {
   to: string;
@@ -17,6 +24,7 @@ interface MobileNavItem {
 const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { to: '/m/absen', label: 'Absen', icon: Camera },
   { to: '/m/riwayat', label: 'Riwayat', icon: CalendarCheck },
+  { to: '/m/laporan', label: 'Laporan', icon: ClipboardList },
   { to: '/m/ess', label: 'ESS', icon: FileText },
   { to: '/m/slip', label: 'Slip', icon: Banknote },
   { to: '/m/profil', label: 'Profil', icon: User },
@@ -24,9 +32,21 @@ const MOBILE_NAV_ITEMS: MobileNavItem[] = [
 
 export function EmployeeMobileShell() {
   const { isAdmin } = useAuth();
+  const queryClient = useQueryClient();
+  const location = useLocation();
+
+  // Warm up sibling mobile route chunks during browser idle time for instant tab switching.
+  useEffect(() => {
+    return warmUpRoutesOnIdle(MOBILE_WARMUP_ROUTES, location.pathname);
+  }, [location.pathname]);
+
+  const handleNavIntent = (to: string) => {
+    prefetchRouteChunk(to);
+    prefetchRouteData(queryClient, to);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col mx-auto bg-surface-user overflow-x-clip max-w-md md:max-w-5xl md:px-4">
+    <div className="min-h-screen min-h-[100dvh] flex flex-col mx-auto bg-surface-user overflow-x-clip max-w-md md:max-w-5xl md:px-4">
       <div className="sticky top-0 z-30 shrink-0">
         {isAdmin && (
           <div className="bg-primary text-on-primary px-4 py-2 flex items-center justify-between gap-2 text-label-sm font-label md:rounded-t-md">
@@ -60,6 +80,9 @@ export function EmployeeMobileShell() {
               <NavLink
                 key={to}
                 to={to}
+                onMouseEnter={() => handleNavIntent(to)}
+                onFocus={() => handleNavIntent(to)}
+                onTouchStart={() => handleNavIntent(to)}
                 className={({ isActive }) =>
                   cn(
                     'inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-md transition-colors',
@@ -82,15 +105,17 @@ export function EmployeeMobileShell() {
 
       {/* Main Scrollable Content */}
       <main className="flex-1 min-w-0 px-4 py-4 pb-24 md:pb-10 flex flex-col gap-3.5">
-        <Suspense fallback={<ModuleLoader className="min-h-[220px]" />}>
-          <Outlet />
-        </Suspense>
+        <RouteErrorBoundary resetKey={location.pathname}>
+          <Suspense fallback={<ModuleLoader className="min-h-[220px]" />}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
       </main>
 
       {/* Bottom Navigation Bar (shown on mobile viewports) */}
       <nav
         aria-label="Navigasi utama karyawan"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-surface-card border-t border-border px-1 py-2 safe-bottom grid grid-cols-5"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-surface-card border-t border-border px-1 py-2 safe-bottom grid grid-cols-6"
       >
           {MOBILE_NAV_ITEMS.map(({ to, label, icon: Icon, disabled, disabledReason }) =>
             disabled ? (
@@ -98,24 +123,27 @@ export function EmployeeMobileShell() {
                 key={to}
                 aria-disabled="true"
                 title={disabledReason ?? `${label} belum tersedia di API`}
-                className="flex flex-col items-center justify-center gap-1 py-1 rounded text-outline/40 cursor-not-allowed select-none"
+                className="flex flex-col items-center justify-center gap-1 py-1 px-0.5 min-w-0 rounded text-outline/40 cursor-not-allowed select-none"
               >
-                <Icon className="w-5 h-5" aria-hidden="true" />
-                <span className="font-label text-label-sm">{label}</span>
+                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span className="font-label text-[11px] sm:text-label-sm truncate max-w-full">{label}</span>
               </div>
             ) : (
               <NavLink
                 key={to}
                 to={to}
+                onMouseEnter={() => handleNavIntent(to)}
+                onFocus={() => handleNavIntent(to)}
+                onTouchStart={() => handleNavIntent(to)}
                 className={({ isActive }) =>
                   cn(
-                    'flex flex-col items-center justify-center gap-1 py-1 rounded transition-colors duration-state-change ease-state-change',
+                    'flex flex-col items-center justify-center gap-1 py-1 px-0.5 min-w-0 rounded transition-colors duration-state-change ease-state-change',
                     isActive ? 'text-accent' : 'text-outline hover:text-on-surface',
                   )
                 }
               >
-                <Icon className="w-5 h-5" aria-hidden="true" />
-                <span className="font-label text-label-sm">{label}</span>
+                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span className="font-label text-[11px] sm:text-label-sm truncate max-w-full">{label}</span>
               </NavLink>
             ),
           )}

@@ -304,6 +304,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
 
     // Generate summary banner surfaces skipped + missing compensation counts
     await page.getByTestId('admin-payslip-generate-btn').click();
+    await page.getByRole('button', { name: 'Ya, Generate Draft' }).click();
     await expect(page.getByText(/Ringkasan Generate/)).toBeVisible();
     await expect(page.getByText(/Belum punya kompensasi:/)).toBeVisible();
     await expect(page.getByText(/Sudah terbit \(dilewati\):/)).toBeVisible();
@@ -405,10 +406,11 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     ]);
     expect(pdf.suggestedFilename()).toMatch(/^slip-gaji-PLU-001-\d{4}-\d{2}\.pdf$/);
 
-    await page.getByTestId('mobile-slip-next').click();
+    await expect(page.getByTestId('mobile-slip-next')).toBeDisabled();
+    await page.getByTestId('mobile-slip-prev').click();
     await expect(page.getByText('Slip Gaji Belum Terbit')).toBeVisible();
     await expect(page.getByTestId('mobile-slip-download-btn')).toHaveCount(0);
-    await page.getByTestId('mobile-slip-prev').click();
+    await page.getByTestId('mobile-slip-next').click();
     await expect(page.getByTestId('mobile-slip-net-salary')).toBeVisible();
   });
 
@@ -426,3 +428,53 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     await expect(page.getByRole('heading', { name: 'Rekrutmen (Dinonaktifkan)' })).toBeVisible();
   });
 });
+
+for (const user of [employee, hrd, superAdmin]) {
+  test(`PDF laporan harian melalui halaman ${user.role}`, async ({ page }) => {
+    const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const photoUrl = '/test-document-photo';
+    const photoBlocked = user.role === 'HRD';
+    await page.route('**/test-document-photo', route => photoBlocked
+      ? route.fulfill({ status: 403 })
+      : route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="#145566"/></svg>' }));
+
+    const report = {
+      id, employee_name: employee.full_name, employee_code: employee.employee_code, satker_name: site.name,
+      report_date: '2026-12-23', submitted_at: '2026-12-23T02:00:00Z', status: 'SUBMITTED',
+      summary: 'Apel pagi Nguyễn 张伟 ✅', item_count: 1,
+    };
+    await mockApi(page, user, (route, path, method, url) => {
+      if (method !== 'GET') return undefined;
+      expect(url.searchParams.has('format')).toBe(false);
+      if (path === '/daily-reports') return ok(route, [report], 200, { page: 1, limit: 20, total: 1 });
+      if (path === '/daily-reports/settings') return ok(route, { backdate_enabled: false,
+        min_allowed_date: report.report_date, max_allowed_date: report.report_date });
+      if (path === `/daily-reports/${id}`) {
+        return ok(route, { ...report, items: [{ sort_order: 1, activity_time: '08:00 WITA',
+          description: report.summary, photo_key: 'test-photo', photo_url: photoUrl }] });
+      }
+      if (photoBlocked && path === `/daily-reports/${id}/pdf`) {
+        return route.fulfill({
+          contentType: 'application/pdf',
+          headers: { 'content-disposition': 'attachment; filename="laporan-resmi.pdf"' },
+          body: '%PDF-1.4 fixture',
+        });
+      }
+      return undefined;
+    });
+    const mobile = user.role === 'EMPLOYEE';
+    await page.goto(mobile ? '/m/laporan' : '/admin/laporan');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: mobile ? 'Unduh PDF' : 'PDF', exact: true }).first().click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('laporan-harian-2026-12-23-bbbbbbbb.pdf');
+    await expect(page.getByRole('link', { name: 'Buka dokumen' })).toBeVisible();
+    const stream = await download.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream!) chunks.push(chunk);
+    const pdf = Buffer.concat(chunks);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    if (!photoBlocked) expect(pdf.includes(Buffer.from('/Subtype /Image'))).toBe(true);
+  });
+}

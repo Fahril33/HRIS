@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarOff, ChevronLeft, ChevronRight, Clock, MapPin } from 'lucide-react';
 import { ATTENDANCE_STATUS_LABELS, DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR } from '@hris/shared';
-import { Badge, Card, CardContent, EmptyState, Modal } from '@/components/ui';
-import { apiClient } from '@/core/connection/apiClient';
+import { Badge, Card, CardContent, EmptyState, Modal, QueryErrorState } from '@/components/ui';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import {
   normalizeAttendanceRecord,
   type BackendAttendanceDTO,
@@ -48,7 +48,14 @@ export function AttendanceHistoryPage() {
     [period.month, period.year],
   );
 
-  const { data: attendanceRows = [], isLoading: loadingAttendances } = useQuery({
+  const {
+    data: attendanceRows = [],
+    isLoading: loadingAttendances,
+    isError: isErrorAttendances,
+    error: attendancesError,
+    refetch: refetchAttendances,
+    isFetching: fetchingAttendances,
+  } = useQuery({
     queryKey: ['attendances', 'history', period.year, period.month],
     queryFn: () =>
       apiClient.get<BackendAttendanceDTO[]>('/attendances', {
@@ -136,8 +143,12 @@ export function AttendanceHistoryPage() {
           type="button"
           aria-label="Bulan berikutnya"
           data-testid="mobile-riwayat-month-next"
+          disabled={
+            period.year > new Date().getFullYear() ||
+            (period.year === new Date().getFullYear() && period.month >= new Date().getMonth() + 1)
+          }
           onClick={() => setPeriod((p) => shiftMonthYear(p.month, p.year, 1))}
-          className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change"
+          className="p-1.5 rounded-full text-on-surface-muted hover:bg-surface-muted transition-colors duration-state-change disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <ChevronRight className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -198,6 +209,19 @@ export function AttendanceHistoryPage() {
               />
             ))}
           </div>
+        ) : isErrorAttendances ? (
+          <Card>
+            <QueryErrorState
+              title="Gagal memuat riwayat absensi"
+              message={
+                attendancesError instanceof ApiClientError
+                  ? attendancesError.message
+                  : 'Terjadi gangguan saat memuat riwayat kehadiran Anda.'
+              }
+              onRetry={() => void refetchAttendances()}
+              isRetrying={fetchingAttendances}
+            />
+          </Card>
         ) : attendances.length === 0 ? (
           <Card>
             <EmptyState
@@ -378,6 +402,10 @@ export function AttendanceHistoryPage() {
                 <p className="text-on-surface mt-0.5">{selectedRecord.notes}</p>
               </div>
             )}
+
+            <p className="font-body text-body-sm text-outline border-t border-border pt-2">
+              Data riwayat kehadiran bersifat hanya-baca. Jika ada ketidaksesuaian jam atau status, ajukan koreksi ke Admin HRD.
+            </p>
           </div>
         )}
       </Modal>

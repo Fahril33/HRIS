@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, WifiOff } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Info, WifiOff } from 'lucide-react';
 import { Button, Card, CardContent, Input, Select, YnLogo, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
@@ -41,6 +41,8 @@ export function RegisterPage() {
   const [email, setEmail] = useState(initialDraft.email);
   const [phone, setPhone] = useState(initialDraft.phone);
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [satkerId, setSatkerId] = useState(initialDraft.satkerId);
   const [positionId, setPositionId] = useState(initialDraft.positionId);
   const [submitting, setSubmitting] = useState(false);
@@ -81,6 +83,9 @@ export function RegisterPage() {
         if (!trimmed || trimmed.length > 25) {
           return 'Nomor HP wajib diisi (maksimal 25 karakter).';
         }
+        if (!/^[0-9+\-\s()]{8,25}$/.test(trimmed)) {
+          return 'Format nomor HP tidak valid (8–25 digit, contoh: 081234567890).';
+        }
         return undefined;
       case 'satker_id':
         if (!value) {
@@ -93,8 +98,13 @@ export function RegisterPage() {
         }
         return undefined;
       case 'password':
-        if (value.length < 8) {
-          return 'Kata sandi wajib diisi minimal 8 karakter.';
+        if (value.length < 8 || value.length > 72) {
+          return 'Kata sandi wajib diisi (8–72 karakter).';
+        }
+        return undefined;
+      case 'confirm_password':
+        if (value !== password) {
+          return 'Konfirmasi kata sandi tidak cocok.';
         }
         return undefined;
       default:
@@ -135,6 +145,7 @@ export function RegisterPage() {
       ['satker_id', satkerId],
       ['position_id', positionId],
       ['password', password],
+      ['confirm_password', confirmPassword],
     ];
     const errors: Record<string, string> = {};
     for (const [field, value] of pairs) {
@@ -239,8 +250,15 @@ export function RegisterPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5">
+              <div className="rounded border border-info/30 bg-info-bg px-3 py-2 flex items-start gap-2 text-body-sm text-on-info-bg">
+                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Setelah dikirim, pendaftaran Anda akan diverifikasi oleh HRD sebelum akun dapat digunakan untuk login.
+                </span>
+              </div>
               <Input
                 label="NIK / No. KTP"
+                inputMode="numeric"
                 value={nik}
                 onChange={(e) => {
                   setNik(e.target.value);
@@ -256,6 +274,7 @@ export function RegisterPage() {
               />
               <Input
                 label="Nama Lengkap"
+                autoComplete="name"
                 value={fullName}
                 onChange={(e) => {
                   setFullName(e.target.value);
@@ -270,6 +289,7 @@ export function RegisterPage() {
               <Input
                 label="Email"
                 type="email"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -282,6 +302,9 @@ export function RegisterPage() {
               />
               <Input
                 label="Nomor HP"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);
@@ -303,8 +326,19 @@ export function RegisterPage() {
                 onBlur={(e) => handleFieldBlur('satker_id', e.target.value)}
                 required
                 error={fieldErrors.satker_id}
+                hint={
+                  (options?.satkers?.length ?? 0) === 0
+                    ? 'Daftar Satker belum tersedia. Hubungi HRD Anda.'
+                    : undefined
+                }
                 options={[
-                  { value: '', label: 'Pilih Satker...' },
+                  {
+                    value: '',
+                    label:
+                      (options?.satkers?.length ?? 0) === 0
+                        ? 'Belum ada Satker tersedia'
+                        : 'Pilih Satker...',
+                  },
                   ...(options?.satkers ?? []).map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` })),
                 ]}
               />
@@ -318,14 +352,26 @@ export function RegisterPage() {
                 onBlur={(e) => handleFieldBlur('position_id', e.target.value)}
                 required
                 error={fieldErrors.position_id}
+                hint={
+                  (options?.positions?.length ?? 0) === 0
+                    ? 'Daftar jabatan belum tersedia. Hubungi HRD Anda.'
+                    : undefined
+                }
                 options={[
-                  { value: '', label: 'Pilih Jabatan...' },
+                  {
+                    value: '',
+                    label:
+                      (options?.positions?.length ?? 0) === 0
+                        ? 'Belum ada jabatan tersedia'
+                        : 'Pilih Jabatan...',
+                  },
                   ...(options?.positions ?? []).map((p) => ({ value: p.id, label: p.name })),
                 ]}
               />
               <Input
                 label="Kata Sandi"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
@@ -334,9 +380,36 @@ export function RegisterPage() {
                 onBlur={(e) => handleFieldBlur('password', e.target.value)}
                 required
                 minLength={8}
-                hint="Minimal 8 karakter"
+                maxLength={72}
+                hint="Minimal 8 karakter (maks. 72 karakter)"
                 error={fieldErrors.password}
                 placeholder="Minimal 8 karakter"
+                rightElement={
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="p-1 text-outline hover:text-on-surface rounded"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                }
+              />
+              <Input
+                label="Konfirmasi Kata Sandi"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  handleFieldChange('confirm_password', e.target.value);
+                }}
+                onBlur={(e) => handleFieldBlur('confirm_password', e.target.value)}
+                required
+                minLength={8}
+                maxLength={72}
+                error={fieldErrors.confirm_password}
+                placeholder="Ulangi kata sandi"
               />
               <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting} disabled={isOffline} className="mt-1">
                 Kirim Pendaftaran

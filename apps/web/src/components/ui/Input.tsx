@@ -30,14 +30,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     const inputId = id ?? autoId;
 
     return (
-      <div className={cn('flex flex-col gap-1.5 w-full', wrapperClassName)}>
+      <div className={cn('flex flex-col gap-1.5 w-full min-w-0', wrapperClassName)}>
         {label && (
           <label htmlFor={inputId} className="font-label text-label-md text-on-surface">
             {label}
             {required && <span className="text-error ml-0.5">*</span>}
           </label>
         )}
-        <div className="relative flex items-center">
+        <div className="relative flex items-center min-w-0">
           {leftIcon && (
             <span
               aria-hidden="true"
@@ -52,7 +52,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             required={required}
             aria-invalid={error ? true : undefined}
             className={cn(
-              'w-full rounded border bg-surface-card py-2 font-body text-body-md text-on-surface placeholder:text-outline transition-colors duration-state-change focus:outline-none focus:ring-2 disabled:bg-surface-muted disabled:text-outline disabled:cursor-not-allowed',
+              'w-full min-w-0 rounded border bg-surface-card py-2 font-body text-[16px] sm:text-body-md text-on-surface placeholder:text-outline transition-colors duration-state-change focus:outline-none focus:ring-2 disabled:bg-surface-muted disabled:text-outline disabled:cursor-not-allowed',
               leftIcon ? 'pl-9' : 'pl-3',
               rightElement ? 'pr-10' : 'pr-3',
               error

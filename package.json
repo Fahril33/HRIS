@@ -10,6 +10,7 @@
   "scripts": {
     "build:shared": "pnpm --filter @hris/shared build",
     "build": "pnpm build:shared && pnpm --filter @hris/web build",
+    "start": "pnpm --filter @hris/web start",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",
     "test": "pnpm build:shared && pnpm --filter @hris/shared test && pnpm --filter @hris/web test",
     "test:fe:unit": "pnpm --filter @hris/web exec vitest run",

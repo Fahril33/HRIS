@@ -13,6 +13,7 @@ import {
   type DeductionBreakdown,
 } from '@hris/shared';
 import { formatDateTimeId, formatPeriodLabel, formatRupiah } from './formatters';
+import { downloadBlob } from '@/features/admin-ops/format';
 import type { MonthlyDeductionWithRelations } from './types';
 
 export function parseDeductionBreakdown(raw: unknown): DeductionBreakdown | null {
@@ -39,14 +40,7 @@ export function computeTakeHomePay(row: MonthlyDeductionWithRelations): {
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 }
 
 export async function exportDeductionsToXlsx(
@@ -54,7 +48,7 @@ export async function exportDeductionsToXlsx(
   opts: { periodMonth: number; periodYear: number; regionName: string },
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'AbsensiPro HRIS';
+  workbook.creator = 'Yudha Nusantara HRIS';
   workbook.created = new Date();
 
   const periodLabel = formatPeriodLabel(opts.periodMonth, opts.periodYear);
@@ -252,7 +246,7 @@ export function exportPayslipToPdf(row: MonthlyDeductionWithRelations): void {
   doc.rect(0, 0, 210, 30, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(16);
-  doc.text('AbsensiPro HRIS — Slip Gaji Karyawan', 14, 14);
+  doc.text('Yudha Nusantara HRIS — Slip Gaji Karyawan', 14, 14);
   doc.setFontSize(10);
   doc.setTextColor(203, 213, 225);
   doc.text(
@@ -344,7 +338,7 @@ export function exportPayslipToPdf(row: MonthlyDeductionWithRelations): void {
   doc.setFontSize(8.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `Dokumen ini dibuat otomatis oleh AbsensiPro HRIS pada ${formatDateTimeId(new Date().toISOString())}.`,
+    `Dokumen ini dibuat otomatis oleh Yudha Nusantara HRIS pada ${formatDateTimeId(new Date().toISOString())}.`,
     14,
     finalY,
   );

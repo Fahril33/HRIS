@@ -55,9 +55,26 @@ export function LoginPage() {
     saveFormDraft(LOGIN_DRAFT_KEY, { identifier: watchedIdentifier ?? '' });
   }, [watchedIdentifier]);
 
+  const resolvePostLoginTarget = (role: Parameters<typeof isAdminRole>[0]): string => {
+    const fromState = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
+    const fromPath = fromState?.pathname;
+    const fromSearch = typeof fromState?.search === 'string' && fromState.search.startsWith('?') ? fromState.search : '';
+    const isSafeInternalPath =
+      typeof fromPath === 'string' &&
+      fromPath.startsWith('/') &&
+      !fromPath.startsWith('//') &&
+      fromPath !== '/login' &&
+      fromPath !== '/register';
+    const defaultTarget = isAdminRole(role) ? '/admin/dashboard' : '/m/absen';
+    if (!isSafeInternalPath) return defaultTarget;
+    const isAllowedForRole = isAdminRole(role)
+      ? fromPath.startsWith('/admin')
+      : fromPath.startsWith('/m');
+    return isAllowedForRole ? `${fromPath}${fromSearch}` : defaultTarget;
+  };
+
   if (isAuthenticated && user) {
-    const target = isAdminRole(user.role) ? '/admin/dashboard' : '/m/absen';
-    return <Navigate to={target} replace />;
+    return <Navigate to={resolvePostLoginTarget(user.role)} replace />;
   }
 
   const onSubmit = async (values: LoginInput) => {
@@ -65,27 +82,12 @@ export function LoginPage() {
       const loggedIn = await login(values);
       clearFormDraft(LOGIN_DRAFT_KEY);
       toast.success('Berhasil masuk', `Selamat datang, ${loggedIn.full_name}`);
-      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-      const isSafeInternalPath =
-        typeof from === 'string' &&
-        from.startsWith('/') &&
-        !from.startsWith('//') &&
-        from !== '/login' &&
-        from !== '/register';
-      const defaultTarget = isAdminRole(loggedIn.role) ? '/admin/dashboard' : '/m/absen';
-      if (isSafeInternalPath) {
-        const isAllowedForRole = isAdminRole(loggedIn.role)
-          ? from.startsWith('/admin')
-          : from.startsWith('/m');
-        navigate(isAllowedForRole ? from : defaultTarget, { replace: true });
-      } else {
-        navigate(defaultTarget, { replace: true });
-      }
+      navigate(resolvePostLoginTarget(loggedIn.role), { replace: true });
     } catch (err) {
       const msg =
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal masuk. Periksa NIK/Email dan kata sandi Anda.';
+          : 'Gagal masuk. Periksa email dan kata sandi Anda.';
       toast.error('Login gagal', msg);
     } finally {
       resetField('password');
@@ -135,11 +137,11 @@ export function LoginPage() {
                 label="Email"
                 type="email"
                 placeholder="nama@perusahaan.id"
-                autoComplete="username"
+                autoComplete="email"
                 data-testid="auth-login-identifier-input"
                 leftIcon={<User className="w-4 h-4" />}
                 error={errors.identifier?.message}
-                className="tabular-nums py-2.5"
+                className="py-2.5"
                 {...register('identifier')}
               />
 
@@ -148,6 +150,7 @@ export function LoginPage() {
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Masukkan kata sandi"
                 autoComplete="current-password"
+                maxLength={72}
                 data-testid="auth-login-password-input"
                 leftIcon={<Lock className="w-4 h-4" />}
                 error={errors.password?.message}

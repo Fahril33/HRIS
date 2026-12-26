@@ -1,11 +1,11 @@
 {
-  "name": "AbsensiPro HRIS",
-  "short_name": "AbsensiPro",
-  "description": "Absensi Online & HRIS Multi-Wilayah",
-  "theme_color": "#0F172A",
-  "background_color": "#F8FAFC",
+  "name": "Yudha Nusantara HRIS",
+  "short_name": "HRIS YN",
+  "description": "Sistem Kehadiran & HRIS Multi-Satker Yudha Nusantara",
+  "theme_color": "#FFFFFF",
+  "background_color": "#F4F7FB",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "start_url": "/",
   "lang": "id",
   "icons": [

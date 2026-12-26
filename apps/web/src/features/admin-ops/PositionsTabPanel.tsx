@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, Edit3, Plus } from 'lucide-react';
 import { PositionRequestSchema, type Position } from '@hris/shared';
-import { Badge, Button, Card, CardContent, Input, Modal, useToast } from '@/components/ui';
-import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, Textarea, useToast } from '@/components/ui';
+import { apiClient } from '@/core/connection/apiClient';
+import { getErrorMessage } from '@/features/admin-hr/formatters';
 
 export function PositionsTabPanel() {
   const toast = useToast();
@@ -15,13 +16,26 @@ export function PositionsTabPanel() {
   const [description, setDescription] = useState('');
   const [isActive, setIsActive] = useState(true);
 
-  const { data: positions = [], isLoading } = useQuery({
+  const {
+    data: positions = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ['positions'],
     queryFn: () => apiClient.get<Position[]>('/positions'),
   });
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (!code.trim()) {
+        throw new Error('Kode jabatan wajib diisi.');
+      }
+      if (!name.trim()) {
+        throw new Error('Nama jabatan wajib diisi.');
+      }
       const parsed = PositionRequestSchema.parse({
         code: code.trim(),
         name: name.trim(),
@@ -39,7 +53,7 @@ export function PositionsTabPanel() {
       void queryClient.invalidateQueries({ queryKey: ['positions'] });
     },
     onError: (err) => {
-      toast.error('Gagal menyimpan jabatan', err instanceof ApiClientError ? err.message : 'Periksa input Anda.');
+      toast.error('Gagal menyimpan jabatan', getErrorMessage(err, 'Periksa isian kode dan nama jabatan.'));
     },
   });
 
@@ -78,6 +92,17 @@ export function PositionsTabPanel() {
 
         {isLoading ? (
           <div className="h-32 rounded bg-surface-muted animate-pulse" />
+        ) : isError ? (
+          <QueryErrorState
+            title="Gagal memuat daftar jabatan"
+            message={getErrorMessage(error, 'Data master jabatan tidak dapat diambil dari server.')}
+            onRetry={() => void refetch()}
+            isRetrying={isFetching}
+          />
+        ) : positions.length === 0 ? (
+          <p className="font-body text-body-sm text-outline text-center py-8">
+            Belum ada jabatan terdaftar.
+          </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {positions.map((pos) => (
@@ -117,21 +142,46 @@ export function PositionsTabPanel() {
               Batal
             </Button>
             <Button
+              type="submit"
+              form="position-form"
               variant="primary"
               size="sm"
               loading={saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
             >
               Simpan
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-3">
-          <Input label="Kode Jabatan" value={code} onChange={(e) => setCode(e.target.value)} placeholder="SEC" />
-          <Input label="Nama Jabatan" value={name} onChange={(e) => setName(e.target.value)} placeholder="Security" />
+        <form
+          id="position-form"
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveMutation.mutate();
+          }}
+        >
           <Input
+            label="Kode Jabatan"
+            required
+            maxLength={20}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="SEC"
+          />
+          <Input
+            label="Nama Jabatan"
+            required
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Security"
+          />
+          <Textarea
             label="Deskripsi (Opsional)"
+            rows={2}
+            maxLength={500}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Petugas keamanan Satker"
@@ -140,7 +190,7 @@ export function PositionsTabPanel() {
             <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
             Jabatan Aktif
           </label>
-        </div>
+        </form>
       </Modal>
     </Card>
   );

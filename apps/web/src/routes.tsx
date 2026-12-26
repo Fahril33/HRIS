@@ -1,27 +1,33 @@
-import { lazy, Suspense, type ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Suspense, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ADMIN_ROLES, isAdminRole } from '@hris/shared';
-import { RequireAuth, RequireRole, useAuth } from '@/core/auth/AuthContext';
-import { ModuleLoader } from '@/components/ui';
+import { OfflineSessionGate, RequireAuth, RequireRole, useAuth } from '@/core/auth/AuthContext';
+import { routeImporters } from '@/core/navigation/routePreload';
+import { retryableLazy } from '@/core/navigation/retryableLazy';
+import { ModuleLoader, RouteErrorBoundary } from '@/components/ui';
 import { EmployeeMobileShell } from '@/layouts/EmployeeMobileShell';
 import { AdminDesktopShell } from '@/layouts/AdminDesktopShell';
 
-const LoginPage = lazy(() => import('@/views/LoginPage'));
-const RegisterPage = lazy(() => import('@/views/RegisterPage'));
+const LoginPage = retryableLazy(routeImporters['/login']);
+const RegisterPage = retryableLazy(routeImporters['/register']);
 
-const AttendanceHomePage = lazy(() => import('@/views/mobile/AttendanceHomePage'));
-const AttendanceHistoryPage = lazy(() => import('@/views/mobile/AttendanceHistoryPage'));
-const EssRequestPage = lazy(() => import('@/views/mobile/EssRequestPage'));
-const PayslipLoansPage = lazy(() => import('@/views/mobile/PayslipLoansPage'));
-const ProfilePage = lazy(() => import('@/views/mobile/ProfilePage'));
+const AttendanceHomePage = retryableLazy(routeImporters['/m/absen']);
+const AttendanceHistoryPage = retryableLazy(routeImporters['/m/riwayat']);
+const DailyReportsPage = retryableLazy(routeImporters['/m/laporan']);
+const LeaderboardPage = retryableLazy(routeImporters['/m/leaderboard']);
+const EssRequestPage = retryableLazy(routeImporters['/m/ess']);
+const PayslipLoansPage = retryableLazy(routeImporters['/m/slip']);
+const ProfilePage = retryableLazy(routeImporters['/m/profil']);
 
-const DashboardPage = lazy(() => import('@/views/admin/DashboardPage'));
-const RegionsGeofencingPage = lazy(() => import('@/views/admin/RegionsGeofencingPage'));
-const EmployeesShiftsPage = lazy(() => import('@/views/admin/EmployeesShiftsPage'));
-const AttendanceRecapPage = lazy(() => import('@/views/admin/AttendanceRecapPage'));
-const EssApprovalsPage = lazy(() => import('@/views/admin/EssApprovalsPage'));
-const MonthlyDeductionsPage = lazy(() => import('@/views/admin/MonthlyDeductionsPage'));
-const LoansPayslipsPage = lazy(() => import('@/views/admin/LoansPayslipsPage'));
+const DashboardPage = retryableLazy(routeImporters['/admin/dashboard']);
+const RegionsGeofencingPage = retryableLazy(routeImporters['/admin/wilayah']);
+const EmployeesShiftsPage = retryableLazy(routeImporters['/admin/karyawan']);
+const AttendanceRecapPage = retryableLazy(routeImporters['/admin/rekap']);
+const DailyReportsAdminPage = retryableLazy(routeImporters['/admin/laporan']);
+const EssApprovalsPage = retryableLazy(routeImporters['/admin/ess']);
+const MonthlyDeductionsPage = retryableLazy(routeImporters['/admin/potongan']);
+const LoansPayslipsPage = retryableLazy(routeImporters['/admin/kasbon-slip']);
+const AuditLogsPage = retryableLazy(routeImporters['/admin/audit']);
 
 function FeatureDisabled({ title }: { title: string }) {
   return (
@@ -37,18 +43,28 @@ function FeatureDisabled({ title }: { title: string }) {
 }
 
 function RouteLoader({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<ModuleLoader label="Memuat halaman..." />}>{children}</Suspense>;
+  const location = useLocation();
+  return (
+    <RouteErrorBoundary resetKey={location.pathname} scope="app">
+      <Suspense fallback={<ModuleLoader label="Memuat halaman..." />}>{children}</Suspense>
+    </RouteErrorBoundary>
+  );
 }
 
 function RootRedirect() {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, isSessionOffline, user } = useAuth();
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center p-6">
+      <div className="min-h-screen bg-surface flex flex-col items-center justify-center gap-2.5 p-6">
         <div className="w-8 h-8 rounded-full border-2 border-accent border-t-transparent animate-spin" />
+        <p className="font-label text-label-md text-outline">Memuat sesi pengguna...</p>
       </div>
     );
+  }
+
+  if (!isAuthenticated && isSessionOffline) {
+    return <OfflineSessionGate />;
   }
 
   if (!isAuthenticated || !user) {
@@ -81,12 +97,12 @@ export function AppRoutes() {
       <Route path="/karir" element={<Navigate to="/login" replace />} />
       <Route path="/karir/:jobId" element={<Navigate to="/login" replace />} />
 
-      {/* Employee Mobile AppShell (M2..M6) */}
+      {/* Employee Mobile AppShell (M2..M6) — accessible to employees and admins (Mode Absensi Mobile) */}
       <Route
         path="/m"
         element={
           <RequireAuth>
-            <RequireRole roles={['employee']}>
+            <RequireRole roles={['employee', ...ADMIN_ROLES]}>
               <EmployeeMobileShell />
             </RequireRole>
           </RequireAuth>
@@ -95,6 +111,8 @@ export function AppRoutes() {
         <Route index element={<Navigate to="/m/absen" replace />} />
         <Route path="absen" element={<AttendanceHomePage />} />
         <Route path="riwayat" element={<AttendanceHistoryPage />} />
+        <Route path="laporan" element={<DailyReportsPage />} />
+        <Route path="leaderboard" element={<LeaderboardPage />} />
         <Route path="ess" element={<EssRequestPage />} />
         <Route path="slip" element={<PayslipLoansPage />} />
         <Route path="profil" element={<ProfilePage />} />
@@ -116,18 +134,13 @@ export function AppRoutes() {
         <Route path="wilayah" element={<RegionsGeofencingPage />} />
         <Route path="karyawan" element={<EmployeesShiftsPage />} />
         <Route path="rekap" element={<AttendanceRecapPage />} />
+        <Route path="laporan" element={<DailyReportsAdminPage />} />
+        <Route path="leaderboard" element={<LeaderboardPage />} />
         <Route path="ess" element={<EssApprovalsPage />} />
         <Route path="potongan" element={<MonthlyDeductionsPage />} />
         <Route path="kasbon-slip" element={<LoansPayslipsPage />} />
         <Route path="rekrutmen" element={<FeatureDisabled title="Rekrutmen (Dinonaktifkan)" />} />
-        <Route
-          path="audit"
-          element={
-            <RequireRole roles={['super_admin']}>
-              <FeatureDisabled title="Audit Log (Belum Tersedia di API)" />
-            </RequireRole>
-          }
-        />
+        <Route path="audit" element={<AuditLogsPage />} />
       </Route>
 
       <Route path="*" element={<RootRedirect />} />

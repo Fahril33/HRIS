@@ -1,11 +1,8 @@
+import { documentTable as autoTable } from '@/features/documents/table';
 import ExcelJS from 'exceljs';
 import { jsPDF } from 'jspdf';
-import autoTableImport from 'jspdf-autotable';
 
-const autoTable =
-  typeof autoTableImport === 'function'
-    ? autoTableImport
-    : (autoTableImport as unknown as { default: typeof autoTableImport }).default;
+
 import { ATTENDANCE_STATUS_LABELS, DEFAULT_TIMEZONE, type Region } from '@hris/shared';
 import {
   downloadBlob,
@@ -29,7 +26,7 @@ export async function exportDailyAttendanceToExcel(
   fileName: string,
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'AbsensiPro HRIS';
+  workbook.creator = 'Yudha Nusantara HRIS';
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet('Log Absensi');
@@ -41,7 +38,7 @@ export async function exportDailyAttendanceToExcel(
   sheet.getRow(2).font = { size: 10, color: { argb: 'FF475569' } };
 
   const headers = [
-    'NIK',
+    'Kode Karyawan',
     'Nama Karyawan',
     'Jabatan',
     'Tanggal',
@@ -108,7 +105,8 @@ export function exportDailyAttendanceToPdf(
 
   doc.setFontSize(14);
   doc.setTextColor(15, 23, 42);
-  doc.text(meta.title, 14, 15);
+  autoTable(doc, { startY: 9, theme: 'plain', body: [[meta.title]],
+    styles: { fontSize: 14, cellPadding: 0 }, margin: { left: 14, right: 14 } });
 
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
@@ -116,7 +114,7 @@ export function exportDailyAttendanceToPdf(
 
   autoTable(doc, {
     startY: 26,
-    head: [['NIK', 'Nama', 'Tanggal', 'Site', 'Shift', 'Masuk', 'Pulang', 'Telat', 'Radius', 'Status']],
+    head: [['Kode', 'Nama', 'Tanggal', 'Site', 'Shift', 'Masuk', 'Pulang', 'Telat', 'Radius', 'Status']],
     body: rows.map((row) => {
       const region = meta.regionsMap.get(row.region_id);
       const tz = region?.timezone ?? DEFAULT_TIMEZONE;
@@ -159,7 +157,7 @@ export async function exportMonthlyMatrixToExcel(
   fileName: string,
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'AbsensiPro HRIS';
+  workbook.creator = 'Yudha Nusantara HRIS';
   workbook.created = new Date();
 
   const summarySheet = workbook.addWorksheet('Rekap Bulanan');
@@ -169,7 +167,7 @@ export async function exportMonthlyMatrixToExcel(
   summarySheet.getRow(1).font = { bold: true, size: 14 };
 
   const summaryHeader = summarySheet.addRow([
-    'NIK',
+    'NIK / Kode',
     'Nama Karyawan',
     'Wilayah',
     'Site',
@@ -205,7 +203,7 @@ export async function exportMonthlyMatrixToExcel(
   gridSheet.addRow([`${meta.title} — Matriks Harian (${meta.periodLabel})`]);
   gridSheet.addRow([]);
   const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
-  const gridHeader = gridSheet.addRow(['NIK', 'Nama Karyawan', ...dayNumbers]);
+  const gridHeader = gridSheet.addRow(['NIK / Kode', 'Nama Karyawan', ...dayNumbers]);
   gridHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   gridHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
 
@@ -235,12 +233,14 @@ export function exportMonthlyMatrixToPdf(
   matrixRows: MonthlyMatrixRow[],
   meta: DailyExportMeta,
   fileName: string,
+  daysInMonth?: number,
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
   doc.setFontSize(14);
   doc.setTextColor(15, 23, 42);
-  doc.text(meta.title, 14, 15);
+  autoTable(doc, { startY: 9, theme: 'plain', body: [[meta.title]],
+    styles: { fontSize: 14, cellPadding: 0 }, margin: { left: 14, right: 14 } });
 
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
@@ -248,7 +248,7 @@ export function exportMonthlyMatrixToPdf(
 
   autoTable(doc, {
     startY: 26,
-    head: [['NIK', 'Nama Karyawan', 'Site', 'Hadir', 'Terlambat', 'Izin/Cuti/Sakit', 'Alpha', 'Luar Radius', 'Kehadiran']],
+    head: [['NIK / Kode', 'Nama Karyawan', 'Site', 'Hadir', 'Terlambat', 'Izin/Cuti/Sakit', 'Alpha', 'Luar Radius', 'Kehadiran']],
     body: matrixRows.map((item) => [
       formatEmployeeIdentityCode(item.employee, '-'),
       item.employee.full_name,
@@ -264,6 +264,29 @@ export function exportMonthlyMatrixToPdf(
     headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
   });
+
+  if (daysInMonth && matrixRows.length) {
+    for (let first = 1; first <= daysInMonth; first += 16) {
+      const days = Array.from({ length: Math.min(16, daysInMonth - first + 1) }, (_, i) => first + i);
+      doc.addPage();
+      doc.setFontSize(12);
+      doc.text(`Matriks harian · ${meta.periodLabel}`, 14, 16);
+      autoTable(doc, {
+        startY: 22,
+        head: [['NIK / Kode', 'Nama karyawan', ...days.map(String)]],
+        body: matrixRows.map(({ employee, byDay }) => [
+          formatEmployeeIdentityCode(employee, '-'), employee.full_name,
+          ...days.map(day => {
+            const entry = byDay[day];
+            return entry ? ATTENDANCE_SHORT_CODE[entry.status] : '-';
+          }),
+        ]),
+        columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 46 } },
+        styles: { fontSize: 8, cellPadding: 1.5 },
+        headStyles: { fillColor: [15, 23, 42] },
+      });
+    }
+  }
 
   doc.save(fileName);
 }
