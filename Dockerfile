@@ -1,4 +1,3 @@
-
 # syntax=docker/dockerfile:1.7
 # Multi-stage production Dockerfile for HRIS Frontend (@hris/web + @hris/shared)
 # Monorepo workspace using pnpm@11.6.0 and Next.js standalone output.
