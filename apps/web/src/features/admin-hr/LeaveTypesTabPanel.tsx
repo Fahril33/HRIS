@@ -1,10 +1,16 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Power } from 'lucide-react';
 import { LeaveTypeRequestSchema, type LeaveType } from '@hris/shared';
 import { Badge, Button, Card, EmptyState, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { apiClient } from '@/core/connection/apiClient';
 import { useAuth } from '@/core/auth/AuthContext';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
 
 interface LeaveTypeFormState {
@@ -37,6 +43,18 @@ export function LeaveTypesTabPanel() {
   const [form, setForm] = useState<LeaveTypeFormState>(INITIAL_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [toggleTarget, setToggleTarget] = useState<LeaveType | null>(null);
+  const ltDraftKey = form.id ? `modal:leave-type:edit:${form.id}` : 'modal:leave-type:create';
+  const ltHydratedRef = useRef<string | null>(null);
+  const ltBaselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!modalOpen || ltHydratedRef.current !== ltDraftKey) return;
+    if (JSON.stringify(form) === ltBaselineRef.current) {
+      clearFormDraft(ltDraftKey);
+    } else {
+      saveFormDraft(ltDraftKey, form as unknown as Record<string, unknown>);
+    }
+  }, [modalOpen, ltDraftKey, form]);
 
   const leaveTypesQuery = useQuery({
     queryKey: ['leave-types', activeFilter],
@@ -70,6 +88,7 @@ export function LeaveTypesTabPanel() {
       });
     },
     onSuccess: (_saved, vars) => {
+      clearFormDraft(vars.id ? `modal:leave-type:edit:${vars.id}` : 'modal:leave-type:create');
       toast.success(vars.id ? 'Jenis cuti diperbarui' : 'Jenis cuti ditambahkan');
       setModalOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['leave-types'] });
@@ -106,13 +125,17 @@ export function LeaveTypesTabPanel() {
   });
 
   const handleOpenCreate = () => {
-    setForm(INITIAL_FORM);
+    const key = 'modal:leave-type:create';
+    ltBaselineRef.current = JSON.stringify(INITIAL_FORM);
+    setForm(hasFormDraft(key) ? loadFormDraft(key, INITIAL_FORM) : INITIAL_FORM);
+    ltHydratedRef.current = key;
     setFormError(null);
     setModalOpen(true);
   };
 
   const handleOpenEdit = (item: LeaveType) => {
-    setForm({
+    const key = `modal:leave-type:edit:${item.id}`;
+    const base: LeaveTypeFormState = {
       id: item.id,
       code: item.code,
       name: item.name,
@@ -120,13 +143,17 @@ export function LeaveTypesTabPanel() {
       is_paid: item.is_paid,
       requires_superadmin: item.requires_superadmin,
       is_active: item.is_active,
-    });
+    };
+    ltBaselineRef.current = JSON.stringify(base);
+    setForm(hasFormDraft(key) ? loadFormDraft(key, base) : base);
+    ltHydratedRef.current = key;
     setFormError(null);
     setModalOpen(true);
   };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (saveMutation.isPending) return;
     const parsed = LeaveTypeRequestSchema.safeParse({
       code: form.code.trim().toUpperCase(),
       name: form.name.trim(),

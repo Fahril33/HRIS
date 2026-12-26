@@ -1,20 +1,39 @@
+import { DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR, type RegionTimezone } from '@hris/shared';
 import { documentTable as autoTable } from '@/features/documents/table';
+import { PDF_BRAND } from '@/features/documents/pdfLayout';
 import { jsPDF } from 'jspdf';
 import type { UserOptions } from 'jspdf-autotable';
 import type { DailyReportDTO } from '@/features/daily-reports/types';
-import { apiClient } from '@/core/connection/apiClient';
+import { apiClient, triggerUnauthorizedRefresh } from '@/core/connection/apiClient';
 
+function formatReportDate(isoDate: string, timeZone: string): string {
+  const formatter = new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeZone });
+  const parsed = new Date(`${isoDate}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) ? isoDate : formatter.format(parsed);
+}
 
-const date = new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeZone: 'Asia/Makassar' });
-const timestamp = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Makassar' });
+function formatReportTimestamp(value: Date | string, timeZone: string): string {
+  const tzAbbr = REGION_TIMEZONE_ABBR[timeZone as RegionTimezone] ?? 'WITA';
+  const formatter = new Intl.DateTimeFormat('id-ID', {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    timeZone,
+  });
+  const d = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return '-';
+  return `${formatter.format(d)} ${tzAbbr}`;
+}
 
 class PrintDocument {
   readonly pdf: jsPDF;
-  y = 16;
+  y = 18;
 
   constructor(title: string, compress = true) {
     this.pdf = new jsPDF({ format: 'a4', compress });
-    this.pdf.setProperties({ title });
+    this.pdf.setProperties({ title, creator: 'Yudha Nusantara HRIS' });
+    const pageWidth = this.pdf.internal.pageSize.getWidth();
+    this.pdf.setFillColor(...PDF_BRAND.cobalt);
+    this.pdf.rect(0, 0, pageWidth, 2.5, 'F');
     this.table({ body: [[title]], styles: { fontSize: 15, halign: 'center', fontStyle: 'bold' } });
   }
 
@@ -131,16 +150,10 @@ async function loadThumbnail(url: string, timeoutMs: number): Promise<LoadedPdfP
       credentials: 'same-origin',
       signal: controller.signal,
     });
-    // If access cookie expired mid-export, trigger a single silent refresh and retry once.
+    // If access cookie expired mid-export, coordinate through AuthContext's single-flight refresh lock.
     if (res.status === 401) {
-      const refreshed = await fetch('/api/v1/auth/refresh', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        signal: controller.signal,
-      }).catch(() => null);
-      if (refreshed?.ok) {
+      const refreshed = await triggerUnauthorizedRefresh().catch(() => false);
+      if (refreshed) {
         res = await fetch(url, {
           credentials: 'same-origin',
           signal: controller.signal,
@@ -159,6 +172,7 @@ export type LoadedPdfPhoto = { src: string; width: number; height: number };
 
 export interface RenderDailyReportOptions {
   compress?: boolean;
+  timeZone?: string;
   photoLoader?: (url: string, timeoutMs: number) => Promise<LoadedPdfPhoto>;
 }
 
@@ -193,14 +207,22 @@ export async function renderDailyReport(
       photos.push(null);
     }
   }
+  const tz = options?.timeZone ?? DEFAULT_TIMEZONE;
+  const statusLabel =
+    report.status === 'SUBMITTED'
+      ? 'SUBMITTED (Terkirim)'
+      : report.status === 'DRAFT'
+        ? 'DRAFT (Belum Dikirim)'
+        : report.status;
+
   const doc = new PrintDocument('LAPORAN HARIAN KEGIATAN', options?.compress ?? true);
   doc.fields([
     ['Nama', report.employee_name],
     ['NIP / Kode Karyawan', report.employee_code || '-'],
     ['Satker', report.satker_name || '-'],
-    ['Tanggal Laporan', date.format(new Date(report.report_date + 'T00:00:00+08:00'))],
-    ['Status', report.status],
-    ['Waktu Kirim', report.submitted_at ? timestamp.format(new Date(report.submitted_at)) + ' WITA' : '-'],
+    ['Tanggal Laporan', formatReportDate(report.report_date, tz)],
+    ['Status', statusLabel],
+    ['Waktu Kirim', report.submitted_at ? formatReportTimestamp(report.submitted_at, tz) : '-'],
   ]);
   doc.table({ theme: 'grid', head: [['RINGKASAN KEGIATAN']], body: [[report.summary || '-']] });
   doc.table({ body: [['LAMPIRAN DOKUMENTASI KEGIATAN']], styles: { fontStyle: 'bold' } });
@@ -223,7 +245,7 @@ export async function renderDailyReport(
       },
     });
   } else doc.table({ body: [['Belum ada lampiran kegiatan.']] });
-  doc.table({ body: [[`Dicetak pada ${timestamp.format(new Date())} WITA`]], styles: { halign: 'right', fontSize: 8 } });
+  doc.table({ body: [[`Dicetak pada ${formatReportTimestamp(new Date(), tz)}`]], styles: { halign: 'right', fontSize: 8 } });
   return { blob: doc.finish(), filename: `laporan-harian-${report.report_date}-${id.slice(0, 8)}.pdf` };
 }
 

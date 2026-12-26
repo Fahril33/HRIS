@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -27,6 +27,12 @@ import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { formatEmployeeIdentityCode, formatPositionLabel } from '@/features/admin-ops/format';
 import { useConnection } from '@/core/connection/ConnectionProvider';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { formatMediumDateId } from '@/features/mobile/formatters';
 import type { AuthMeProfile } from '@/features/mobile/types';
 
@@ -71,6 +77,7 @@ export function ProfilePage() {
   const [phoneValue, setPhoneValue] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -90,12 +97,32 @@ export function ProfilePage() {
     staleTime: 2 * 60 * 1000,
   });
 
+  const phoneDraftKey = 'modal:profile-phone';
+  const phoneHydratedRef = useRef(false);
+  const phoneBaselineRef = useRef('');
+
   useEffect(() => {
-    if (phoneModalOpen) {
-      setPhoneValue(profile?.phone ?? '');
-      setPhoneError(null);
+    if (!phoneModalOpen) {
+      phoneHydratedRef.current = false;
+      return;
     }
+    const base = { phoneValue: profile?.phone ?? '' };
+    phoneBaselineRef.current = JSON.stringify(base);
+    const restored = hasFormDraft(phoneDraftKey) ? loadFormDraft(phoneDraftKey, base) : base;
+    setPhoneValue(restored.phoneValue);
+    setPhoneError(null);
+    phoneHydratedRef.current = true;
   }, [phoneModalOpen, profile?.phone]);
+
+  useEffect(() => {
+    if (!phoneModalOpen || !phoneHydratedRef.current) return;
+    const draft = { phoneValue };
+    if (JSON.stringify(draft) === phoneBaselineRef.current) {
+      clearFormDraft(phoneDraftKey);
+    } else {
+      saveFormDraft(phoneDraftKey, draft);
+    }
+  }, [phoneModalOpen, phoneValue]);
 
   useEffect(() => {
     if (passwordModalOpen) {
@@ -120,6 +147,7 @@ export function ProfilePage() {
 
   const handleSavePhone = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingPhone) return;
     setPhoneError(null);
 
     const trimmed = phoneValue.trim();
@@ -137,12 +165,12 @@ export function ProfilePage() {
         lockKey: 'auth:update-phone',
         criticalOperation: 'mutation',
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['auth', 'me'] }),
-        refreshUser(),
-      ]);
+      clearFormDraft(phoneDraftKey);
       toast.success('Profil diperbarui', 'Nomor telepon Anda berhasil disimpan.');
       setPhoneModalOpen(false);
+      // Refresh profile in background so a flaky network read never reports a false save error.
+      void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+      void refreshUser().catch(() => undefined);
     } catch (err) {
       const msg =
         err instanceof ApiClientError && (err.status === 404 || err.status === 405)
@@ -159,6 +187,7 @@ export function ProfilePage() {
 
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingPassword) return;
     setPasswordError(null);
 
     const parsed = ChangePasswordSchema.safeParse({
@@ -182,9 +211,9 @@ export function ProfilePage() {
         {
           lockKey: 'auth:change-password',
           criticalOperation: 'mutation',
+          skipUnauthorizedRetry: true,
         },
       );
-      setPasswordModalOpen(false);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -192,7 +221,9 @@ export function ProfilePage() {
         'Kata sandi diubah',
         'Semua sesi aktif telah dicabut. Silakan masuk kembali dengan kata sandi baru Anda.',
       );
-      await logout().catch(() => undefined);
+      // Force local session clear even if /auth/logout returns 401/offline after server revocation.
+      await logout({ forceLocalClear: true });
+      setPasswordModalOpen(false);
       navigate('/login', { replace: true });
     } catch (err) {
       let msg = 'Gagal mengubah kata sandi.';
@@ -217,11 +248,16 @@ export function ProfilePage() {
   };
 
   const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
     try {
       await logout();
+      setLogoutConfirmOpen(false);
       navigate('/login', { replace: true });
     } catch {
       toast.error('Gagal keluar', 'Sesi belum dicabut. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setIsLoggingOut(false);
     }
   };
 
@@ -453,21 +489,25 @@ export function ProfilePage() {
       {/* Logout Confirmation Modal */}
       <Modal
         open={logoutConfirmOpen}
-        onClose={() => setLogoutConfirmOpen(false)}
+        onClose={() => !isLoggingOut && setLogoutConfirmOpen(false)}
+        preventClose={isLoggingOut}
         title="Keluar dari Akun?"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setLogoutConfirmOpen(false)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isLoggingOut}
+              onClick={() => setLogoutConfirmOpen(false)}
+            >
               Batal
             </Button>
             <Button
               variant="danger"
               size="sm"
-              onClick={() => {
-                setLogoutConfirmOpen(false);
-                void handleLogout();
-              }}
+              loading={isLoggingOut}
+              onClick={() => void handleLogout()}
             >
               Ya, Keluar
             </Button>
@@ -485,6 +525,7 @@ export function ProfilePage() {
         onClose={() => {
           if (!savingPhone) setPhoneModalOpen(false);
         }}
+        preventClose={savingPhone}
         title="Ubah Nomor Telepon"
         size="sm"
       >
@@ -523,6 +564,7 @@ export function ProfilePage() {
         onClose={() => {
           if (!savingPassword) setPasswordModalOpen(false);
         }}
+        preventClose={savingPassword}
         title="Ubah Kata Sandi"
         description="Gunakan 8–72 karakter. Setelah berhasil, semua sesi aktif akan keluar dan Anda perlu masuk ulang."
         size="sm"

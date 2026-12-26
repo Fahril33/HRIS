@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Check, Download, ExternalLink, FileText, Paperclip, RotateCcw, X } from 'lucide-react';
@@ -16,12 +16,20 @@ import {
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import { reloadQueryGroup } from '@/core/query/realtimeSync';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { cn } from '@/lib/cn';
 import { toSafeExternalUrl } from '@/lib/safeUrl';
 import {
   Badge,
   Button,
   Card,
+  RefreshButton,
   CardContent,
   DataTable,
   Input,
@@ -74,11 +82,33 @@ export function EssApprovalsPage() {
   const [reviewAction, setReviewAction] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [reviewNote, setReviewNote] = useState('');
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewDraftKey = reviewReq ? `modal:ess-review:${reviewReq.id}:${reviewAction}` : null;
+  const reviewHydratedRef = useRef<string | null>(null);
 
   // Revoke modal state
   const [revokeReq, setRevokeReq] = useState<LeaveRequestItem | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeError, setRevokeError] = useState<string | null>(null);
+  const revokeDraftKey = revokeReq ? `modal:ess-revoke:${revokeReq.id}` : null;
+  const revokeHydratedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!reviewDraftKey || reviewHydratedRef.current !== reviewDraftKey) return;
+    if (!reviewNote) {
+      clearFormDraft(reviewDraftKey);
+    } else {
+      saveFormDraft(reviewDraftKey, { note: reviewNote });
+    }
+  }, [reviewDraftKey, reviewNote]);
+
+  useEffect(() => {
+    if (!revokeDraftKey || revokeHydratedRef.current !== revokeDraftKey) return;
+    if (!revokeReason) {
+      clearFormDraft(revokeDraftKey);
+    } else {
+      saveFormDraft(revokeDraftKey, { reason: revokeReason });
+    }
+  }, [revokeDraftKey, revokeReason]);
 
   // PDF download loading state
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -117,6 +147,8 @@ export function EssApprovalsPage() {
           limit: pageSize,
         },
       }),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   const pendingHrdCountQuery = useQuery({
@@ -156,6 +188,7 @@ export function EssApprovalsPage() {
         { criticalOperation: 'mutation' },
       ),
     onSuccess: (updated, vars) => {
+      clearFormDraft(`modal:ess-review:${vars.id}:${vars.action}`);
       toast.success(
         vars.action === 'APPROVE'
           ? updated.status === 'PENDING_SUPERADMIN'
@@ -165,7 +198,7 @@ export function EssApprovalsPage() {
         `${updated.employee_name} • ${updated.request_number}`,
       );
       setReviewReq(null);
-      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
+      void reloadQueryGroup(queryClient, 'ess', true);
     },
     onError: (err) => {
       toast.error('Gagal memproses persetujuan', getErrorMessage(err));
@@ -179,14 +212,14 @@ export function EssApprovalsPage() {
         { reason: payload.reason },
         { criticalOperation: 'mutation' },
       ),
-    onSuccess: (updated) => {
+    onSuccess: (updated, vars) => {
+      clearFormDraft(`modal:ess-revoke:${vars.id}`);
       toast.success(
         'Persetujuan dicabut',
         `${updated.employee_name} • ${updated.request_number} dibatalkan dan data absensi terkait dihapus.`,
       );
       setRevokeReq(null);
-      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['attendances'] });
+      void reloadQueryGroup(queryClient, 'ess', true);
     },
     onError: (err) => {
       toast.error('Gagal mencabut persetujuan', getErrorMessage(err));
@@ -194,21 +227,27 @@ export function EssApprovalsPage() {
   });
 
   const openReviewModal = (req: LeaveRequestItem, action: 'APPROVE' | 'REJECT') => {
+    const key = `modal:ess-review:${req.id}:${action}`;
+    const restored = hasFormDraft(key) ? loadFormDraft(key, { note: '' }) : { note: '' };
     setReviewReq(req);
     setReviewAction(action);
-    setReviewNote('');
+    setReviewNote(restored.note);
+    reviewHydratedRef.current = key;
     setReviewError(null);
   };
 
   const openRevokeModal = (req: LeaveRequestItem) => {
+    const key = `modal:ess-revoke:${req.id}`;
+    const restored = hasFormDraft(key) ? loadFormDraft(key, { reason: '' }) : { reason: '' };
     setRevokeReq(req);
-    setRevokeReason('');
+    setRevokeReason(restored.reason);
+    revokeHydratedRef.current = key;
     setRevokeError(null);
   };
 
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reviewReq) return;
+    if (!reviewReq || reviewMutation.isPending) return;
 
     const trimmed = reviewNote.trim();
     if (reviewAction === 'REJECT' && trimmed.length < 5) {
@@ -235,7 +274,7 @@ export function EssApprovalsPage() {
 
   const handleRevokeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!revokeReq) return;
+    if (!revokeReq || revokeMutation.isPending) return;
 
     const parsed = RevokeLeaveRequestSchema.safeParse({ reason: revokeReason.trim() });
     if (!parsed.success) {
@@ -248,6 +287,7 @@ export function EssApprovalsPage() {
   };
 
   const handleDownloadLetter = async (item: LeaveRequestItem) => {
+    if (downloadingId) return;
     try {
       setDownloadingId(item.id);
       const filename = await downloadLeaveLetterPdf(item.id, item.letter_number);
@@ -382,8 +422,9 @@ export function EssApprovalsPage() {
         enableSorting: false,
         cell: ({ row }) => {
           const item = row.original;
+          // Wave 5A: SUPER_ADMIN can also review PENDING_HRD directly (prevents stuck Satkers without local HRD).
           const canReviewStage =
-            (item.status === 'PENDING_HRD' && isHrd) ||
+            (item.status === 'PENDING_HRD' && (isHrd || isSuperAdmin)) ||
             (item.status === 'PENDING_SUPERADMIN' && isSuperAdmin);
 
           if (canReviewStage) {
@@ -420,6 +461,7 @@ export function EssApprovalsPage() {
                     variant="secondary"
                     size="sm"
                     data-testid={`admin-ess-download-${item.id}`}
+                    disabled={Boolean(downloadingId)}
                     loading={downloadingId === item.id}
                     onClick={() => void handleDownloadLetter(item)}
                     leftIcon={<Download className="w-3.5 h-3.5" />}
@@ -466,41 +508,44 @@ export function EssApprovalsPage() {
   return (
     <div className="flex flex-col gap-5">
       {/* Main Submodule Switcher */}
-      <div
-        role="tablist"
-        aria-label="Submenu Pengajuan ESS"
-        className="inline-flex w-fit bg-surface-muted p-1 rounded border border-border gap-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mainTab === 'requests'}
-          data-testid="admin-ess-tab-requests"
-          onClick={() => setMainTab('requests')}
-          className={cn(
-            'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
-            mainTab === 'requests'
-              ? 'bg-surface-card text-on-surface-card shadow-sm'
-              : 'text-on-surface-muted hover:text-on-surface',
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Submenu Pengajuan ESS"
+          className="inline-flex w-fit bg-surface-muted p-1 rounded border border-border gap-1"
         >
-          Persetujuan Cuti &amp; Sakit
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mainTab === 'types'}
-          data-testid="admin-ess-tab-types"
-          onClick={() => setMainTab('types')}
-          className={cn(
-            'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
-            mainTab === 'types'
-              ? 'bg-surface-card text-on-surface-card shadow-sm'
-              : 'text-on-surface-muted hover:text-on-surface',
-          )}
-        >
-          Master Jenis Cuti
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'requests'}
+            data-testid="admin-ess-tab-requests"
+            onClick={() => setMainTab('requests')}
+            className={cn(
+              'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
+              mainTab === 'requests'
+                ? 'bg-surface-card text-on-surface-card shadow-sm'
+                : 'text-on-surface-muted hover:text-on-surface',
+            )}
+          >
+            Persetujuan Cuti &amp; Sakit
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'types'}
+            data-testid="admin-ess-tab-types"
+            onClick={() => setMainTab('types')}
+            className={cn(
+              'px-4 py-2 rounded-sm font-label text-label-md transition-colors',
+              mainTab === 'types'
+                ? 'bg-surface-card text-on-surface-card shadow-sm'
+                : 'text-on-surface-muted hover:text-on-surface',
+            )}
+          >
+            Master Jenis Cuti
+          </button>
+        </div>
+        <RefreshButton group="ess" data-testid="admin-ess-refresh-btn" />
       </div>
 
       {mainTab === 'types' ? (

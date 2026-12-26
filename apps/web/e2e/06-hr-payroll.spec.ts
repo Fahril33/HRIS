@@ -322,11 +322,11 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     await expect(page.getByTestId('admin-payslip-edit-cccccccc-cccc-4ccc-8ccc-ccccccccccc3')).toHaveCount(0);
     await statusFilter.selectOption('');
 
-    // Client search narrows rows on the current page
-    await page.getByLabel('Cari karyawan pada halaman ini').fill('Siti');
+    // Search narrows rows (server-side ?search= + immediate client preview)
+    await page.getByLabel('Cari karyawan').fill('Siti');
     await expect(page.getByText('Siti Aminah', { exact: true })).toBeVisible();
     await expect(page.getByText('Budi Santoso', { exact: true })).toHaveCount(0);
-    await page.getByLabel('Cari karyawan pada halaman ini').fill('');
+    await page.getByLabel('Cari karyawan').fill('');
 
     // Detail modal shows breakdown and downloads a PDF
     await page.getByTestId(`admin-payslip-detail-${budiId}`).click();
@@ -414,12 +414,12 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     await expect(page.getByTestId('mobile-slip-net-salary')).toBeVisible();
   });
 
-  test('Rekrutmen stays disabled in the HR menu and renders the disabled state', async ({ page }) => {
+  test('Rekrutmen is hidden from the HR menu and renders the disabled state directly', async ({ page }) => {
     await mockApi(page, superAdmin, () => undefined);
 
     await page.goto('/admin/dashboard');
     const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
-    await expect(nav.locator('[aria-disabled=true]').filter({ hasText: 'Rekrutmen' })).toBeVisible();
+    await expect(nav.getByText('Rekrutmen')).toHaveCount(0);
     await expect(nav.getByRole('link', { name: 'Rekrutmen' })).toHaveCount(0);
     await expect(nav.getByRole('link', { name: 'Kompensasi & BPJS' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Slip Gaji' })).toBeVisible();

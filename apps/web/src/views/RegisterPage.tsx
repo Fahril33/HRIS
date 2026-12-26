@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Info, WifiOff } from 'lucide-react';
-import { Button, Card, CardContent, Input, Select, YnLogo, useToast } from '@/components/ui';
+import { Button, Card, CardContent, Input, QueryErrorState, Select, YnLogo, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
 import { clearFormDraft, loadFormDraft, saveFormDraft } from '@/core/storage/formDraftCache';
@@ -43,6 +43,7 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const submittingRef = useRef(false);
   const [satkerId, setSatkerId] = useState(initialDraft.satkerId);
   const [positionId, setPositionId] = useState(initialDraft.positionId);
   const [submitting, setSubmitting] = useState(false);
@@ -130,7 +131,13 @@ export function RegisterPage() {
     handleFieldBlur(field, value);
   };
 
-  const { data: options, isLoading } = useQuery({
+  const {
+    data: options,
+    isLoading,
+    isError: isOptionsError,
+    isFetching: isFetchingOptions,
+    refetch: refetchOptions,
+  } = useQuery({
     queryKey: ['auth', 'registration-options'],
     queryFn: () => apiClient.get<RegistrationOptions>('/auth/registration-options', { skipAuth: true }),
     retry: false,
@@ -157,6 +164,11 @@ export function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitting) return;
+    if (isOffline) {
+      toast.error('Perangkat Offline', 'Pendaftaran tidak dapat dikirim saat offline.');
+      return;
+    }
     const clientErrors = validateForm();
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors);
@@ -164,6 +176,7 @@ export function RegisterPage() {
       return;
     }
 
+    submittingRef.current = true;
     setFieldErrors({});
     setSubmitting(true);
     try {
@@ -178,7 +191,7 @@ export function RegisterPage() {
           satker_id: satkerId,
           position_id: positionId,
         },
-        { skipAuth: true },
+        { skipAuth: true, lockKey: 'auth:register', criticalOperation: 'mutation' },
       );
       clearFormDraft(REGISTER_DRAFT_KEY);
       setSubmitted(true);
@@ -202,6 +215,7 @@ export function RegisterPage() {
         toast.error('Pendaftaran gagal', 'Gagal mendaftarkan akun.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -233,6 +247,13 @@ export function RegisterPage() {
 
           {isLoading ? (
             <p className="font-body text-body-sm text-outline">Memeriksa status pendaftaran...</p>
+          ) : isOptionsError ? (
+            <QueryErrorState
+              title="Gagal memeriksa status pendaftaran"
+              message="Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba muat ulang."
+              onRetry={() => void refetchOptions()}
+              isRetrying={isFetchingOptions}
+            />
           ) : !options?.is_open ? (
             <div className="rounded border border-border bg-surface-muted p-4 text-body-sm text-on-surface-muted">
               Masa pendaftaran mandiri saat ini sedang ditutup oleh HRD. Silakan hubungi Admin Satker Anda.

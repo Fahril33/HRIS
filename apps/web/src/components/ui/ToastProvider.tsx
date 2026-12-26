@@ -100,7 +100,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         role="region"
         aria-live="polite"
         aria-label="Notifikasi"
-        className="fixed top-4 right-4 z-[60] flex flex-col gap-2 w-[calc(100vw-2rem)] max-w-sm pointer-events-none"
+        className="fixed top-4 right-4 z-[80] flex flex-col gap-2 w-[calc(100vw-2rem)] max-w-sm pointer-events-none"
       >
         {items.map((item) => {
           const Icon = iconMap[item.type];

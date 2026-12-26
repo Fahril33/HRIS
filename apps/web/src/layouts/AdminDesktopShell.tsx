@@ -7,10 +7,8 @@ import {
   Globe,
   Lock,
   LogOut,
-  Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Smartphone,
   X,
 } from 'lucide-react';
 import { REGION_TIMEZONE_ABBR, USER_ROLE_LABELS } from '@hris/shared';
@@ -24,9 +22,10 @@ import {
   warmUpRoutesOnIdle,
 } from '@/core/navigation/routePreload';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import { routeToQueryGroup } from '@/core/query/realtimeSync';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { Button, Modal, ModuleLoader, RouteErrorBoundary, YnLogo, useToast } from '@/components/ui';
+import { Button, Modal, ModuleLoader, RefreshButton, RouteErrorBoundary, YnLogo, useToast } from '@/components/ui';
 import {
   ADMIN_NAV_ITEMS,
   NAV_GROUP_LABELS,
@@ -98,9 +97,14 @@ export function AdminDesktopShell() {
   const desktopUserMenuRef = useRef<HTMLDivElement>(null);
   const mobileUserMenuRef = useRef<HTMLDivElement>(null);
 
-  const visibleNavItems = useMemo(
+  const roleAllowedNavItems = useMemo(
     () => ADMIN_NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles)),
     [hasRole],
+  );
+
+  const visibleNavItems = useMemo(
+    () => roleAllowedNavItems.filter((item) => !item.hiddenInNav),
+    [roleAllowedNavItems],
   );
 
   const groupedNav = useMemo(() => {
@@ -112,9 +116,10 @@ export function AdminDesktopShell() {
   }, [visibleNavItems]);
 
   const currentNav =
-    visibleNavItems.find((item) => location.pathname.startsWith(item.to)) ??
+    roleAllowedNavItems.find((item) => location.pathname.startsWith(item.to)) ??
     visibleNavItems[0] ??
     ADMIN_NAV_ITEMS[0]!;
+  const ActiveNavIcon = currentNav.icon;
 
   // Warm up sibling admin route chunks during browser idle time for instant menu switching.
   useEffect(() => {
@@ -138,6 +143,8 @@ export function AdminDesktopShell() {
     },
     enabled: isAuthenticated && (hasRole('super_admin') || hasRole('branch_admin')),
     staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const pendingEssCount = pendingEssMeta ?? 0;
@@ -199,6 +206,8 @@ export function AdminDesktopShell() {
     if (!regionId) return to;
     return `${to}?region_id=${encodeURIComponent(regionId)}`;
   };
+
+  const activeQueryGroup = routeToQueryGroup(location.pathname) ?? 'dashboard';
 
   const handleLogout = async () => {
     setUserMenuOpen(false);
@@ -355,18 +364,6 @@ export function AdminDesktopShell() {
                 {user?.email ?? user?.employee_code}
               </p>
             </div>
-            <Link
-              to="/m/absen"
-              role="menuitem"
-              onClick={() => {
-                setUserMenuOpen(false);
-                setMobileOpen(false);
-              }}
-              className="flex items-center gap-2.5 px-3.5 py-2 font-label text-label-md text-on-surface hover:bg-surface-muted transition-colors duration-state-change"
-            >
-              <Smartphone className="w-4 h-4 text-outline shrink-0" aria-hidden="true" />
-              <span className="truncate">Mode Absensi Mobile</span>
-            </Link>
             <button
               type="button"
               role="menuitem"
@@ -443,7 +440,7 @@ export function AdminDesktopShell() {
       {/* Mobile Drawer Sidebar */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden flex"
+          className="fixed inset-0 z-[60] lg:hidden flex"
           role="dialog"
           aria-modal="true"
           aria-label="Menu navigasi admin"
@@ -468,18 +465,18 @@ export function AdminDesktopShell() {
         <div className="sticky top-0 z-30 shrink-0">
           <ConnectionBanner />
 
-          <header className="min-h-16 bg-surface-card border-b border-border px-4 lg:px-6 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+          <header className="min-h-16 bg-surface-card border-b border-border px-4 lg:px-6 py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              {/* Mobile drawer trigger + YN monogram on pure white top bar */}
+              {/* Mobile drawer trigger: icon matches the active navigation item */}
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Buka navigasi admin"
-                className="lg:hidden p-2 rounded border border-border text-on-surface hover:bg-surface-muted shrink-0"
+                title={currentNav.label}
+                className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-md bg-[#0022B8] text-white shadow-sm hover:bg-[#001A91] active:scale-95 transition-all shrink-0"
               >
-                <Menu className="w-4 h-4" aria-hidden="true" />
+                <ActiveNavIcon className="w-5 h-5" aria-hidden="true" />
               </button>
-              <YnLogo variant="icon" size="sm" className="lg:hidden" />
 
               {/* Desktop expand/collapse trigger always accessible in header when collapsed */}
               {collapsed && (
@@ -494,7 +491,7 @@ export function AdminDesktopShell() {
                 </button>
               )}
 
-              <div className="flex flex-col min-w-0">
+              <div className="hidden lg:flex flex-col min-w-0">
                 <nav
                   aria-label="Breadcrumb"
                   className="flex items-center gap-1.5 text-outline font-label text-label-sm"
@@ -503,39 +500,39 @@ export function AdminDesktopShell() {
                   <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="text-on-surface-muted truncate">{currentNav.label}</span>
                 </nav>
-                <h1 className="font-headline text-headline-lg-mobile lg:text-[22px] lg:leading-[28px] text-on-surface truncate">
+                <h1 className="font-headline text-[22px] leading-[28px] text-on-surface truncate">
                   {currentNav.label}
                 </h1>
               </div>
             </div>
 
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1 justify-end lg:flex-initial">
               {/* Persistent Global Region Filter (?region_id=) */}
-              <div className="flex items-center">
+              <div className="flex items-center min-w-0 max-w-full">
                 {isRegionLocked ? (
                   <div
                     title="HRD / Admin Satker terkunci ke Satker tugasnya"
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-surface-muted border border-border text-on-surface font-label text-label-md"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-surface-muted border border-border text-on-surface font-label text-label-md min-w-0 max-w-full"
                   >
                     <Lock className="w-3.5 h-3.5 text-outline shrink-0" aria-hidden="true" />
                     <span className="max-w-[160px] truncate">
                       {activeRegion ? activeRegion.name : 'Satker Terkunci'}
                     </span>
-                    <span className="text-outline font-mono text-mono-sm">
+                    <span className="text-outline font-mono text-mono-sm shrink-0">
                       ({REGION_TIMEZONE_ABBR[activeTimezone]})
                     </span>
                   </div>
                 ) : (
-                  <label className="relative inline-flex items-center">
+                  <label className="relative inline-flex items-center min-w-0 w-full sm:w-auto max-w-[240px]">
                     <Globe
-                      className="w-4 h-4 text-outline pointer-events-none absolute left-3"
+                      className="w-4 h-4 text-outline pointer-events-none absolute left-3 shrink-0"
                       aria-hidden="true"
                     />
                     <select
                       aria-label="Filter Satker global"
                       value={regionId ?? ''}
                       onChange={(e) => setRegionId(e.target.value || null)}
-                      className="appearance-none rounded border border-border bg-surface-card pl-9 pr-8 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 max-w-[220px]"
+                      className="appearance-none w-full rounded border border-border bg-surface-card pl-9 pr-8 py-2 lg:py-1.5 font-label text-label-md text-on-surface hover:bg-surface-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 truncate"
                     >
                       <option value="">
                         Semua Satker{regions.length > 0 ? ` (${regions.length})` : ''}
@@ -547,7 +544,7 @@ export function AdminDesktopShell() {
                       ))}
                     </select>
                     <ChevronDown
-                      className="w-4 h-4 text-outline pointer-events-none absolute right-2.5"
+                      className="w-4 h-4 text-outline pointer-events-none absolute right-2.5 shrink-0"
                       aria-hidden="true"
                     />
                   </label>
@@ -557,12 +554,19 @@ export function AdminDesktopShell() {
                     type="button"
                     onClick={refetchRegions}
                     title="Daftar Satker gagal dimuat. Klik untuk muat ulang."
-                    className="ml-1.5 px-2 py-1.5 rounded border border-error/30 bg-error-bg text-on-error-bg font-label text-label-sm hover:opacity-90"
+                    className="ml-1.5 px-2 py-1.5 rounded border border-error/30 bg-error-bg text-on-error-bg font-label text-label-sm hover:opacity-90 shrink-0"
                   >
-                    Muat Satker
+                    Muat
                   </button>
                 )}
               </div>
+              <RefreshButton
+                group={activeQueryGroup}
+                iconOnly
+                label="Muat ulang halaman & data terkait"
+                className="hidden lg:inline-flex"
+                data-testid="shell-admin-refresh-btn"
+              />
             </div>
           </header>
         </div>

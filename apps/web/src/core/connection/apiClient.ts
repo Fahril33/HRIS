@@ -51,6 +51,15 @@ export function configureApiClient(next: Partial<ApiClientConfig>): void {
   clientConfig = { ...clientConfig, ...next };
 }
 
+/**
+ * Triggers the configured single-flight unauthorized refresh handler (used by
+ * non-JSON callers like PDF photo loaders so they never race raw `/auth/refresh`).
+ */
+export async function triggerUnauthorizedRefresh(): Promise<boolean> {
+  if (!clientConfig.onUnauthorized) return false;
+  return Boolean(await clientConfig.onUnauthorized());
+}
+
 const inFlightLocks = new Map<string, Promise<unknown>>();
 
 /**
@@ -80,7 +89,9 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   timeoutMs?: number;
   /** Skip Authorization header (for public endpoints such as /api/recruitment/public/*). */
   skipAuth?: boolean;
-  /** Optional in-flight lock key to deduplicate concurrent identical requests. */
+  /** Skip automatic 401 refresh + retry (e.g. POST /auth/change-password when current password is wrong). */
+  skipUnauthorizedRetry?: boolean;
+  /** Optional in-flight lock key to deduplicate concurrent identical requests. Pass '' to opt out on non-GET. */
   lockKey?: string;
   /** Optional Idempotency-Key header for safe retries / duplicate click protection. */
   idempotencyKey?: string;
@@ -144,14 +155,11 @@ function resolveRpcOrApiMessage(code: string, fallback: string): string {
   return fallback;
 }
 
-async function executeFetchWithTimeout(
-  url: string,
-  init: RequestInit,
+function createTimedSignal(
   timeoutMs: number,
-): Promise<Response> {
+  externalSignal?: AbortSignal | null,
+): { signal: AbortSignal; cleanup: () => void } {
   const ctrl = new AbortController();
-  const externalSignal = init.signal;
-
   const onExternalAbort = () => ctrl.abort();
   if (externalSignal) {
     if (externalSignal.aborted) {
@@ -160,16 +168,28 @@ async function executeFetchWithTimeout(
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
   }
-
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
 
+async function executeFetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const { signal, cleanup } = createTimedSignal(timeoutMs, init.signal);
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    return await fetch(url, { ...init, signal });
   } finally {
-    window.clearTimeout(timer);
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
-    }
+    cleanup();
   }
 }
 
@@ -237,15 +257,18 @@ async function performRequest<T>(
   let lastNetworkError: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const timed = createTimedSignal(timeoutMs, options.signal);
     try {
-      const response = await executeFetchWithTimeout(url, fetchInit, timeoutMs);
+      const response = await fetch(url, { ...fetchInit, signal: timed.signal });
 
       if (
         response.status === 401 &&
         !options.skipAuth &&
+        !options.skipUnauthorizedRetry &&
         !hasRetriedUnauthorized &&
         clientConfig.onUnauthorized
       ) {
+        timed.cleanup();
         const refreshedToken = await clientConfig.onUnauthorized();
         if (refreshedToken) {
           return performRequest<T>(path, options, true);
@@ -254,9 +277,24 @@ async function performRequest<T>(
 
       const contentType = response.headers.get('content-type') ?? '';
       const isJson = contentType.includes('application/json');
-      const payload: unknown = isJson
-        ? await response.json().catch(() => null)
-        : await response.text().catch(() => '');
+      const isNoContent =
+        response.status === 204 ||
+        response.status === 205 ||
+        response.headers.get('content-length') === '0';
+
+      let payload: unknown;
+      if (isNoContent) {
+        payload = null;
+      } else if (response.ok) {
+        // Never swallow truncated/corrupted JSON on 200 OK — let it throw so GET retries
+        // and mutations fail honestly instead of returning `{ success: true, data: null }`.
+        payload = isJson ? await response.json() : await response.text();
+      } else {
+        payload = isJson
+          ? await response.json().catch(() => null)
+          : await response.text().catch(() => '');
+      }
+      timed.cleanup();
 
       if (!response.ok) {
         if (
@@ -311,6 +349,7 @@ async function performRequest<T>(
 
       return { success: true, data: payload as T };
     } catch (err) {
+      timed.cleanup();
       if (err instanceof ApiClientError) {
         throw err;
       }
@@ -353,8 +392,18 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     return res.data;
   };
 
-  if (options.lockKey) {
-    return withInFlightLock(options.lockKey, exec);
+  const method = (options.method ?? 'GET').toUpperCase();
+  // Automatically guard every non-GET mutation against concurrent duplicate triggers
+  // unless caller explicitly opts out via `lockKey: ''`.
+  const resolvedLockKey =
+    options.lockKey !== undefined
+      ? options.lockKey
+      : method !== 'GET'
+        ? `${method}:${path}`
+        : '';
+
+  if (resolvedLockKey) {
+    return withInFlightLock(resolvedLockKey, exec);
   }
   return exec();
 }

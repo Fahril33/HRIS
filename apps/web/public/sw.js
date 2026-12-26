@@ -142,6 +142,22 @@ self.addEventListener('fetch', (event) => {
 
   // Next.js static chunks:
   // - Production hosts: Cache-First (chunks are content-hashed & immutable)
+  function isValidBuildAssetResponse(urlObj, response) {
+    if (!response || !response.ok || response.redirected || response.type !== 'basic') {
+      return false;
+    }
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    // Never poison IMMUTABLE_CACHE with an HTML error/fallback page for a JS/CSS chunk.
+    if (ct.includes('text/html')) return false;
+    if (urlObj.pathname.endsWith('.js') && !ct.includes('javascript') && !ct.includes('ecmascript')) {
+      return false;
+    }
+    if (urlObj.pathname.endsWith('.css') && !ct.includes('text/css')) {
+      return false;
+    }
+    return true;
+  }
+
   // - Localhost (dev/Turbopack): Network-First with cache fallback so fresh rebuilds never clash.
   if (isHashedBuildAsset(url)) {
     event.respondWith(
@@ -150,8 +166,8 @@ self.addEventListener('fetch', (event) => {
         if (IS_LOCAL_HOST) {
           try {
             const response = await fetch(request);
-            if (response && response.ok && !response.redirected && response.type === 'basic') {
-              void putCacheSafe(cache, request, response.clone(), MAX_IMMUTABLE_ENTRIES);
+            if (isValidBuildAssetResponse(url, response)) {
+              event.waitUntil(putCacheSafe(cache, request, response.clone(), MAX_IMMUTABLE_ENTRIES));
             }
             return response;
           } catch {
@@ -164,8 +180,8 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         try {
           const response = await fetch(request);
-          if (response && response.ok && !response.redirected && response.type === 'basic') {
-            void putCacheSafe(cache, request, response.clone(), MAX_IMMUTABLE_ENTRIES);
+          if (isValidBuildAssetResponse(url, response)) {
+            event.waitUntil(putCacheSafe(cache, request, response.clone(), MAX_IMMUTABLE_ENTRIES));
           }
           return response;
         } catch {
@@ -190,40 +206,52 @@ self.addEventListener('fetch', (event) => {
               !response.redirected &&
               (response.type === 'basic' || response.type === 'cors')
             ) {
-              void putCacheSafe(cache, request, response.clone(), MAX_RUNTIME_ENTRIES);
+              event.waitUntil(putCacheSafe(cache, request, response.clone(), MAX_RUNTIME_ENTRIES));
             }
             return response;
           })
           .catch(() => cached || Response.error());
-        return cached || networkPromise;
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        return networkPromise;
       })(),
     );
     return;
   }
 
-  // Network-First with multi-tier app-shell + offline.html fallback for HTML navigations.
+  // Network-First with 7s timeout + latest APP_SHELL_KEY fallback for HTML navigations.
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
         try {
-          const response = await fetch(request);
+          const response = await fetch(request, ctrl ? { signal: ctrl.signal } : undefined);
+          if (timer) clearTimeout(timer);
           const contentType = response.headers.get('content-type') || '';
+          // Treat upstream 502/503/504 on HTML navigation as transient failure -> serve app shell.
+          if (response.status >= 500) {
+            throw new Error(`HTTP ${response.status}`);
+          }
           // Never cache redirected HTML responses (prevents Safari/Chrome SW redirection errors)
           if (response && response.ok && !response.redirected && contentType.includes('text/html')) {
             const cache = await openCacheSafe(RUNTIME_CACHE);
             if (cache) {
-              void putCacheSafe(cache, APP_SHELL_KEY, response.clone(), MAX_RUNTIME_ENTRIES);
-              void putCacheSafe(cache, url.pathname, response.clone(), MAX_RUNTIME_ENTRIES);
+              event.waitUntil(putCacheSafe(cache, APP_SHELL_KEY, response.clone(), MAX_RUNTIME_ENTRIES));
             }
           }
           return response;
         } catch {
+          if (timer) clearTimeout(timer);
           const cache = await openCacheSafe(RUNTIME_CACHE);
           if (cache) {
+            // Prioritize freshest SPA APP_SHELL_KEY over stale per-pathname snapshots.
             const match =
-              (await cache.match(url.pathname).catch(() => undefined)) ||
               (await cache.match(APP_SHELL_KEY).catch(() => undefined)) ||
               (await cache.match('/').catch(() => undefined)) ||
+              (await cache.match(url.pathname).catch(() => undefined)) ||
               (await cache.match(OFFLINE_FALLBACK_URL).catch(() => undefined));
             if (match) return match;
           }

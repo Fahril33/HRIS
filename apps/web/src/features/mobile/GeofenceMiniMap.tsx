@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap } from 'react-leaflet';
+import { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 
 interface GeofenceMiniMapProps {
   siteLat: number;
@@ -13,17 +14,55 @@ interface GeofenceMiniMapProps {
   interactive?: boolean;
 }
 
-function RecenterMap({
-  centerLat,
-  centerLng,
+function safeRadiusMeters(radius: number): number {
+  if (!Number.isFinite(radius) || radius <= 0) return 100;
+  return Math.min(radius, 50_000);
+}
+
+function SmartMiniMapController({
+  siteLat,
+  siteLng,
+  userLat,
+  userLng,
 }: {
-  centerLat: number;
-  centerLng: number;
+  siteLat: number;
+  siteLng: number;
+  userLat: number | null;
+  userLng: number | null;
 }) {
   const map = useMap();
+  const hasFramedRef = useRef(false);
+  const userInteractedRef = useRef(false);
+
+  // Strip Leaflet watermark prefix if attribution is ever enabled.
   useEffect(() => {
-    map.setView([centerLat, centerLng]);
-  }, [map, centerLat, centerLng]);
+    map.attributionControl?.setPrefix(false);
+  }, [map]);
+
+  useMapEvents({
+    dragstart: () => {
+      userInteractedRef.current = true;
+    },
+    zoomstart: () => {
+      userInteractedRef.current = true;
+    },
+  });
+
+  // Frame both the site and user GPS dot initially; avoid fighting the user on every GPS jitter tick.
+  useEffect(() => {
+    if (userInteractedRef.current) return;
+    if (userLat !== null && userLng !== null && Number.isFinite(userLat) && Number.isFinite(userLng)) {
+      const bounds = L.latLngBounds([
+        [siteLat, siteLng],
+        [userLat, userLng],
+      ]);
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: 17, animate: hasFramedRef.current });
+      hasFramedRef.current = true;
+    } else if (!hasFramedRef.current) {
+      map.setView([siteLat, siteLng], 17, { animate: false });
+      hasFramedRef.current = true;
+    }
+  }, [map, siteLat, siteLng, userLat, userLng]);
 
   useEffect(() => {
     const container = map.getContainer();
@@ -51,6 +90,7 @@ export function GeofenceMiniMap({
 }: GeofenceMiniMapProps) {
   const centerLat = userLat ?? siteLat;
   const centerLng = userLng ?? siteLng;
+  const safeRadius = safeRadiusMeters(radiusMeters);
   const [mountKey, setMountKey] = useState<string | null>(null);
   const [tileError, setTileError] = useState(false);
 
@@ -66,15 +106,25 @@ export function GeofenceMiniMap({
           key={mountKey}
           center={[centerLat, centerLng]}
           zoom={17}
+          minZoom={4}
+          maxZoom={19}
+          worldCopyJump={false}
           scrollWheelZoom={false}
           dragging={interactive}
           zoomControl={interactive}
           attributionControl={false}
           className="w-full h-full"
         >
-          <RecenterMap centerLat={centerLat} centerLng={centerLng} />
+          <SmartMiniMapController
+            siteLat={siteLat}
+            siteLng={siteLng}
+            userLat={userLat}
+            userLng={userLng}
+          />
           <TileLayer
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            maxZoom={19}
+            maxNativeZoom={19}
             eventHandlers={{
               tileerror: () => setTileError(true),
               tileload: () => setTileError(false),
@@ -82,7 +132,8 @@ export function GeofenceMiniMap({
           />
           <Circle
             center={[siteLat, siteLng]}
-            radius={radiusMeters}
+            radius={safeRadius}
+            interactive={false}
             pathOptions={{
               color: isWithinRadius ? '#0022B8' : '#D92638',
               fillColor: isWithinRadius ? '#0022B8' : '#D92638',

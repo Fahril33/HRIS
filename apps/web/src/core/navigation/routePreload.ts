@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/core/connection/apiClient';
+import { getConnectionStatus } from '@/core/connection/connectionState';
 
 type RouteImporter = () => Promise<unknown>;
 
@@ -63,6 +64,8 @@ function getNetworkInfo(): NetworkInformationLike | undefined {
 }
 
 function isConstrainedNetwork(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (getConnectionStatus() !== 'online') return true;
   const conn = getNetworkInfo();
   if (!conn) return false;
   return Boolean(conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g');
@@ -79,21 +82,24 @@ function normalizeRoutePath(rawPath: string): string {
  * Speculatively downloads a lazy-loaded route JS chunk so switching menus is instant.
  * Safe to call repeatedly; failed attempts are evicted so later hover/click retries cleanly.
  */
-export function prefetchRouteChunk(rawPath: string): void {
+export function prefetchRouteChunk(rawPath: string): Promise<void> {
+  if (isConstrainedNetwork()) return Promise.resolve();
   const path = normalizeRoutePath(rawPath);
-  if (preloadedChunks.has(path)) return;
+  if (preloadedChunks.has(path)) return Promise.resolve();
   const importer = (routeImporters as Record<string, RouteImporter | undefined>)[path];
-  if (!importer) return;
+  if (!importer) return Promise.resolve();
 
   preloadedChunks.add(path);
-  void importer().catch(() => {
-    preloadedChunks.delete(path);
-  });
+  return importer()
+    .then(() => undefined)
+    .catch(() => {
+      preloadedChunks.delete(path);
+    });
 }
 
 /**
- * Staggers background chunk preloading during browser idle time so menu switching
- * has zero JS download latency. Automatically skipped on Save-Data / 2G links.
+ * Staggers background chunk preloading sequentially during browser idle time so menu switching
+ * has zero JS download latency without flooding constrained/degraded links.
  */
 export function warmUpRoutesOnIdle(
   paths: readonly PreloadableRoutePath[],
@@ -114,10 +120,11 @@ export function warmUpRoutesOnIdle(
   const scheduleNext = (index: number) => {
     if (cancelled || index >= queue.length) return;
     const run = () => {
-      if (cancelled) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      prefetchRouteChunk(queue[index]!);
-      timerId = window.setTimeout(() => scheduleNext(index + 1), 250);
+      if (cancelled || isConstrainedNetwork()) return;
+      void prefetchRouteChunk(queue[index]!).finally(() => {
+        if (cancelled) return;
+        timerId = window.setTimeout(() => scheduleNext(index + 1), 250);
+      });
     };
 
     if (typeof window.requestIdleCallback === 'function') {

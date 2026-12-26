@@ -71,12 +71,13 @@ interface LeaderboardResult {
 export function LeaderboardView() {
   const { hasRole } = useAuth();
   const { regionId, activeTimezone } = useRegionFilter();
-  const isSuperAdmin = hasRole('super_admin');
+  // Wave 5A: Both SUPER_ADMIN and centralized HRD can view cross-Satker (scope=all) leaderboard.
+  const canViewAllSatkers = hasRole('super_admin', 'branch_admin');
 
   const defaultMonthYear = useMemo(() => getLocalMonthYear(activeTimezone), [activeTimezone]);
   const [selectedMonth, setSelectedMonth] = useState(defaultMonthYear.month);
   const [selectedYear, setSelectedYear] = useState(defaultMonthYear.year);
-  const [scope, setScope] = useState<'satker' | 'all'>(isSuperAdmin && !regionId ? 'all' : 'satker');
+  const [scope, setScope] = useState<'satker' | 'all'>(canViewAllSatkers && !regionId ? 'all' : 'satker');
 
   const period = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
   const yearOptions = useMemo(() => {
@@ -87,7 +88,7 @@ export function LeaderboardView() {
     }));
   }, [defaultMonthYear.year]);
 
-  const effectiveScope = isSuperAdmin ? (regionId ? 'satker' : scope) : 'satker';
+  const effectiveScope = canViewAllSatkers ? (regionId ? 'satker' : scope) : 'satker';
 
   const leaderboardQuery = useQuery({
     queryKey: ['leaderboard', { period, effectiveScope, regionId }],
@@ -139,7 +140,7 @@ export function LeaderboardView() {
                 options={yearOptions}
               />
             </div>
-            {isSuperAdmin && !regionId && (
+            {canViewAllSatkers && !regionId && (
               <div className="w-36">
                 <Select
                   aria-label="Cakupan peringkat"

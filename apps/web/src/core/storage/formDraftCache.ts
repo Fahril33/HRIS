@@ -52,7 +52,7 @@ function purgePrefixedKeys(storage: Storage | null): void {
   }
 }
 
-function sanitizeDraftData<T extends Record<string, unknown>>(data: T): Partial<T> {
+function sanitizeDraftData<T extends object>(data: T): Partial<T> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data)) {
     if (!SENSITIVE_KEY.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key)) {
@@ -70,11 +70,38 @@ function sanitizeValue(value: unknown): unknown {
 }
 
 /**
+ * Returns true if a non-expired draft exists in tab-scoped `sessionStorage`.
+ */
+export function hasFormDraft(formKey: string): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+  const fullKey = `${STORAGE_PREFIX}${formKey}`;
+  try {
+    const raw = storage.getItem(fullKey);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<StoredDraftEnvelope<unknown>>;
+    if (
+      !parsed ||
+      typeof parsed.expiresAt !== 'number' ||
+      Date.now() > parsed.expiresAt ||
+      !parsed.data ||
+      typeof parsed.data !== 'object'
+    ) {
+      storage.removeItem(fullKey);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Loads a cached form draft merged with `fallback` defaults.
  * Expired or malformed entries are removed automatically, and any legacy
  * `localStorage` entry is scrubbed immediately to prevent PII persistence.
  */
-export function loadFormDraft<T extends Record<string, unknown>>(formKey: string, fallback: T): T {
+export function loadFormDraft<T extends object>(formKey: string, fallback: T): T {
   const fullKey = `${STORAGE_PREFIX}${formKey}`;
   try {
     getLegacyLocalStorage()?.removeItem(fullKey);
@@ -113,7 +140,7 @@ export function loadFormDraft<T extends Record<string, unknown>>(formKey: string
 /**
  * Saves non-sensitive form fields into the tab-scoped draft cache.
  */
-export function saveFormDraft<T extends Record<string, unknown>>(
+export function saveFormDraft<T extends object>(
   formKey: string,
   data: T,
   ttlMs: number = DEFAULT_TTL_MS,

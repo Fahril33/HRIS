@@ -349,7 +349,7 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
   }) => {
     test.setTimeout(60_000);
     let correctionPayload: Record<string, unknown> | null = null;
-    let exportPayslipCalled = false;
+    let payslipsFetchedForExport = false;
 
     const attendanceRow = {
       id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
@@ -382,18 +382,41 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
         return ok(route, { ...attendanceRow, notes: String(correctionPayload.notes ?? '') }, 201);
       }
       if (path === '/payslips' && method === 'GET') {
-        return ok(route, [], 200, { page: 1, limit: 20, total: 0 });
-      }
-      if (path === '/payslips/export' && method === 'GET') {
-        exportPayslipCalled = true;
-        return route.fulfill({
-          status: 200,
-          headers: {
-            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition': 'attachment; filename="rekap-gaji-2026-12.xlsx"',
-          },
-          body: Buffer.from('PK\x03\x04mock-payslip-xlsx'),
-        });
+        payslipsFetchedForExport = true;
+        return ok(
+          route,
+          [
+            {
+              id: '55555555-5555-4555-8555-555555555555',
+              user_id: EMP_ID,
+              employee_name: 'Budi Santoso',
+              employee_code: 'EMP-001',
+              position_name: 'Security',
+              satker_id: SATKER_ID,
+              satker_name: 'Kantor Palu',
+              period_year: 2026,
+              period_month: 12,
+              period_start_date: '2026-12-01',
+              period_end_date: '2026-12-31',
+              total_present_days: 22,
+              total_late_count: 1,
+              total_leave_days: 0,
+              total_sick_days: 0,
+              total_absent_days: 0,
+              base_salary_idr: 4000000,
+              allowance_idr: 500000,
+              late_deduction_idr: 25000,
+              absent_deduction_idr: 0,
+              bpjs_kesehatan_employee_idr: 40000,
+              bpjs_tk_employee_idr: 80000,
+              other_deductions_idr: 0,
+              net_salary_idr: 4355000,
+              is_published: false,
+            },
+          ],
+          200,
+          { page: 1, limit: 20, total: 1 },
+        );
       }
       return undefined;
     });
@@ -421,13 +444,13 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     ]);
     expect(recapDownload.suggestedFilename()).toMatch(/\.xlsx$/i);
 
-    // 3. Admin payslip Excel export download
+    // 3. Admin payslip Excel export download (client-side XLSX supporting Draft & Published)
     await page.goto('/admin/kasbon-slip');
     const [payslipDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('admin-payslip-export-btn').click(),
     ]);
     expect(payslipDownload.suggestedFilename()).toBe('rekap-gaji-2026-12.xlsx');
-    expect(exportPayslipCalled).toBe(true);
+    expect(payslipsFetchedForExport).toBe(true);
   });
 });

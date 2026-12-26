@@ -8,6 +8,11 @@ export interface SelfieWatermarkData {
   lat: number;
   lng: number;
   accuracyM: number;
+  distanceM?: number | null;
+  workModeLabel?: string;
+  verificationSeal?: string;
+  /** Set true when capturing from front-facing camera (mirrors horizontally). */
+  mirror?: boolean;
 }
 
 export interface CapturedSelfie {
@@ -16,6 +21,8 @@ export interface CapturedSelfie {
   ext: 'webp' | 'jpg';
   mimeType: 'image/webp' | 'image/jpeg';
   sizeBytes: number;
+  capturedAt: number;
+  verificationSeal?: string;
 }
 
 function canvasToBlob(
@@ -52,18 +59,20 @@ function drawWatermarkedFrame(
     throw new Error('Perangkat tidak mendukung pemrosesan kanvas foto');
   }
 
-  // Mirror front camera horizontally so selfie feels natural.
+  // Mirror front camera horizontally so selfie feels natural; keep rear camera unmirrored.
   ctx.save();
-  ctx.translate(targetWidth, 0);
-  ctx.scale(-1, 1);
+  if (watermark.mirror !== false) {
+    ctx.translate(targetWidth, 0);
+    ctx.scale(-1, 1);
+  }
   ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
   ctx.restore();
 
-  // Watermark strip at bottom matching Stitch M2 preview.
-  const barHeight = Math.max(54, Math.round(targetHeight * 0.145));
+  // Enterprise audit watermark strip at bottom
+  const barHeight = Math.max(58, Math.round(targetHeight * 0.155));
   const barY = targetHeight - barHeight;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
   ctx.fillRect(0, barY, targetWidth, barHeight);
 
   // Accent top divider line (YN Cobalt Blue)
@@ -72,22 +81,29 @@ function drawWatermarkedFrame(
 
   const padX = Math.max(12, Math.round(targetWidth * 0.025));
   const titleSize = Math.max(12, Math.round(targetWidth * 0.022));
-  const subSize = Math.max(10, Math.round(targetWidth * 0.0185));
+  const subSize = Math.max(10, Math.round(targetWidth * 0.018));
+
+  const modePrefix = watermark.workModeLabel ? `[${watermark.workModeLabel}] ` : '';
+  const sealSuffix = watermark.verificationSeal ? ` • #${watermark.verificationSeal}` : '';
+  const distText =
+    typeof watermark.distanceM === 'number' && Number.isFinite(watermark.distanceM)
+      ? ` • ${Math.round(watermark.distanceM)}m`
+      : '';
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `600 ${titleSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textBaseline = 'top';
   ctx.fillText(
-    `${watermark.dateTimeLabel} • ${watermark.employeeName} (${watermark.employeeCode})`,
+    `${modePrefix}${watermark.dateTimeLabel} • ${watermark.employeeName} (${watermark.employeeCode})`,
     padX,
-    barY + Math.round(barHeight * 0.16),
+    barY + Math.round(barHeight * 0.15),
     targetWidth - padX * 2,
   );
 
   ctx.fillStyle = '#CBD5E1';
   ctx.font = `500 ${subSize}px "Spline Sans Mono", monospace`;
   ctx.fillText(
-    `${watermark.siteName} • ${watermark.lat.toFixed(6)}, ${watermark.lng.toFixed(6)} (±${Math.round(watermark.accuracyM)}m)`,
+    `${watermark.siteName}${distText} • ${watermark.lat.toFixed(6)}, ${watermark.lng.toFixed(6)} (±${Math.round(watermark.accuracyM)}m)${sealSuffix}`,
     padX,
     barY + Math.round(barHeight * 0.56),
     targetWidth - padX * 2,
@@ -133,6 +149,8 @@ export async function captureAndStampSelfie(
               ext: format.ext,
               mimeType: format.mimeType,
               sizeBytes: blob.size,
+              capturedAt: Date.now(),
+              verificationSeal: watermark.verificationSeal,
             };
           }
         }

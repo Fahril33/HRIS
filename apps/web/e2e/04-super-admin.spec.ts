@@ -29,16 +29,18 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS
     await expect(page.getByTestId('admin-dashboard-export-excel-btn')).toBeVisible();
     await expect(page.getByTestId('admin-dashboard-export-pdf-btn')).toBeVisible();
 
-    // Verify Super Admin sidebar counts (10 active links, 1 disabled: Rekrutmen)
+    // Verify Super Admin sidebar counts (9 active links — Audit Log & Rekrutmen hidden from sidenav)
     const nav = page.getByRole('navigation', { name: 'Menu Admin HRIS' });
-    await expect(nav.getByRole('link')).toHaveCount(10);
-    await expect(nav.locator('[aria-disabled=true]')).toHaveCount(1);
+    await expect(nav.getByRole('link')).toHaveCount(9);
+    await expect(nav.getByText('Audit Log')).toHaveCount(0);
+    await expect(nav.getByText('Rekrutmen')).toHaveCount(0);
 
-    // Verify minimized sidebar profile popover retains readable width (>= 200px)
+    // Verify minimized sidebar profile popover retains readable width (>= 200px) and hides mobile mode switch
     await page.getByRole('button', { name: 'Perkecil sidebar' }).click();
     await page.getByTestId('shell-admin-user-menu-btn').click();
     const menu = page.getByRole('menu');
     await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Mode Absensi Mobile' })).toHaveCount(0);
     const box = await menu.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(200);
     await page.getByRole('button', { name: 'Perluas sidebar' }).click();
@@ -98,6 +100,10 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS
 
     await page.goto('/admin/leaderboard');
     await expect(page).toHaveURL(/\/admin\/leaderboard/);
+
+    // Direct access via /audit redirects to /admin/audit
+    await page.goto('/audit');
+    await expect(page).toHaveURL(/\/admin\/audit/);
 
     await page.goto('/admin/audit');
     await expect(page).toHaveURL(/\/admin\/audit/);

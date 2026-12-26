@@ -31,7 +31,7 @@ export function DownloadNotice() {
   if (!file || !url) return null;
   const isPdf = file.blob.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   return (
-    <aside aria-label="Dokumen siap" className="fixed bottom-24 left-4 right-4 sm:left-auto sm:w-96 z-50 rounded-md border border-border bg-surface-card text-on-surface-card p-4 shadow-lg">
+    <aside aria-label="Dokumen siap" className="fixed bottom-24 left-4 right-4 sm:left-auto sm:w-96 z-[70] rounded-md border border-border bg-surface-card text-on-surface-card p-4 shadow-lg">
       <p role="status" className="break-words font-label text-label-md">{file.name}</p>
       <p className="text-sm my-2 text-on-surface-muted">
         {isPdf

@@ -96,6 +96,7 @@ export function AppRoutes() {
       />
       <Route path="/karir" element={<Navigate to="/login" replace />} />
       <Route path="/karir/:jobId" element={<Navigate to="/login" replace />} />
+      <Route path="/audit" element={<Navigate to="/admin/audit" replace />} />
 
       {/* Employee Mobile AppShell (M2..M6) — accessible to employees and admins (Mode Absensi Mobile) */}
       <Route
@@ -140,7 +141,14 @@ export function AppRoutes() {
         <Route path="potongan" element={<MonthlyDeductionsPage />} />
         <Route path="kasbon-slip" element={<LoansPayslipsPage />} />
         <Route path="rekrutmen" element={<FeatureDisabled title="Rekrutmen (Dinonaktifkan)" />} />
-        <Route path="audit" element={<AuditLogsPage />} />
+        <Route
+          path="audit"
+          element={
+            <RequireRole roles={['super_admin']}>
+              <AuditLogsPage />
+            </RequireRole>
+          }
+        />
       </Route>
 
       <Route path="*" element={<RootRedirect />} />

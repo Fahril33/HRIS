@@ -497,6 +497,7 @@ test.describe('Wave 5 — Interactive Flows (Leaves, Compensations, Payslips, Po
       buffer: Buffer.from('PK\x03\x04mock-xlsx'),
     });
     await page.getByTestId('admin-comp-import-submit-btn').click();
+    await page.getByTestId('modal-comp-import-confirm-btn').click();
     await expect(page.getByText('Karyawan tidak ditemukan.')).toBeVisible();
 
     // 3. Payslips Generate, Edit Draft, and Publish (immutable)

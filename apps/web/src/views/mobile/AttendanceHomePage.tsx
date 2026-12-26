@@ -9,7 +9,10 @@ import {
   LocateFixed,
   MapPin,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  Sun,
+  SwitchCamera,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -25,10 +28,30 @@ import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
 import {
+  clearFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
+import {
   normalizeAttendanceRecord,
   normalizeAttendanceStatus,
   type BackendAttendanceDTO,
 } from '@/features/admin-ops/attendanceAdapter';
+import {
+  CAPTURE_TTL_MS,
+  CLOCK_JUMP_THRESHOLD_MS,
+  analyzeGpsIntegrity,
+  computeVerificationSeal,
+  detectVirtualCamera,
+  evaluateRoiPixels,
+  type FrameQualityMetrics,
+  type GpsSample,
+  type VirtualCameraCheck,
+} from '@/features/mobile/attendanceSecurity';
+import {
+  CameraStreamController,
+  isDocumentActive,
+} from '@/features/mobile/cameraLifecycle';
 import { GeofenceMiniMap } from '@/features/mobile/GeofenceMiniMap';
 import {
   formatClockFull,
@@ -49,6 +72,16 @@ interface GpsReading {
   updatedAt: number;
 }
 
+interface NativeFaceDetector {
+  detect: (source: HTMLVideoElement | HTMLCanvasElement) => Promise<Array<{ boundingBox: DOMRectReadOnly }>>;
+}
+
+declare global {
+  interface Window {
+    FaceDetector?: new (options?: { fastMode?: boolean; maxDetectedFaces?: number }) => NativeFaceDetector;
+  }
+}
+
 export function AttendanceHomePage() {
   const { user } = useAuth();
   const { isOffline } = useConnection();
@@ -56,8 +89,12 @@ export function AttendanceHomePage() {
   const queryClient = useQueryClient();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const cameraAttemptRef = useRef<number>(0);
+  const cameraControllerRef = useRef<CameraStreamController<MediaStream> | null>(null);
+  if (!cameraControllerRef.current) {
+    cameraControllerRef.current = new CameraStreamController<MediaStream>();
+  }
+  const cameraWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const shouldRunCameraRef = useRef<boolean>(false);
   const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
@@ -69,14 +106,44 @@ export function AttendanceHomePage() {
 
   const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'paused' | 'error'>('initializing');
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [hasMultipleCameras, setHasMultipleCameras] = useState<boolean>(false);
+  const [fillLightOn, setFillLightOn] = useState<boolean>(false);
+  const [shutterFlash, setShutterFlash] = useState<boolean>(false);
+  const [virtualCamCheck, setVirtualCamCheck] = useState<VirtualCameraCheck>({
+    isVirtual: false,
+    deviceLabel: '',
+    matchedPattern: null,
+  });
+  const [frameQuality, setFrameQuality] = useState<FrameQualityMetrics | null>(null);
 
   const [gps, setGps] = useState<GpsReading | null>(null);
+  const [gpsSamples, setGpsSamples] = useState<GpsSample[]>([]);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState<boolean>(true);
   const [showMapPreview, setShowMapPreview] = useState<boolean>(false);
 
-  const [notes, setNotes] = useState<string>('');
+  const prevLumaRef = useRef<Float32Array | null>(null);
+  const liveVerifiedRef = useRef<boolean>(false);
+  const analysisCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const faceDetectorRef = useRef<NativeFaceDetector | null | undefined>(undefined);
+  const monotonicAnchorRef = useRef<{ wallMs: number; perfMs: number }>({
+    wallMs: Date.now(),
+    perfMs: typeof performance !== 'undefined' ? performance.now() : 0,
+  });
+
+  const [notes, setNotes] = useState<string>(
+    () => loadFormDraft('modal:attendance-notes', { notes: '' }).notes,
+  );
   const [workMode, setWorkMode] = useState<'WFO' | 'WFH' | 'BUSINESS_TRIP'>('WFO');
+
+  useEffect(() => {
+    if (!notes) {
+      clearFormDraft('modal:attendance-notes');
+    } else {
+      saveFormDraft('modal:attendance-notes', { notes });
+    }
+  }, [notes]);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [captured, setCaptured] = useState<CapturedSelfie | null>(null);
   const [pendingAction, setPendingAction] = useState<'in' | 'out' | null>(null);
@@ -85,6 +152,7 @@ export function AttendanceHomePage() {
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   // Stable per-capture idempotency key so network-timeout retries send the exact same key.
   const submitIdempotencyKeyRef = useRef<string | null>(null);
+  const submittingRef = useRef<boolean>(false);
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -138,6 +206,7 @@ export function AttendanceHomePage() {
         can_clock_out: boolean;
       }>('/attendances/today'),
     refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
@@ -161,7 +230,19 @@ export function AttendanceHomePage() {
 
     const startTick = () => {
       if (id !== null) return;
-      id = window.setInterval(() => setNowTick(Date.now()), 1000);
+      id = window.setInterval(() => {
+        const now = Date.now();
+        setNowTick(now);
+        // Detect manual system clock tampering (> 60s jump vs monotonic performance clock)
+        if (typeof performance !== 'undefined') {
+          const anchor = monotonicAnchorRef.current;
+          const expectedWall = anchor.wallMs + (performance.now() - anchor.perfMs);
+          if (Math.abs(now - expectedWall) > CLOCK_JUMP_THRESHOLD_MS) {
+            monotonicAnchorRef.current = { wallMs: now, perfMs: performance.now() };
+            void refetchTodayAttendance();
+          }
+        }
+      }, 1000);
     };
 
     const stopTick = () => {
@@ -188,7 +269,7 @@ export function AttendanceHomePage() {
       document.removeEventListener('visibilitychange', handleVisibility);
       stopTick();
     };
-  }, []);
+  }, [refetchTodayAttendance]);
 
   const currentServerDateObj = useMemo(
     () => new Date(nowTick + serverOffsetMs),
@@ -233,83 +314,242 @@ export function AttendanceHomePage() {
   }, [selectedShiftId, todayV2]);
 
   const shouldRunCamera = !(hasClockedIn && hasClockedOut && !loadingTodayAttendance);
+  shouldRunCameraRef.current = shouldRunCamera;
 
-  const stopCamera = useCallback((nextStatus: 'paused' | 'initializing' = 'paused') => {
-    cameraAttemptRef.current += 1;
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+  const stopCameraWatchdog = useCallback(() => {
+    if (cameraWatchdogRef.current !== null) {
+      clearInterval(cameraWatchdogRef.current);
+      cameraWatchdogRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setCameraStatus(nextStatus);
   }, []);
+
+  const stopCamera = useCallback(
+    (nextStatus: 'paused' | 'initializing' = 'paused') => {
+      stopCameraWatchdog();
+      cameraControllerRef.current?.stopAll(videoRef.current);
+      if (mountedRef.current) {
+        setCameraStatus(nextStatus);
+      }
+    },
+    [stopCameraWatchdog],
+  );
+
+  const ensureCameraWatchdog = useCallback(() => {
+    if (cameraWatchdogRef.current !== null) return;
+    cameraWatchdogRef.current = setInterval(() => {
+      const controller = cameraControllerRef.current;
+      if (!controller || !controller.isActiveOrPending) {
+        stopCameraWatchdog();
+        return;
+      }
+      if (!mountedRef.current || !shouldRunCameraRef.current || !isDocumentActive()) {
+        stopCamera('paused');
+      }
+    }, 250);
+  }, [stopCamera, stopCameraWatchdog]);
 
   // Start live front camera via WebRTC (NO gallery upload allowed).
   const startCamera = useCallback(async () => {
-    if (!shouldRunCamera) return;
-    if (typeof document !== 'undefined' && document.hidden) {
-      setCameraStatus('paused');
+    if (!mountedRef.current || !shouldRunCameraRef.current || !isDocumentActive()) {
+      stopCamera('paused');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraStatus('error');
-      setCameraError('Browser atau perangkat Anda tidak mendukung akses kamera langsung.');
+      stopCamera('paused');
+      if (mountedRef.current) {
+        setCameraStatus('error');
+        setCameraError('Browser atau perangkat Anda tidak mendukung akses kamera langsung.');
+      }
       return;
     }
 
-    const attemptId = ++cameraAttemptRef.current;
-    setCameraStatus('initializing');
-    setCameraError(null);
-
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    const controller = cameraControllerRef.current!;
+    const attemptBeforeStart = controller.currentAttemptId + 1;
+    if (mountedRef.current) {
+      setCameraError(null);
     }
+    ensureCameraWatchdog();
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 960 },
-          height: { ideal: 720 },
+      const result = await controller.start({
+        getUserMedia: () =>
+          navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode,
+              width: { ideal: 960 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          }),
+        getVideo: () => videoRef.current,
+        isAllowed: () =>
+          mountedRef.current && shouldRunCameraRef.current && isDocumentActive(),
+        onStatus: (status) => {
+          if (mountedRef.current) {
+            setCameraStatus(status);
+          }
         },
-        audio: false,
       });
+      if (result === 'aborted') {
+        stopCameraWatchdog();
+      } else if (mountedRef.current) {
+        prevLumaRef.current = null;
+        liveVerifiedRef.current = false;
+        setFrameQuality(null);
 
-      const isPageFocused =
-        typeof document === 'undefined' ||
-        (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
+        const activeStream = controller.stream;
+        const videoTrack = activeStream?.getVideoTracks?.()[0];
+        const vCheck = detectVirtualCamera(videoTrack?.label);
+        setVirtualCamCheck(vCheck);
 
-      if (attemptId !== cameraAttemptRef.current || !isPageFocused || !shouldRunCamera) {
-        stream.getTracks().forEach((track) => track.stop());
-        if (attemptId === cameraAttemptRef.current) {
-          setCameraStatus('paused');
+        // Detect whether device exposes multiple physical video inputs for camera switcher
+        if (navigator.mediaDevices?.enumerateDevices) {
+          void navigator.mediaDevices
+            .enumerateDevices()
+            .then((devices) => {
+              if (!mountedRef.current) return;
+              const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+              setHasMultipleCameras(videoInputs.length > 1);
+            })
+            .catch(() => undefined);
         }
-        return;
       }
-
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
-      }
-      // Guard against blur/unmount occurring while video.play() was pending
-      if (attemptId !== cameraAttemptRef.current || streamRef.current !== stream) {
-        return;
-      }
-      setCameraStatus('ready');
     } catch (err) {
-      if (attemptId !== cameraAttemptRef.current) return;
+      stopCameraWatchdog();
+      if (!mountedRef.current || controller.currentAttemptId !== attemptBeforeStart) {
+        return;
+      }
+      if (!isDocumentActive()) {
+        setCameraStatus('paused');
+        return;
+      }
       setCameraStatus('error');
       setCameraError(
         err instanceof DOMException && err.name === 'NotAllowedError'
           ? 'Izin kamera ditolak. Aktifkan akses kamera di pengaturan browser untuk melakukan absensi selfie.'
-          : 'Kamera depan tidak dapat diakses. Pastikan tidak sedang dipakai aplikasi lain.',
+          : 'Kamera tidak dapat diakses. Pastikan tidak sedang dipakai aplikasi lain.',
       );
     }
-  }, [shouldRunCamera]);
+  }, [ensureCameraWatchdog, facingMode, stopCamera, stopCameraWatchdog]);
+
+  // Sync hardware LED torch (rear camera on supported devices) & reset fill-light when camera stops
+  useEffect(() => {
+    if (cameraStatus !== 'ready') {
+      if (fillLightOn) setFillLightOn(false);
+      return;
+    }
+    const videoTrack = cameraControllerRef.current?.stream?.getVideoTracks?.()[0];
+    if (!videoTrack) return;
+    try {
+      const caps =
+        typeof videoTrack.getCapabilities === 'function'
+          ? (videoTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean })
+          : null;
+      if (caps?.torch) {
+        void videoTrack
+          .applyConstraints({
+            advanced: [{ torch: fillLightOn } as MediaTrackConstraintSet],
+          })
+          .catch(() => undefined);
+      }
+    } catch {
+      // Ignore unsupported torch constraints on desktop/iOS browsers.
+    }
+  }, [cameraStatus, fillLightOn]);
+
+  // Real-time enterprise camera frame quality & passive liveness analyzer (lightweight 64x48 ROI)
+  useEffect(() => {
+    if (cameraStatus !== 'ready' || virtualCamCheck.isVirtual) {
+      return;
+    }
+
+    let cancelled = false;
+    let tickCount = 0;
+    let lastFaceDetected: boolean | null = null;
+
+    if (faceDetectorRef.current === undefined) {
+      try {
+        faceDetectorRef.current =
+          typeof window !== 'undefined' && typeof window.FaceDetector === 'function'
+            ? new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 })
+            : null;
+      } catch {
+        faceDetectorRef.current = null;
+      }
+    }
+
+    const sampleFrame = () => {
+      if (cancelled || !mountedRef.current) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return;
+      }
+
+      if (!analysisCanvasRef.current) {
+        analysisCanvasRef.current = document.createElement('canvas');
+        analysisCanvasRef.current.width = 64;
+        analysisCanvasRef.current.height = 48;
+      }
+      const canvas = analysisCanvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      // Sample central 60% x 68% face-oval region
+      const srcW = video.videoWidth;
+      const srcH = video.videoHeight;
+      const cropW = Math.round(srcW * 0.6);
+      const cropH = Math.round(srcH * 0.68);
+      const cropX = Math.round((srcW - cropW) / 2);
+      const cropY = Math.round((srcH - cropH) / 2);
+
+      try {
+        ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, 64, 48);
+        const imageData = ctx.getImageData(0, 0, 64, 48);
+
+        tickCount += 1;
+        if (faceDetectorRef.current && tickCount % 3 === 1) {
+          void faceDetectorRef.current
+            .detect(video)
+            .then((faces) => {
+              if (!cancelled) {
+                lastFaceDetected = faces.length > 0;
+              }
+            })
+            .catch(() => {
+              faceDetectorRef.current = null;
+              lastFaceDetected = null;
+            });
+        }
+
+        const { luma, metrics } = evaluateRoiPixels(
+          imageData.data,
+          64,
+          48,
+          prevLumaRef.current,
+          liveVerifiedRef.current,
+          lastFaceDetected,
+        );
+        prevLumaRef.current = luma;
+        liveVerifiedRef.current = metrics.liveSignalVerified;
+        setFrameQuality(metrics);
+      } catch {
+        // Ignore transient canvas read failures during stream teardown.
+      }
+    };
+
+    const timer = window.setInterval(sampleFrame, 350);
+    sampleFrame();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (analysisCanvasRef.current) {
+        analysisCanvasRef.current.width = 0;
+        analysisCanvasRef.current.height = 0;
+        analysisCanvasRef.current = null;
+      }
+    };
+  }, [cameraStatus, virtualCamCheck.isVirtual]);
 
   useEffect(() => {
     if (!shouldRunCamera) {
@@ -317,9 +557,7 @@ export function AttendanceHomePage() {
       return;
     }
 
-    const isFocused =
-      !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
-    if (isFocused) {
+    if (isDocumentActive()) {
       void startCamera();
     } else {
       stopCamera('paused');
@@ -330,15 +568,14 @@ export function AttendanceHomePage() {
     };
 
     const handleFocusOrShow = () => {
-      if (document.hidden) return;
-      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return;
-      if (!streamRef.current) {
+      if (!mountedRef.current || !shouldRunCameraRef.current || !isDocumentActive()) return;
+      if (!cameraControllerRef.current?.isActiveOrPending) {
         void startCamera();
       }
     };
 
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      if (!isDocumentActive()) {
         handleBlurOrHide();
       } else {
         handleFocusOrShow();
@@ -347,17 +584,47 @@ export function AttendanceHomePage() {
 
     window.addEventListener('blur', handleBlurOrHide);
     window.addEventListener('pagehide', handleBlurOrHide);
+    window.addEventListener('beforeunload', handleBlurOrHide);
     window.addEventListener('focus', handleFocusOrShow);
+    window.addEventListener('pageshow', handleFocusOrShow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('freeze', handleBlurOrHide);
 
     return () => {
       window.removeEventListener('blur', handleBlurOrHide);
       window.removeEventListener('pagehide', handleBlurOrHide);
+      window.removeEventListener('beforeunload', handleBlurOrHide);
       window.removeEventListener('focus', handleFocusOrShow);
+      window.removeEventListener('pageshow', handleFocusOrShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('freeze', handleBlurOrHide);
       stopCamera('paused');
     };
   }, [shouldRunCamera, startCamera, stopCamera]);
+
+  const recordGpsPosition = useCallback((pos: GeolocationPosition) => {
+    const receivedAt = Date.now();
+    const reading: GpsReading = {
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracyM: pos.coords.accuracy,
+      updatedAt: receivedAt,
+    };
+    const sample: GpsSample = {
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracyM: pos.coords.accuracy,
+      altitude: pos.coords.altitude,
+      speed: pos.coords.speed,
+      heading: pos.coords.heading,
+      timestamp: pos.timestamp || receivedAt,
+      receivedAt,
+    };
+    setGps(reading);
+    setGpsSamples((prev) => [...prev.slice(-5), sample]);
+    setGpsError(null);
+    setIsLocating(false);
+  }, []);
 
   // Live GPS geolocation watcher (enableHighAccuracy: true)
   const refreshGpsOnce = useCallback(() => {
@@ -373,12 +640,25 @@ export function AttendanceHomePage() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (!mountedRef.current) return;
-        setGps({
+        // Explicit user refresh resets teleport comparison baseline after fresh lock
+        const receivedAt = Date.now();
+        const sample: GpsSample = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracyM: pos.coords.accuracy,
-          updatedAt: Date.now(),
+          altitude: pos.coords.altitude,
+          speed: pos.coords.speed,
+          heading: pos.coords.heading,
+          timestamp: pos.timestamp || receivedAt,
+          receivedAt,
+        };
+        setGps({
+          lat: sample.lat,
+          lng: sample.lng,
+          accuracyM: sample.accuracyM,
+          updatedAt: receivedAt,
         });
+        setGpsSamples([sample]);
         setGpsError(null);
         setIsLocating(false);
       },
@@ -388,14 +668,7 @@ export function AttendanceHomePage() {
           navigator.geolocation.getCurrentPosition(
             (pos) => {
               if (!mountedRef.current) return;
-              setGps({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-                accuracyM: pos.coords.accuracy,
-                updatedAt: Date.now(),
-              });
-              setGpsError(null);
-              setIsLocating(false);
+              recordGpsPosition(pos);
             },
             () => {
               if (!mountedRef.current) return;
@@ -417,7 +690,7 @@ export function AttendanceHomePage() {
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     );
-  }, []);
+  }, [recordGpsPosition]);
 
   useEffect(() => {
     if (!navigator.geolocation) {
@@ -431,14 +704,7 @@ export function AttendanceHomePage() {
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         if (cancelled || !mountedRef.current) return;
-        setGps({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracyM: pos.coords.accuracy,
-          updatedAt: Date.now(),
-        });
-        setGpsError(null);
-        setIsLocating(false);
+        recordGpsPosition(pos);
       },
       (err) => {
         if (cancelled || !mountedRef.current) return;
@@ -446,14 +712,7 @@ export function AttendanceHomePage() {
           navigator.geolocation.getCurrentPosition(
             (pos) => {
               if (cancelled || !mountedRef.current) return;
-              setGps({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-                accuracyM: pos.coords.accuracy,
-                updatedAt: Date.now(),
-              });
-              setGpsError(null);
-              setIsLocating(false);
+              recordGpsPosition(pos);
             },
             () => {
               if (cancelled || !mountedRef.current) return;
@@ -480,7 +739,7 @@ export function AttendanceHomePage() {
       cancelled = true;
       navigator.geolocation.clearWatch(watchId);
     };
-  }, []);
+  }, [recordGpsPosition]);
 
   const workLocation = todayV2?.satker ?? profile?.work_location ?? null;
   const effectiveGps = gps;
@@ -506,24 +765,60 @@ export function AttendanceHomePage() {
 
   const isOutsideRadius = Boolean(workLocation && distanceMeters !== null && !isWithinRadius);
   const accuracyTooLow = Boolean(effectiveGps && effectiveGps.accuracyM > APP_CONSTANTS.MAX_GPS_ACCURACY_M);
-  const notesRequired = Boolean(isFlexible && isOutsideRadius && !bypassGeofenceForMode);
+  const gpsIntegrity = useMemo(
+    () => analyzeGpsIntegrity(gpsSamples, nowTick),
+    [gpsSamples, nowTick],
+  );
+  const gpsBlocked = gpsIntegrity.riskLevel === 'blocked' || gpsIntegrity.isStale;
+  const cameraQualityBlocked = Boolean(
+    virtualCamCheck.isVirtual || (frameQuality && !frameQuality.isCaptureReady),
+  );
+  const notesRequired = Boolean(
+    (isFlexible && isOutsideRadius && !bypassGeofenceForMode) ||
+      (nextMode === 'in' && bypassGeofenceForMode),
+  );
+  const captureRemainingSec = captured
+    ? Math.max(0, Math.ceil((captured.capturedAt + CAPTURE_TTL_MS - nowTick) / 1000))
+    : 0;
+  const captureExpired = Boolean(captured && captureRemainingSec <= 0);
 
   const canAttemptClock =
     Boolean(nextMode) &&
     !isOffline &&
     cameraStatus === 'ready' &&
+    !cameraQualityBlocked &&
     Boolean(effectiveGps) &&
     Boolean(workLocation) &&
     !accuracyTooLow &&
+    !gpsBlocked &&
     (!isOutsideRadius || isFlexible || bypassGeofenceForMode);
 
   const handleCaptureForAction = async (mode: 'in' | 'out') => {
+    if (isCapturing || isSubmitting) return;
     if (isOffline) {
       toast.error('Perangkat Offline', 'Absensi tidak dapat dilakukan saat offline.');
       return;
     }
+    if (virtualCamCheck.isVirtual) {
+      toast.error(
+        'Kamera Virtual Diblokir',
+        `Perangkat "${virtualCamCheck.deviceLabel}" terdeteksi sebagai kamera virtual. Gunakan kamera asli perangkat Anda.`,
+      );
+      return;
+    }
+    if (frameQuality && !frameQuality.isCaptureReady) {
+      toast.warning('Kualitas kamera belum memenuhi standar', frameQuality.coachingMessage);
+      return;
+    }
     if (!effectiveGps) {
       toast.warning('GPS belum siap', 'Tunggu koordinat GPS terkunci terlebih dahulu.');
+      return;
+    }
+    if (gpsBlocked) {
+      toast.error(
+        'Validasi Integritas GPS',
+        gpsIntegrity.blockingReason ?? 'Koordinat GPS perlu diperbarui sebelum absen.',
+      );
       return;
     }
     if (!workLocation) {
@@ -544,8 +839,13 @@ export function AttendanceHomePage() {
       );
       return;
     }
-    if (notesRequired && notes.trim().length === 0) {
-      toast.warning('Catatan wajib diisi', 'Anda absen di luar radius lokasi fleksibel. Isi alasan/lokasi kerja terlebih dahulu.');
+    if (notesRequired && notes.trim().length < 5) {
+      toast.warning(
+        'Catatan wajib diisi',
+        bypassGeofenceForMode
+          ? 'Isi keterangan tugas/lokasi WFH atau Dinas Luar minimal 5 karakter.'
+          : 'Anda absen di luar radius lokasi fleksibel. Isi alasan/lokasi kerja minimal 5 karakter.',
+      );
       return;
     }
     if (!videoRef.current || cameraStatus !== 'ready') {
@@ -555,6 +855,11 @@ export function AttendanceHomePage() {
 
     try {
       setIsCapturing(true);
+      setShutterFlash(true);
+      window.setTimeout(() => {
+        if (mountedRef.current) setShutterFlash(false);
+      }, 160);
+
       const dateStr = new Intl.DateTimeFormat('id-ID', {
         timeZone,
         day: '2-digit',
@@ -567,16 +872,35 @@ export function AttendanceHomePage() {
         .format(currentServerDateObj)
         .replaceAll('.', ':');
 
+      const employeeCode = profile?.employee_code ?? user?.employee_code ?? '-';
+      const workModeLabel =
+        mode === 'in'
+          ? workMode === 'WFO'
+            ? 'WFO'
+            : workMode === 'WFH'
+              ? 'WFH'
+              : 'DINAS LUAR'
+          : 'PULANG';
+
+      const verificationSeal = await computeVerificationSeal(
+        `${employeeCode}|${dateStr}|${effectiveGps.lat.toFixed(6)},${effectiveGps.lng.toFixed(6)}|${workModeLabel}`,
+      );
+
       const selfie = await captureAndStampSelfie(videoRef.current, {
         dateTimeLabel: `${dateStr} ${tzAbbr}`,
         employeeName: profile?.full_name ?? user?.full_name ?? 'Karyawan',
-        employeeCode: profile?.employee_code ?? user?.employee_code ?? '-',
+        employeeCode,
         siteName: workLocation.name,
         lat: effectiveGps.lat,
         lng: effectiveGps.lng,
         accuracyM: effectiveGps.accuracyM,
+        distanceM: distanceMeters,
+        workModeLabel,
+        verificationSeal,
+        mirror: facingMode === 'user',
       });
 
+      setFillLightOn(false);
       setCaptured(selfie);
       setPendingAction(mode);
     } catch (err) {
@@ -587,7 +911,20 @@ export function AttendanceHomePage() {
   };
 
   const handleConfirmSubmit = async () => {
-    if (!captured || !pendingAction || !effectiveGps || !user) return;
+    if (!captured || !pendingAction || !effectiveGps || !user || submittingRef.current || isSubmitting) {
+      return;
+    }
+    if (isOffline) {
+      toast.error('Perangkat Offline', 'Absensi tidak dapat dikirim saat offline.');
+      return;
+    }
+    if (Date.now() - captured.capturedAt > CAPTURE_TTL_MS) {
+      toast.warning(
+        'Foto selfie kedaluwarsa',
+        'Batas waktu konfirmasi 60 detik telah habis. Silakan ambil foto ulang secara langsung.',
+      );
+      return;
+    }
 
     const validation = ClockPayloadSchema.safeParse({
       lat: effectiveGps.lat,
@@ -605,6 +942,7 @@ export function AttendanceHomePage() {
       return;
     }
 
+    submittingRef.current = true;
     try {
       setIsSubmitting(true);
       const endpoint = pendingAction === 'in' ? '/attendances/clock-in' : '/attendances/clock-out';
@@ -651,11 +989,12 @@ export function AttendanceHomePage() {
         `Tercatat pukul ${formatTimeShort(ts, timeZone)} ${tzAbbr} • Status: ${statusLabel}`,
       );
 
+      clearFormDraft('modal:attendance-notes');
       submitIdempotencyKeyRef.current = null;
       setCaptured(null);
       setPendingAction(null);
       setNotes('');
-      await queryClient.invalidateQueries({ queryKey: ['attendances'] });
+      void queryClient.invalidateQueries({ queryKey: ['attendances'] });
     } catch (err) {
       const msg =
         err instanceof ApiClientError
@@ -665,6 +1004,7 @@ export function AttendanceHomePage() {
             : 'Gagal mengirim data absensi.';
       toast.error('Absensi gagal', msg);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -824,6 +1164,27 @@ export function AttendanceHomePage() {
             </div>
           )}
 
+          {gpsBlocked && gpsIntegrity.blockingReason && (
+            <div className="rounded bg-error-bg border border-error/25 px-3 py-2 flex items-start justify-between gap-2 text-body-sm text-on-error-bg">
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{gpsIntegrity.blockingReason}</span>
+              </div>
+              <Button variant="secondary" size="sm" onClick={refreshGpsOnce}>
+                Muat Ulang
+              </Button>
+            </div>
+          )}
+
+          {!gpsBlocked && gpsIntegrity.suspiciousMockSignals.length > 0 && (
+            <div className="rounded bg-warning-bg border border-warning/30 px-3 py-2 flex items-start gap-2 text-body-sm text-on-warning-bg">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Peringatan integritas lokasi: {gpsIntegrity.suspiciousMockSignals[0]} Pastikan tidak menggunakan aplikasi mock GPS.
+              </span>
+            </div>
+          )}
+
           {showMapPreview && workLocation && (
             <GeofenceMiniMap
               siteLat={Number(workLocation.latitude)}
@@ -863,8 +1224,22 @@ export function AttendanceHomePage() {
         </Card>
       ) : (
         <>
-          {/* Live Selfie Camera Frame (4:3, WebRTC only, no gallery upload) */}
-          <Card>
+          {/* Full-screen luminous fill-light backdrop (casts real screen light onto face in dim rooms) */}
+          {fillLightOn && cameraStatus === 'ready' && (
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-[45] bg-[#FFFDF7] pointer-events-none transition-opacity duration-200"
+            />
+          )}
+
+          {/* Live Selfie Camera Frame (4:3, WebRTC only, enterprise quality + anti-spoofing HUD) */}
+          <Card
+            className={
+              fillLightOn && cameraStatus === 'ready'
+                ? 'relative z-[46] border-white bg-white shadow-[0_0_52px_16px_rgba(255,255,255,0.95)]'
+                : undefined
+            }
+          >
             <CardContent className="p-2.5 flex flex-col gap-2">
               <div className="relative w-full aspect-[4/3] rounded overflow-hidden bg-primary">
                 <video
@@ -872,21 +1247,132 @@ export function AttendanceHomePage() {
                   autoPlay
                   playsInline
                   muted
-                  className="w-full h-full object-cover -scale-x-100"
+                  className={`w-full h-full object-cover ${facingMode === 'user' ? '-scale-x-100' : ''}`}
                 />
+
+                {/* Foreground luminous ring overlay — sits ABOVE <video> so it is never hidden behind video frames */}
+                {fillLightOn && cameraStatus === 'ready' && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 z-[5] pointer-events-none rounded ring-[12px] ring-inset ring-white shadow-[inset_0_0_32px_rgba(255,255,255,0.75)]"
+                  />
+                )}
+
+                {shutterFlash && (
+                  <div className="absolute inset-0 bg-white/85 pointer-events-none z-20 transition-opacity" />
+                )}
 
                 {cameraStatus === 'ready' && (
                   <>
-                    {/* Face-guide oval overlay (true 3:4 ellipse scaled to camera frame) */}
-                    <div className="absolute inset-0 pt-2 pb-8 flex items-center justify-center pointer-events-none">
-                      <div className="h-[68%] aspect-[3/4] max-w-[60%] rounded-[50%] border-2 border-dashed border-on-primary/85 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
+                    {/* Dynamic status-reactive face-guide oval overlay (true 3:4 ellipse) */}
+                    <div className="absolute inset-0 pt-4 pb-11 flex items-center justify-center pointer-events-none">
+                      <div
+                        className={`h-[66%] aspect-[3/4] max-w-[58%] rounded-[50%] border-2 transition-colors duration-200 shadow-[0_0_0_9999px_rgba(15,23,42,0.34)] ${
+                          virtualCamCheck.isVirtual || (frameQuality && !frameQuality.isCaptureReady)
+                            ? 'border-error border-solid'
+                            : frameQuality?.isCaptureReady &&
+                                frameQuality.liveSignalVerified &&
+                                frameQuality.faceDetected !== false
+                              ? 'border-success border-solid'
+                              : 'border-dashed border-on-primary/85'
+                        }`}
+                      />
                     </div>
 
-                    {/* Live badge */}
-                    <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/80 text-on-primary font-label text-label-sm">
-                      <span className="w-2 h-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
-                      <span>Kamera Langsung</span>
+                    {/* Top-left Enterprise Live & Telemetry HUD */}
+                    <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 max-w-[70%]">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/80 text-on-primary font-label text-label-sm backdrop-blur-[2px]">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            virtualCamCheck.isVirtual
+                              ? 'bg-error'
+                              : frameQuality?.liveSignalVerified
+                                ? 'bg-success animate-pulse'
+                                : 'bg-warning animate-pulse'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>{virtualCamCheck.isVirtual ? 'Kamera Virtual' : 'Kamera Langsung'}</span>
+                      </div>
+
+                      {!virtualCamCheck.isVirtual && frameQuality && (
+                        <>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-label backdrop-blur-[2px] ${
+                              frameQuality.lightingStatus === 'ok'
+                                ? 'bg-success/85 text-white'
+                                : frameQuality.lightingStatus === 'dark'
+                                  ? 'bg-error/90 text-white'
+                                  : 'bg-warning/90 text-white'
+                            }`}
+                          >
+                            {frameQuality.lightingStatus === 'ok'
+                              ? 'Cahaya Baik'
+                              : frameQuality.lightingStatus === 'dark'
+                                ? 'Terlalu Gelap'
+                                : 'Silau'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-label backdrop-blur-[2px] ${
+                              frameQuality.sharpnessStatus === 'ok'
+                                ? 'bg-primary/75 text-on-primary'
+                                : 'bg-error/90 text-white'
+                            }`}
+                          >
+                            {frameQuality.sharpnessStatus === 'ok' ? 'Tajam' : 'Buram'}
+                          </span>
+                        </>
+                      )}
                     </div>
+
+                    {/* Top-right Enterprise Camera Controls (Screen Fill-Light & Switch Camera) */}
+                    <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10">
+                      <button
+                        type="button"
+                        onClick={() => setFillLightOn((prev) => !prev)}
+                        aria-label={fillLightOn ? 'Matikan lampu layar' : 'Aktifkan lampu layar'}
+                        aria-pressed={fillLightOn}
+                        title={fillLightOn ? 'Matikan Lampu Layar' : 'Lampu Layar (bantu pencahayaan)'}
+                        className={`p-2 rounded-full border transition-colors backdrop-blur-[2px] ${
+                          fillLightOn
+                            ? 'bg-white text-primary border-white shadow'
+                            : 'bg-primary/75 text-on-primary border-white/20 hover:bg-primary/90'
+                        }`}
+                      >
+                        <Sun className="w-4 h-4" aria-hidden="true" />
+                      </button>
+
+                      {hasMultipleCameras && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'))
+                          }
+                          aria-label="Ganti kamera depan atau belakang"
+                          title="Ganti Kamera"
+                          className="p-2 rounded-full bg-primary/75 text-on-primary border border-white/20 hover:bg-primary/90 transition-colors backdrop-blur-[2px]"
+                        >
+                          <SwitchCamera className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Live coaching prompt above watermark strip */}
+                    {(virtualCamCheck.isVirtual || frameQuality) && (
+                      <div className="absolute inset-x-3 bottom-9 flex justify-center pointer-events-none">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-label text-center shadow-sm backdrop-blur-[2px] ${
+                            virtualCamCheck.isVirtual || (frameQuality && !frameQuality.isCaptureReady)
+                              ? 'bg-error/90 text-white'
+                              : 'bg-primary/80 text-on-primary'
+                          }`}
+                        >
+                          {virtualCamCheck.isVirtual
+                            ? `Kamera virtual (${virtualCamCheck.deviceLabel}) tidak diizinkan`
+                            : frameQuality?.coachingMessage}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Bottom watermark preview strip */}
                     <div className="absolute inset-x-0 bottom-0 bg-primary/85 text-on-primary px-3 py-1.5 flex items-center justify-between gap-2">
@@ -894,7 +1380,11 @@ export function AttendanceHomePage() {
                         {formatClockFull(currentServerDateObj, timeZone).slice(0, 5)} {tzAbbr} •{' '}
                         {effectiveGps ? `${effectiveGps.lat.toFixed(5)}, ${effectiveGps.lng.toFixed(5)}` : 'Menunggu GPS...'}
                       </span>
-                      <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" aria-hidden="true" />
+                      {virtualCamCheck.isVirtual ? (
+                        <ShieldAlert className="w-3.5 h-3.5 text-error shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" aria-hidden="true" />
+                      )}
                     </div>
                   </>
                 )}
@@ -940,6 +1430,11 @@ export function AttendanceHomePage() {
                   </div>
                 )}
               </div>
+              {fillLightOn && cameraStatus === 'ready' && (
+                <p className="font-body text-body-sm text-on-surface-muted text-center">
+                  Lampu layar aktif — naikkan kecerahan layar perangkat untuk pencahayaan wajah maksimal.
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -992,7 +1487,7 @@ export function AttendanceHomePage() {
           {(notesRequired || isFlexible || bypassGeofenceForMode) && (
             <Card>
               <CardContent className="p-3.5">
-                <Textarea
+                  <Textarea
                   label={
                     notesRequired
                       ? 'Catatan Lokasi / Penugasan (Wajib)'
@@ -1000,23 +1495,25 @@ export function AttendanceHomePage() {
                   }
                   required={notesRequired}
                   rows={2}
-                  maxLength={500}
+                  maxLength={255}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   error={
-                    notesRequired && !notes.trim()
-                      ? 'Catatan lokasi/penugasan wajib diisi sebelum absen.'
+                    notesRequired && notes.trim().length < 5
+                      ? 'Catatan lokasi/penugasan wajib diisi minimal 5 karakter sebelum absen.'
                       : undefined
                   }
                   placeholder={
                     notesRequired
-                      ? 'Jelaskan lokasi tugas Anda karena absen di luar radius site...'
+                      ? bypassGeofenceForMode
+                        ? 'Jelaskan lokasi kerja WFH / tujuan Dinas Luar Anda...'
+                        : 'Jelaskan lokasi tugas Anda karena absen di luar radius site...'
                       : 'Contoh: Tugas pengawalan area parkir / lokasi WFH...'
                   }
                   hint={
                     notesRequired
-                      ? 'Karyawan fleksibel wajib menyertakan alasan saat berada di luar radius.'
-                      : undefined
+                      ? 'Maksimal 255 karakter. Wajib untuk audit absensi di luar radius geofence.'
+                      : 'Maksimal 255 karakter.'
                   }
                 />
               </CardContent>
@@ -1034,40 +1531,44 @@ export function AttendanceHomePage() {
           )}
 
           {/* Primary CTA (<= 2 taps: Capture -> Confirm) */}
-          {loadingTodayAttendance ? (
-            <Button variant="secondary" size="lg" fullWidth loading disabled>
-              Memeriksa jadwal absensi...
-            </Button>
-          ) : nextMode ? (
-            <Button
-              variant={nextMode === 'in' ? 'primary' : 'dark'}
-              size="lg"
-              fullWidth
-              data-testid="mobile-absen-capture-btn"
-              loading={isCapturing}
-              disabled={!canAttemptClock}
-              leftIcon={<Camera className="w-5 h-5" />}
-              onClick={() => void handleCaptureForAction(nextMode)}
-            >
-              {nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang'}
-            </Button>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <div className="rounded-md border border-warning/35 bg-warning-bg px-3.5 py-2.5 flex items-start gap-2.5 text-on-warning-bg">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <p className="font-body text-body-sm">
-                  {todayV2?.is_holiday
-                    ? `Hari ini adalah hari libur${todayV2.holiday_name ? ` (${todayV2.holiday_name})` : ''}. Absen tidak tersedia.`
-                    : !todayV2?.active_shift && !(todayV2?.available_shifts?.length)
-                      ? 'Tidak ada jadwal shift aktif hari ini (Hari Off / belum ditetapkan).'
-                      : 'Absen masuk/pulang belum tersedia di luar jendela jam shift server saat ini.'}
-                </p>
-              </div>
-              <Button variant="secondary" size="lg" fullWidth disabled leftIcon={<Camera className="w-5 h-5" />}>
-                Absen Belum Tersedia
+          <div className={fillLightOn && cameraStatus === 'ready' ? 'relative z-[46]' : undefined}>
+            {loadingTodayAttendance ? (
+              <Button variant="secondary" size="lg" fullWidth loading disabled>
+                Memeriksa jadwal absensi...
               </Button>
-            </div>
-          )}
+            ) : nextMode ? (
+              <Button
+                variant={nextMode === 'in' ? 'primary' : 'dark'}
+                size="lg"
+                fullWidth
+                data-testid="mobile-absen-capture-btn"
+                loading={isCapturing}
+                disabled={!canAttemptClock}
+                leftIcon={<Camera className="w-5 h-5" />}
+                onClick={() => void handleCaptureForAction(nextMode)}
+              >
+                {nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang'}
+              </Button>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="rounded-md border border-warning/35 bg-warning-bg px-3.5 py-2.5 flex items-start gap-2.5 text-on-warning-bg">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="font-body text-body-sm">
+                    {isErrorTodayAttendance && !todayV2
+                      ? 'Jadwal absensi belum berhasil dimuat dari server. Periksa koneksi lalu tekan Muat Ulang di atas.'
+                      : todayV2?.is_holiday
+                        ? `Hari ini adalah hari libur${todayV2.holiday_name ? ` (${todayV2.holiday_name})` : ''}. Absen tidak tersedia.`
+                        : !todayV2?.active_shift && !(todayV2?.available_shifts?.length)
+                          ? 'Tidak ada jadwal shift aktif hari ini (Hari Off / belum ditetapkan).'
+                          : 'Absen masuk/pulang belum tersedia di luar jendela jam shift server saat ini.'}
+                  </p>
+                </div>
+                <Button variant="secondary" size="lg" fullWidth disabled leftIcon={<Camera className="w-5 h-5" />}>
+                  Absen Belum Tersedia
+                </Button>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -1086,6 +1587,7 @@ export function AttendanceHomePage() {
         size="sm"
         closeOnBackdrop={!isSubmitting}
         closeOnEscape={!isSubmitting}
+        preventClose={isSubmitting}
         footer={
           <>
             <Button
@@ -1103,9 +1605,10 @@ export function AttendanceHomePage() {
               variant="primary"
               data-testid="mobile-absen-confirm-btn"
               loading={isSubmitting}
+              disabled={captureExpired || isOffline}
               onClick={() => void handleConfirmSubmit()}
             >
-              Kirim Absensi
+              {captureExpired ? 'Foto Kedaluwarsa' : 'Kirim Absensi'}
             </Button>
           </>
         }
@@ -1117,7 +1620,30 @@ export function AttendanceHomePage() {
               alt="Pratinjau selfie dengan watermark absensi"
               className="w-full rounded border border-border object-cover aspect-[4/3]"
             />
+            {captureExpired && (
+              <div className="rounded bg-error-bg border border-error/25 px-3 py-2 text-body-sm text-on-error-bg">
+                Masa berlaku foto (60 detik) telah habis demi mencegah replay absensi. Klik <strong>Foto Ulang</strong> untuk mengambil selfie baru.
+              </div>
+            )}
             <div className="rounded bg-surface-muted px-3 py-2 flex flex-col gap-1 text-body-sm text-on-surface-muted">
+              <div className="flex items-center justify-between tabular-nums">
+                <span>Masa berlaku tangkapan</span>
+                <span
+                  className={`font-mono text-mono-sm ${
+                    captureRemainingSec <= 15 ? 'text-error font-semibold' : 'text-on-surface'
+                  }`}
+                >
+                  {captureExpired ? 'Kedaluwarsa' : `${captureRemainingSec} detik`}
+                </span>
+              </div>
+              {captured.verificationSeal && (
+                <div className="flex items-center justify-between tabular-nums">
+                  <span>Kode segel foto</span>
+                  <span className="font-mono text-mono-sm text-on-surface">
+                    #{captured.verificationSeal}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between tabular-nums">
                 <span>Ukuran kompresi ({captured.ext.toUpperCase()})</span>
                 <span className="font-mono text-mono-sm text-on-surface">

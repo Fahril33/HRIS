@@ -1,12 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, Edit3, Plus } from 'lucide-react';
 import { PositionRequestSchema, type Position } from '@hris/shared';
 import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, Textarea, useToast } from '@/components/ui';
+import { useAuth } from '@/core/auth/AuthContext';
 import { apiClient } from '@/core/connection/apiClient';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
 
 export function PositionsTabPanel() {
+  const { hasRole } = useAuth();
+  const isSuperAdmin = hasRole('super_admin');
   const toast = useToast();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
@@ -15,6 +24,19 @@ export function PositionsTabPanel() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const posDraftKey = editing ? `modal:position:edit:${editing.id}` : 'modal:position:create';
+  const posHydratedRef = useRef<string | null>(null);
+  const posBaselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!modalOpen || posHydratedRef.current !== posDraftKey) return;
+    const payload = { code, name, description, isActive };
+    if (JSON.stringify(payload) === posBaselineRef.current) {
+      clearFormDraft(posDraftKey);
+    } else {
+      saveFormDraft(posDraftKey, payload);
+    }
+  }, [modalOpen, posDraftKey, code, name, description, isActive]);
 
   const {
     data: positions = [],
@@ -48,6 +70,7 @@ export function PositionsTabPanel() {
       return apiClient.post<Position>('/positions', parsed);
     },
     onSuccess: () => {
+      clearFormDraft(posDraftKey);
       toast.success(editing ? 'Jabatan diperbarui' : 'Jabatan ditambahkan');
       setModalOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['positions'] });
@@ -58,20 +81,35 @@ export function PositionsTabPanel() {
   });
 
   const openCreate = () => {
+    const key = 'modal:position:create';
+    const base = { code: '', name: '', description: '', isActive: true };
+    const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
     setEditing(null);
-    setCode('');
-    setName('');
-    setDescription('');
-    setIsActive(true);
+    setCode(restored.code);
+    setName(restored.name);
+    setDescription(restored.description);
+    setIsActive(restored.isActive);
+    posBaselineRef.current = JSON.stringify(base);
+    posHydratedRef.current = key;
     setModalOpen(true);
   };
 
   const openEdit = (pos: Position) => {
+    const key = `modal:position:edit:${pos.id}`;
+    const base = {
+      code: pos.code,
+      name: pos.name,
+      description: pos.description ?? '',
+      isActive: pos.is_active,
+    };
+    const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
     setEditing(pos);
-    setCode(pos.code);
-    setName(pos.name);
-    setDescription(pos.description ?? '');
-    setIsActive(pos.is_active);
+    setCode(restored.code);
+    setName(restored.name);
+    setDescription(restored.description);
+    setIsActive(restored.isActive);
+    posBaselineRef.current = JSON.stringify(base);
+    posHydratedRef.current = key;
     setModalOpen(true);
   };
 
@@ -85,9 +123,11 @@ export function PositionsTabPanel() {
               Jabatan operasional (Security, Pengawas, Driver, Pramubakti, Tenaga Kebersihan, Petugas PTSP).
             </p>
           </div>
-          <Button variant="primary" size="sm" leftIcon={<Plus className="w-4 h-4" />} onClick={openCreate}>
-            Tambah Jabatan
-          </Button>
+          {isSuperAdmin && (
+            <Button variant="primary" size="sm" leftIcon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+              Tambah Jabatan
+            </Button>
+          )}
         </div>
 
         {isLoading ? (
@@ -122,9 +162,11 @@ export function PositionsTabPanel() {
                     )}
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => openEdit(pos)} aria-label={`Edit ${pos.name}`}>
-                  <Edit3 className="w-4 h-4" />
-                </Button>
+                {isSuperAdmin && (
+                  <Button variant="ghost" size="sm" onClick={() => openEdit(pos)} aria-label={`Edit ${pos.name}`}>
+                    <Edit3 className="w-4 h-4" />
+                  </Button>
+                )}
               </div>
             ))}
           </div>
@@ -133,12 +175,18 @@ export function PositionsTabPanel() {
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => !saveMutation.isPending && setModalOpen(false)}
+        preventClose={saveMutation.isPending}
         title={editing ? 'Edit Jabatan' : 'Tambah Jabatan Baru'}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={saveMutation.isPending}
+              onClick={() => setModalOpen(false)}
+            >
               Batal
             </Button>
             <Button

@@ -21,6 +21,12 @@ import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
+import {
   Badge,
   Button,
   Card,
@@ -96,6 +102,24 @@ export function MonthlyDeductionsPage() {
   // Import Excel state
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importResult, setImportResult] = useState<CompensationImportResult | null>(null);
+  const [importConfirmOpen, setImportConfirmOpen] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+
+  const handleDownloadCompTemplate = async () => {
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
+    try {
+      await downloadCompensationTemplateXlsx();
+      toast.success('Template berhasil diunduh', 'template-import-kompensasi.xlsx');
+    } catch (err) {
+      toast.error(
+        'Gagal mengunduh template',
+        err instanceof Error ? err.message : 'Coba ulangi kembali.',
+      );
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
 
   const employeesQuery = useQuery({
     queryKey: ['compensation', 'employees', { regionId, search, compStatusFilter, page, pageSize }],
@@ -116,11 +140,26 @@ export function MonthlyDeductionsPage() {
   const pagination = employeesQuery.data?.meta;
 
   const [compLoadError, setCompLoadError] = useState<string | null>(null);
+  const compDraftKey = selectedEmp ? `modal:compensation:${selectedEmp.id}` : null;
+  const compHydratedRef = useRef<string | null>(null);
+  const compBaselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!compDraftKey || compHydratedRef.current !== compDraftKey) return;
+    if (JSON.stringify(form) === compBaselineRef.current) {
+      clearFormDraft(compDraftKey);
+    } else {
+      saveFormDraft(compDraftKey, form as unknown as Record<string, unknown>);
+    }
+  }, [compDraftKey, form]);
 
   const openCompensationModal = async (emp: EmployeeWithRelations) => {
     const seq = ++compLoadSeqRef.current;
+    const key = `modal:compensation:${emp.id}`;
+    compHydratedRef.current = null;
     setSelectedEmp(emp);
-    setForm(buildEmptyForm(todayIso));
+    const emptyBase = buildEmptyForm(todayIso);
+    setForm(emptyBase);
     setExistingComp(null);
     setFormError(null);
     setCompLoadError(null);
@@ -130,7 +169,7 @@ export function MonthlyDeductionsPage() {
       const comp = await apiClient.get<EmployeeCompensation>(`/employees/${emp.id}/compensation`);
       if (compLoadSeqRef.current !== seq) return;
       setExistingComp(comp);
-      setForm({
+      const serverBase: CompFormState = {
         base_salary_idr: String(comp.base_salary_idr),
         fixed_allowance_idr: String(comp.fixed_allowance_idr),
         bpjs_kesehatan_employee_idr: String(comp.bpjs_kesehatan_employee_idr),
@@ -138,11 +177,17 @@ export function MonthlyDeductionsPage() {
         bpjs_tk_employee_idr: String(comp.bpjs_tk_employee_idr),
         bpjs_tk_company_idr: String(comp.bpjs_tk_company_idr),
         effective_from: comp.effective_from,
-      });
+      };
+      compBaselineRef.current = JSON.stringify(serverBase);
+      setForm(hasFormDraft(key) ? loadFormDraft(key, serverBase) : serverBase);
+      compHydratedRef.current = key;
     } catch (err) {
       if (compLoadSeqRef.current !== seq) return;
       if (err instanceof ApiClientError && err.status === 404) {
         setExistingComp(null);
+        compBaselineRef.current = JSON.stringify(emptyBase);
+        setForm(hasFormDraft(key) ? loadFormDraft(key, emptyBase) : emptyBase);
+        compHydratedRef.current = key;
       } else {
         const msg = getErrorMessage(err, 'Gagal memuat data kompensasi eksisting.');
         setCompLoadError(msg);
@@ -170,7 +215,8 @@ export function MonthlyDeductionsPage() {
         criticalOperation: 'mutation',
       });
     },
-    onSuccess: (saved) => {
+    onSuccess: (saved, vars) => {
+      clearFormDraft(`modal:compensation:${vars.userId}`);
       toast.success(
         'Kompensasi disimpan',
         `${selectedEmp?.full_name ?? 'Karyawan'} • Gaji Pokok ${formatRupiah(saved.base_salary_idr)}`,
@@ -214,7 +260,7 @@ export function MonthlyDeductionsPage() {
 
   const handleSaveSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp) return;
+    if (!selectedEmp || upsertMutation.isPending) return;
 
     const parsed = UpsertCompensationRequestSchema.safeParse({
       base_salary_idr: Number(form.base_salary_idr),
@@ -466,8 +512,9 @@ export function MonthlyDeductionsPage() {
                   variant="secondary"
                   size="sm"
                   data-testid="admin-comp-download-template-btn"
+                  loading={downloadingTemplate}
                   leftIcon={<Download className="w-4 h-4" />}
-                  onClick={() => void downloadCompensationTemplateXlsx()}
+                  onClick={() => void handleDownloadCompTemplate()}
                 >
                   Unduh Template .xlsx
                 </Button>
@@ -482,6 +529,7 @@ export function MonthlyDeductionsPage() {
                 </div>
                 <input
                   type="file"
+                  disabled={importMutation.isPending}
                   accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   data-testid="admin-comp-import-input"
                   onChange={handleImportFileChange}
@@ -501,7 +549,7 @@ export function MonthlyDeductionsPage() {
                   disabled={!importFile}
                   loading={importMutation.isPending}
                   leftIcon={<Upload className="w-4 h-4" />}
-                  onClick={() => importFile && importMutation.mutate(importFile)}
+                  onClick={() => importFile && setImportConfirmOpen(true)}
                 >
                   Unggah &amp; Import
                 </Button>
@@ -724,6 +772,45 @@ export function MonthlyDeductionsPage() {
             )}
           </form>
         )}
+      </Modal>
+
+      {/* Mass Compensation Import Confirmation Modal */}
+      <Modal
+        open={importConfirmOpen}
+        onClose={() => !importMutation.isPending && setImportConfirmOpen(false)}
+        preventClose={importMutation.isPending}
+        title="Mulai Import Kompensasi Massal?"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={importMutation.isPending}
+              onClick={() => setImportConfirmOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              data-testid="modal-comp-import-confirm-btn"
+              loading={importMutation.isPending}
+              onClick={() => {
+                if (importMutation.isPending || !importFile) return;
+                importMutation.mutate(importFile, {
+                  onSettled: () => setImportConfirmOpen(false),
+                });
+              }}
+            >
+              Ya, Mulai Import
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Data gaji pokok, tunjangan, dan BPJS karyawan yang cocok pada berkas{' '}
+          <strong>{importFile?.name}</strong> akan diperbarui secara massal. Pastikan nominal pada sheet{' '}
+          <span className="font-mono">COMPENSATION</span> sudah diperiksa.
+        </p>
       </Modal>
     </div>
   );

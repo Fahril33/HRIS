@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -20,6 +20,13 @@ import {
 } from '@hris/shared';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { apiClient } from '@/core/connection/apiClient';
+import { reloadQueryGroup } from '@/core/query/realtimeSync';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import {
   Badge,
   Button,
@@ -40,21 +47,22 @@ import {
   getErrorMessage,
   getYearOptions,
 } from '@/features/admin-hr/formatters';
-import { downloadBlob } from '@/features/admin-ops/format';
+import { fetchAllPages } from '@/features/admin-ops/pagination';
 import { extractManualNote } from '@/features/payroll/payrollHelpers';
 
 type PublishedFilter = '' | 'draft' | 'published';
 
 export function LoansPayslipsPage() {
-  const now = new Date();
+  const [initialNow] = useState(() => new Date());
   const { regionId, activeRegion, activeTimezone } = useRegionFilter();
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [periodMonth, setPeriodMonth] = useState<number>(now.getMonth() + 1);
-  const [periodYear, setPeriodYear] = useState<number>(now.getFullYear());
+  const [periodMonth, setPeriodMonth] = useState<number>(initialNow.getMonth() + 1);
+  const [periodYear, setPeriodYear] = useState<number>(initialNow.getFullYear());
   const [publishedFilter, setPublishedFilter] = useState<PublishedFilter>('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
@@ -70,6 +78,19 @@ export function LoansPayslipsPage() {
   const [otherDeductions, setOtherDeductions] = useState('0');
   const [manualNote, setManualNote] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const slipDraftKey = editSlip ? `modal:payslip-draft:${editSlip.id}` : null;
+  const slipHydratedRef = useRef<string | null>(null);
+  const slipBaselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!slipDraftKey || slipHydratedRef.current !== slipDraftKey) return;
+    const payload = { otherDeductions, manualNote };
+    if (JSON.stringify(payload) === slipBaselineRef.current) {
+      clearFormDraft(slipDraftKey);
+    } else {
+      saveFormDraft(slipDraftKey, payload);
+    }
+  }, [slipDraftKey, otherDeductions, manualNote]);
 
   // Publish confirmation modal (null = closed, 'batch' = whole period/satker, Payslip = single)
   const [publishTarget, setPublishTarget] = useState<'batch' | Payslip | null>(null);
@@ -77,9 +98,20 @@ export function LoansPayslipsPage() {
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
-  const yearOptions = useMemo(() => getYearOptions(now.getFullYear()), [now]);
+  const currentYear = initialNow.getFullYear();
+  const yearOptions = useMemo(() => getYearOptions(currentYear), [currentYear]);
   const periodLabel = formatPeriodLabel(periodMonth, periodYear);
   const satkerLabel = activeRegion?.name ?? 'Semua Satker';
+
+  // Debounce server-side search (Wave 5B: GET /payslips?search=...)
+  useEffect(() => {
+    const trimmed = searchTerm.trim().slice(0, 100);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
 
   // Reset pagination and stale generate banner when period or global Satker changes
   useEffect(() => {
@@ -92,7 +124,7 @@ export function LoansPayslipsPage() {
       'payslips',
       'list',
       'admin',
-      { regionId, periodYear, periodMonth, publishedFilter, page, pageSize },
+      { regionId, periodYear, periodMonth, publishedFilter, debouncedSearch, page, pageSize },
     ],
     queryFn: () =>
       apiClient.getPaginated<Payslip[]>('/payslips', {
@@ -102,6 +134,7 @@ export function LoansPayslipsPage() {
           period_month: periodMonth,
           is_published:
             publishedFilter === '' ? undefined : publishedFilter === 'published',
+          search: debouncedSearch || undefined,
           page,
           limit: pageSize,
         },
@@ -140,27 +173,34 @@ export function LoansPayslipsPage() {
   }, [payslipsQuery.isLoading, payslipsQuery.isError, publishedFilter, pagination, rawRows.length, draftCountOnPage]);
 
   const generateMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (vars: {
+      periodYear: number;
+      periodMonth: number;
+      regionId: string | null;
+      periodLabel: string;
+      satkerLabel: string;
+    }) =>
       apiClient.post<GeneratePayslipsResult>(
         '/payslips/generate',
         {
-          period_year: periodYear,
-          period_month: periodMonth,
-          ...(regionId ? { satker_id: regionId } : {}),
+          period_year: vars.periodYear,
+          period_month: vars.periodMonth,
+          ...(vars.regionId ? { satker_id: vars.regionId } : {}),
         },
-        { criticalOperation: 'mutation', timeoutMs: 30_000 },
+        { criticalOperation: 'mutation', timeoutMs: 30_000, lockKey: 'payslips:generate' },
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, vars) => {
       setLastGenerateSummary({
         result: res,
-        periodLabel,
-        satkerLabel,
+        periodLabel: vars.periodLabel,
+        satkerLabel: vars.satkerLabel,
       });
       toast.success(
         'Generate draft slip selesai',
         `${res.generated_count} draft dibuat/diperbarui, ${res.skipped_published_count} sudah terbit dilewati.`,
       );
-      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
+      setGenerateConfirmOpen(false);
+      void reloadQueryGroup(queryClient, 'payslips', true);
     },
     onError: (err) => {
       toast.error('Gagal generate slip gaji', getErrorMessage(err));
@@ -177,14 +217,15 @@ export function LoansPayslipsPage() {
         criticalOperation: 'mutation',
       });
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, vars) => {
+      clearFormDraft(`modal:payslip-draft:${vars.id}`);
       const displayName = updated.employee_name || editSlip?.employee_name || 'Karyawan';
       toast.success(
         'Draft slip diperbarui',
         `${displayName} • Gaji Bersih: ${formatRupiah(updated.net_salary_idr)}`,
       );
       setEditSlip(null);
-      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
+      void reloadQueryGroup(queryClient, 'payslips', true);
     },
     onError: (err) => {
       const msg = getErrorMessage(err, 'Gagal memperbarui draft slip.');
@@ -214,7 +255,7 @@ export function LoansPayslipsPage() {
         `${res.published_count} slip kini bersifat final dan dapat dilihat karyawan.`,
       );
       setPublishTarget(null);
-      void queryClient.invalidateQueries({ queryKey: ['payslips'] });
+      void reloadQueryGroup(queryClient, 'payslips', true);
     },
     onError: (err) => {
       toast.error('Gagal menerbitkan slip gaji', getErrorMessage(err));
@@ -222,18 +263,34 @@ export function LoansPayslipsPage() {
   });
 
   const handleExportExcel = async () => {
+    if (isExportingExcel) return;
     setIsExportingExcel(true);
     try {
-      const { blob, filename } = await apiClient.getBlob('/payslips/export', {
-        query: {
-          period_year: periodYear,
-          period_month: periodMonth,
-          satker_id: regionId ?? undefined,
-        },
+      const allSlips = await fetchAllPages<Payslip>('/payslips', {
+        satker_id: regionId ?? undefined,
+        period_year: String(periodYear),
+        period_month: String(periodMonth),
+        is_published:
+          publishedFilter === '' ? undefined : String(publishedFilter === 'published'),
+        search: debouncedSearch || undefined,
       });
-      const fallback = `rekap-gaji-${periodYear}-${String(periodMonth).padStart(2, '0')}.xlsx`;
-      downloadBlob(blob, filename ?? fallback);
-      toast.success('Export Excel berhasil diunduh', filename ?? fallback);
+
+      const statusLabel =
+        publishedFilter === 'published'
+          ? 'Terbit'
+          : publishedFilter === 'draft'
+            ? 'Draft'
+            : 'Semua Status (Draft & Terbit)';
+
+      const { exportPayslipsToExcel } = await import('@/features/documents/payrollReports');
+      const filename = await exportPayslipsToExcel(allSlips, {
+        periodMonth,
+        periodYear,
+        satkerLabel,
+        statusLabel,
+        searchQuery: debouncedSearch || undefined,
+      });
+      toast.success('Export Excel berhasil diunduh', `${filename} (${allSlips.length} data)`);
     } catch (err) {
       toast.error('Gagal export rekap gaji', getErrorMessage(err));
     } finally {
@@ -244,26 +301,33 @@ export function LoansPayslipsPage() {
   const handleDownloadPayslipPdf = async (slip: Payslip) => {
     setDownloadingPdfId(slip.id);
     try {
-      const { blob, filename } = await apiClient.getBlob(`/payslips/${slip.id}/pdf`);
-      const fallback = `slip-gaji-${(slip.employee_code || slip.id).replace(/[^a-zA-Z0-9_-]/g, '_')}-${slip.period_year}-${String(slip.period_month).padStart(2, '0')}.pdf`;
-      downloadBlob(blob, filename ?? fallback);
+      const { downloadPayslipPdfV2 } = await import('@/features/payroll/payrollHelpers');
+      downloadPayslipPdfV2(slip);
     } catch (err) {
-      toast.error('Gagal mengunduh PDF slip gaji', getErrorMessage(err));
+      toast.error('Gagal membuat PDF slip gaji', getErrorMessage(err));
     } finally {
       setDownloadingPdfId(null);
     }
   };
 
   const openEditDraft = (slip: Payslip) => {
+    const key = `modal:payslip-draft:${slip.id}`;
+    const base = {
+      otherDeductions: String(slip.other_deductions_idr),
+      manualNote: extractManualNote(slip.breakdown_detail),
+    };
+    const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
+    slipBaselineRef.current = JSON.stringify(base);
     setEditSlip(slip);
-    setOtherDeductions(String(slip.other_deductions_idr));
-    setManualNote(extractManualNote(slip.breakdown_detail));
+    setOtherDeductions(restored.otherDeductions);
+    setManualNote(restored.manualNote);
+    slipHydratedRef.current = key;
     setEditError(null);
   };
 
   const handleEditSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!editSlip) return;
+    if (!editSlip || patchDraftMutation.isPending) return;
 
     const amount = Number(otherDeductions);
     if (!Number.isInteger(amount) || amount < 0) {
@@ -278,6 +342,8 @@ export function LoansPayslipsPage() {
       manual_note: manualNote.trim(),
     });
   };
+
+  const isBatchBusy = generateMutation.isPending || publishMutation.isPending;
 
   const columns = useMemo<ColumnDef<Payslip, unknown>[]>(
     () => [
@@ -390,6 +456,7 @@ export function LoansPayslipsPage() {
                   <Button
                     variant="ghost"
                     size="sm"
+                    disabled={isBatchBusy}
                     data-testid={`admin-payslip-edit-${slip.id}`}
                     leftIcon={<Pencil className="w-3.5 h-3.5" />}
                     onClick={() => openEditDraft(slip)}
@@ -399,6 +466,7 @@ export function LoansPayslipsPage() {
                   <Button
                     variant="primary"
                     size="sm"
+                    disabled={isBatchBusy}
                     data-testid={`admin-payslip-publish-${slip.id}`}
                     leftIcon={<Send className="w-3.5 h-3.5" />}
                     onClick={() => setPublishTarget(slip)}
@@ -412,7 +480,7 @@ export function LoansPayslipsPage() {
         },
       },
     ],
-    [],
+    [isBatchBusy],
   );
 
   return (
@@ -423,6 +491,7 @@ export function LoansPayslipsPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <Select
               aria-label="Bulan periode"
+              disabled={isBatchBusy}
               value={String(periodMonth)}
               onChange={(e) => {
                 setPeriodMonth(Number(e.target.value));
@@ -433,6 +502,7 @@ export function LoansPayslipsPage() {
             />
             <Select
               aria-label="Tahun periode"
+              disabled={isBatchBusy}
               value={String(periodYear)}
               onChange={(e) => {
                 setPeriodYear(Number(e.target.value));
@@ -456,12 +526,13 @@ export function LoansPayslipsPage() {
               wrapperClassName="w-36"
             />
             <Input
-              aria-label="Cari karyawan pada halaman ini"
-              placeholder="Cari di halaman ini..."
+              aria-label="Cari karyawan"
+              placeholder="Cari nama, NIK, atau email..."
+              maxLength={100}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               leftIcon={<Search className="w-4 h-4 text-outline" />}
-              wrapperClassName="w-48"
+              wrapperClassName="w-56"
             />
           </div>
 
@@ -480,6 +551,7 @@ export function LoansPayslipsPage() {
               variant="secondary"
               size="sm"
               data-testid="admin-payslip-generate-btn"
+              disabled={isBatchBusy}
               loading={generateMutation.isPending}
               leftIcon={<RefreshCw className="w-4 h-4" />}
               onClick={() => setGenerateConfirmOpen(true)}
@@ -490,7 +562,7 @@ export function LoansPayslipsPage() {
               variant="primary"
               size="sm"
               data-testid="admin-payslip-publish-batch-btn"
-              disabled={!canBatchPublish}
+              disabled={!canBatchPublish || isBatchBusy}
               leftIcon={<Send className="w-4 h-4" />}
               onClick={() => setPublishTarget('batch')}
             >
@@ -552,10 +624,10 @@ export function LoansPayslipsPage() {
           pagination={pagination}
           onPageChange={setPage}
           getRowId={(r) => r.id}
-          emptyTitle={searchTerm.trim() ? 'Tidak ditemukan pada halaman ini' : 'Belum ada slip gaji'}
+          emptyTitle={searchTerm.trim() ? 'Karyawan tidak ditemukan' : 'Belum ada slip gaji'}
           emptyDescription={
             searchTerm.trim()
-              ? `Tidak ada karyawan yang cocok dengan "${searchTerm.trim()}" di halaman ${pagination?.page ?? 1}. Coba pindah halaman di bawah atau hapus kata kunci.`
+              ? `Tidak ada slip gaji yang cocok dengan "${searchTerm.trim()}" pada periode ${periodLabel}.`
               : `Klik "Generate Draft" untuk menghitung slip gaji periode ${periodLabel}.`
           }
         />
@@ -744,6 +816,7 @@ export function LoansPayslipsPage() {
       <Modal
         open={generateConfirmOpen}
         onClose={() => !generateMutation.isPending && setGenerateConfirmOpen(false)}
+        preventClose={generateMutation.isPending}
         title={`Generate Draft Slip Gaji (${periodLabel})?`}
         size="sm"
         footer={
@@ -759,8 +832,14 @@ export function LoansPayslipsPage() {
               variant="primary"
               loading={generateMutation.isPending}
               onClick={() => {
-                setGenerateConfirmOpen(false);
-                generateMutation.mutate();
+                if (generateMutation.isPending) return;
+                generateMutation.mutate({
+                  periodYear,
+                  periodMonth,
+                  regionId,
+                  periodLabel,
+                  satkerLabel,
+                });
               }}
             >
               Ya, Generate Draft
@@ -778,6 +857,7 @@ export function LoansPayslipsPage() {
       <Modal
         open={Boolean(publishTarget)}
         onClose={() => !publishMutation.isPending && setPublishTarget(null)}
+        preventClose={publishMutation.isPending}
         title={publishTarget === 'batch' ? 'Terbitkan Slip Gaji Massal?' : 'Terbitkan Slip Gaji?'}
         size="sm"
         footer={
@@ -793,7 +873,10 @@ export function LoansPayslipsPage() {
               variant="primary"
               data-testid="modal-payslip-publish-confirm-btn"
               loading={publishMutation.isPending}
-              onClick={() => publishTarget && publishMutation.mutate(publishTarget)}
+              onClick={() => {
+                if (publishMutation.isPending || !publishTarget) return;
+                publishMutation.mutate(publishTarget);
+              }}
             >
               Ya, Terbitkan
             </Button>

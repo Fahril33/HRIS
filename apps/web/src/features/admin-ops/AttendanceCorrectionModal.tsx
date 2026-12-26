@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -12,6 +12,12 @@ import {
 import { Button, Input, Modal, Select, Textarea, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { toBackendAttendanceStatus, toRfc3339InTimezone } from './attendanceAdapter';
 import {
   formatEmployeeIdentityCode,
@@ -74,6 +80,7 @@ export function AttendanceCorrectionModal({
     register,
     handleSubmit,
     reset,
+    watch,
     formState: { errors },
   } = useForm<FormValues>({
     defaultValues: {
@@ -88,40 +95,69 @@ export function AttendanceCorrectionModal({
     },
   });
 
+  const draftKey = attendance
+    ? `modal:attendance-correction:edit:${attendance.id}`
+    : 'modal:attendance-correction:create';
+  const hydratedKeyRef = useRef<string | null>(null);
+  const baselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!open) {
+      hydratedKeyRef.current = null;
+      return;
+    }
+    // Never reset an already-hydrated open form when background employees/regionsMap refetch runs.
+    if (hydratedKeyRef.current === draftKey) {
+      return;
+    }
+    const base: FormValues = attendance
+      ? (() => {
+          const tz = regionsMap.get(attendance.region_id)?.timezone ?? activeTimezone;
+          const clockOutDate = getIsoDateInTimezone(attendance.clock_out_at, tz);
+          const isCrossDay = Boolean(
+            clockOutDate && attendance.attendance_date && clockOutDate > attendance.attendance_date,
+          );
+          const rawWorkMode = (attendance as AttendanceWithRelations & { work_mode?: string }).work_mode;
+          const resolvedWorkMode: FormValues['work_mode'] =
+            rawWorkMode === 'WFH' || rawWorkMode === 'BUSINESS_TRIP' ? rawWorkMode : 'WFO';
+          return {
+            employee_id: attendance.employee_id,
+            attendance_date: attendance.attendance_date,
+            clock_in_time: formatTimeInputValue(attendance.clock_in_at, tz),
+            clock_out_time: formatTimeInputValue(attendance.clock_out_at, tz),
+            clock_out_next_day: isCrossDay,
+            work_mode: resolvedWorkMode,
+            status: attendance.status,
+            notes: attendance.notes ?? '',
+          };
+        })()
+      : {
+          employee_id: defaultEmployeeId ?? employees[0]?.id ?? '',
+          attendance_date: defaultDate ?? todayIso,
+          clock_in_time: '08:00',
+          clock_out_time: '17:00',
+          clock_out_next_day: false,
+          work_mode: 'WFO',
+          status: 'present',
+          notes: '',
+        };
+    baselineRef.current = JSON.stringify(base);
+    reset(hasFormDraft(draftKey) ? loadFormDraft(draftKey, base) : base);
+    hydratedKeyRef.current = draftKey;
+  }, [open, attendance, defaultDate, defaultEmployeeId, employees, regionsMap, activeTimezone, todayIso, reset, draftKey]);
+
   useEffect(() => {
     if (!open) return;
-    if (attendance) {
-      const tz = regionsMap.get(attendance.region_id)?.timezone ?? activeTimezone;
-      const clockOutDate = getIsoDateInTimezone(attendance.clock_out_at, tz);
-      const isCrossDay = Boolean(
-        clockOutDate && attendance.attendance_date && clockOutDate > attendance.attendance_date,
-      );
-      const rawWorkMode = (attendance as AttendanceWithRelations & { work_mode?: string }).work_mode;
-      const resolvedWorkMode: FormValues['work_mode'] =
-        rawWorkMode === 'WFH' || rawWorkMode === 'BUSINESS_TRIP' ? rawWorkMode : 'WFO';
-      reset({
-        employee_id: attendance.employee_id,
-        attendance_date: attendance.attendance_date,
-        clock_in_time: formatTimeInputValue(attendance.clock_in_at, tz),
-        clock_out_time: formatTimeInputValue(attendance.clock_out_at, tz),
-        clock_out_next_day: isCrossDay,
-        work_mode: resolvedWorkMode,
-        status: attendance.status,
-        notes: attendance.notes ?? '',
-      });
-    } else {
-      reset({
-        employee_id: defaultEmployeeId ?? employees[0]?.id ?? '',
-        attendance_date: defaultDate ?? todayIso,
-        clock_in_time: '08:00',
-        clock_out_time: '17:00',
-        clock_out_next_day: false,
-        work_mode: 'WFO',
-        status: 'present',
-        notes: '',
-      });
-    }
-  }, [open, attendance, defaultDate, defaultEmployeeId, employees, regionsMap, activeTimezone, todayIso, reset]);
+    const subscription = watch((values) => {
+      if (hydratedKeyRef.current !== draftKey) return;
+      if (JSON.stringify(values) === baselineRef.current) {
+        clearFormDraft(draftKey);
+      } else {
+        saveFormDraft(draftKey, values as Record<string, unknown>);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [open, watch, draftKey]);
 
   const mutation = useMutation({
     mutationFn: async (values: FormValues) => {
@@ -167,6 +203,7 @@ export function AttendanceCorrectionModal({
       });
     },
     onSuccess: () => {
+      clearFormDraft(draftKey);
       toast.success('Koreksi absensi disimpan', 'Perubahan tercatat di audit log.');
       void queryClient.invalidateQueries({ queryKey: ['attendances'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-kpi'] });
@@ -197,13 +234,15 @@ export function AttendanceCorrectionModal({
       return;
     }
 
+    if (mutation.isPending) return;
     mutation.mutate(values);
   });
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => !mutation.isPending && onClose()}
+      preventClose={mutation.isPending}
       size="md"
       title={attendance ? 'Koreksi Data Absensi' : 'Tambah Koreksi Absensi Manual'}
       description="Setiap koreksi manual disimpan dengan stempel waktu wilayah dan dicatat di Audit Log."

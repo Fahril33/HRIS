@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Settings2, UserCheck, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
+import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 
@@ -24,6 +25,8 @@ interface PendingEmployee {
 }
 
 export function RegistrationVerifyTabPanel() {
+  const { hasRole } = useAuth();
+  const isSuperAdmin = hasRole('super_admin');
   const toast = useToast();
   const queryClient = useQueryClient();
   const { regionId } = useRegionFilter();
@@ -31,6 +34,7 @@ export function RegistrationVerifyTabPanel() {
   const { data: regWindow } = useQuery({
     queryKey: ['settings', 'registration'],
     queryFn: () => apiClient.get<RegistrationWindow>('/settings/registration'),
+    enabled: isSuperAdmin,
   });
 
   const [isOpen, setIsOpen] = useState(true);
@@ -40,13 +44,22 @@ export function RegistrationVerifyTabPanel() {
     emp: PendingEmployee;
     action: 'APPROVE' | 'REJECT';
   } | null>(null);
+  const [confirmAutoApproveOpen, setConfirmAutoApproveOpen] = useState(false);
+  const lastSyncedWindowSigRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (regWindow) {
-      setIsOpen(regWindow.is_open);
-      setEndsAt(regWindow.ends_at ? regWindow.ends_at.slice(0, 16) : '');
-      setRequireApproval(regWindow.require_hrd_approval);
-    }
+    if (!regWindow) return;
+    const sig = JSON.stringify({
+      is_open: regWindow.is_open,
+      ends_at: regWindow.ends_at ?? '',
+      require_hrd_approval: regWindow.require_hrd_approval,
+    });
+    // Avoid overwriting unsaved local edits during window-focus background refetches.
+    if (lastSyncedWindowSigRef.current === sig) return;
+    lastSyncedWindowSigRef.current = sig;
+    setIsOpen(regWindow.is_open);
+    setEndsAt(regWindow.ends_at ? regWindow.ends_at.slice(0, 16) : '');
+    setRequireApproval(regWindow.require_hrd_approval);
   }, [regWindow]);
 
   const saveWindowMutation = useMutation({
@@ -57,6 +70,8 @@ export function RegistrationVerifyTabPanel() {
         require_hrd_approval: requireApproval,
       }),
     onSuccess: () => {
+      setConfirmAutoApproveOpen(false);
+      lastSyncedWindowSigRef.current = null;
       toast.success('Pengaturan jendela registrasi disimpan');
       void queryClient.invalidateQueries({ queryKey: ['settings', 'registration'] });
     },
@@ -104,51 +119,60 @@ export function RegistrationVerifyTabPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Card>
-        <CardContent className="p-5 flex flex-col gap-4">
-          <div className="flex items-center gap-2">
-            <Settings2 className="w-4 h-4 text-accent" />
-            <h2 className="font-title text-title-md text-on-surface-card">Pengaturan Jendela Registrasi Mandiri</h2>
-          </div>
+      {isSuperAdmin && (
+        <Card>
+          <CardContent className="p-5 flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+              <Settings2 className="w-4 h-4 text-accent" />
+              <h2 className="font-title text-title-md text-on-surface-card">Pengaturan Jendela Registrasi Mandiri</h2>
+            </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-            <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface">
-              <input type="checkbox" checked={isOpen} onChange={(e) => setIsOpen(e.target.checked)} />
-              Buka Pendaftaran Mandiri (`/register`)
-            </label>
-            <Input
-              label="Batas Akhir (Opsional)"
-              type="datetime-local"
-              value={endsAt}
-              onChange={(e) => setEndsAt(e.target.value)}
-            />
-            <div className="flex items-center justify-between gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
               <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface">
-                <input
-                  type="checkbox"
-                  checked={requireApproval}
-                  onChange={(e) => setRequireApproval(e.target.checked)}
-                />
-                Wajib Verifikasi HRD
+                <input type="checkbox" checked={isOpen} onChange={(e) => setIsOpen(e.target.checked)} />
+                Buka Pendaftaran Mandiri (`/register`)
               </label>
-              <Button
-                variant="primary"
-                size="sm"
-                loading={saveWindowMutation.isPending}
-                onClick={() => saveWindowMutation.mutate()}
-              >
-                Simpan
-              </Button>
+              <Input
+                label="Batas Akhir (Opsional)"
+                type="datetime-local"
+                value={endsAt}
+                onChange={(e) => setEndsAt(e.target.value)}
+              />
+              <div className="flex items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface">
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(e) => setRequireApproval(e.target.checked)}
+                  />
+                  Wajib Verifikasi HRD
+                </label>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={saveWindowMutation.isPending}
+                  onClick={() => {
+                    if (saveWindowMutation.isPending) return;
+                    if (isOpen && !requireApproval) {
+                      setConfirmAutoApproveOpen(true);
+                      return;
+                    }
+                    saveWindowMutation.mutate();
+                  }}
+                >
+                  Simpan
+                </Button>
+              </div>
             </div>
-          </div>
 
-          {isOpen && !requireApproval && (
-            <div className="rounded border border-warning/35 bg-warning-bg px-3 py-2 text-body-sm text-on-warning-bg">
-              <strong>Peringatan Keamanan:</strong> Menonaktifkan Wajib Verifikasi HRD membuat setiap pendaftar publik dari halaman <code className="font-mono">/register</code> langsung aktif dan bisa login tanpa tinjauan HRD.
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            {isOpen && !requireApproval && (
+              <div className="rounded border border-warning/35 bg-warning-bg px-3 py-2 text-body-sm text-on-warning-bg">
+                <strong>Peringatan Keamanan:</strong> Menonaktifkan Wajib Verifikasi HRD membuat setiap pendaftar publik dari halaman <code className="font-mono">/register</code> langsung aktif dan bisa login tanpa tinjauan HRD.
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-5 flex flex-col gap-3">
@@ -227,22 +251,28 @@ export function RegistrationVerifyTabPanel() {
 
       <Modal
         open={Boolean(verifyTarget)}
-        onClose={() => setVerifyTarget(null)}
+        onClose={() => !verifyMutation.isPending && setVerifyTarget(null)}
+        preventClose={verifyMutation.isPending}
         title={verifyTarget?.action === 'APPROVE' ? 'Setujui Pendaftar?' : 'Tolak Pendaftar?'}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setVerifyTarget(null)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={verifyMutation.isPending}
+              onClick={() => setVerifyTarget(null)}
+            >
               Batal
             </Button>
             <Button
               variant={verifyTarget?.action === 'APPROVE' ? 'primary' : 'danger'}
               size="sm"
               loading={verifyMutation.isPending}
-              onClick={() =>
-                verifyTarget &&
-                verifyMutation.mutate({ id: verifyTarget.emp.id, action: verifyTarget.action })
-              }
+              onClick={() => {
+                if (verifyMutation.isPending || !verifyTarget) return;
+                verifyMutation.mutate({ id: verifyTarget.emp.id, action: verifyTarget.action });
+              }}
             >
               {verifyTarget?.action === 'APPROVE' ? 'Ya, Setujui' : 'Ya, Tolak'}
             </Button>
@@ -253,6 +283,41 @@ export function RegistrationVerifyTabPanel() {
           {verifyTarget?.action === 'APPROVE'
             ? `Akun ${verifyTarget.emp.full_name} (${verifyTarget.emp.nik ?? verifyTarget.emp.email}) akan diaktifkan dan dapat langsung melakukan login serta absensi.`
             : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak secara permanen. Jika diperlukan di kemudian hari, karyawan perlu didaftarkan ulang oleh HRD.`}
+        </p>
+      </Modal>
+
+      <Modal
+        open={confirmAutoApproveOpen}
+        onClose={() => !saveWindowMutation.isPending && setConfirmAutoApproveOpen(false)}
+        preventClose={saveWindowMutation.isPending}
+        title="Aktifkan Pendaftaran Tanpa Verifikasi HRD?"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={saveWindowMutation.isPending}
+              onClick={() => setConfirmAutoApproveOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={saveWindowMutation.isPending}
+              onClick={() => {
+                if (saveWindowMutation.isPending) return;
+                saveWindowMutation.mutate();
+              }}
+            >
+              Ya, Simpan Pengaturan
+            </Button>
+          </>
+        }
+      >
+        <p className="font-body text-body-sm text-on-surface-muted">
+          Dengan menonaktifkan <strong>Wajib Verifikasi HRD</strong> saat jendela pendaftaran dibuka, siapa pun yang mendaftar di halaman <code className="font-mono">/register</code> akan langsung berstatus <strong>Aktif</strong> dan dapat masuk tanpa persetujuan HRD.
         </p>
       </Modal>
     </div>

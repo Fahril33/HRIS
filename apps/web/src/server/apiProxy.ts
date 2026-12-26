@@ -162,13 +162,19 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     } else if (!['GET', 'HEAD'].includes(method)) {
       body = await readBody(request);
     }
-    const call = (target: URL, init: RequestInit) =>
-      fetch(target, {
+    const call = (target: URL, init: RequestInit) => {
+      const timeoutSignal = AbortSignal.timeout(35_000);
+      const combinedSignal =
+        typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([request.signal, timeoutSignal])
+          : timeoutSignal;
+      return fetch(target, {
         ...init,
         cache: 'no-store',
         redirect: 'error',
-        signal: AbortSignal.timeout(25_000),
+        signal: combinedSignal,
       });
+    };
     let upstream = await call(url, { method, headers, body });
     // Logout must revoke even when the short-lived access cookie has expired.
     if (isLogout && upstream.status === 401) {

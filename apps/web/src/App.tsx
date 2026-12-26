@@ -8,6 +8,7 @@ import { AuthProvider } from '@/core/auth/AuthContext';
 import { RegionFilterProvider } from '@/core/region/RegionFilterContext';
 import { LayoutPreferenceProvider } from '@/core/ui/LayoutPreferenceContext';
 import { registerServiceWorker } from '@/core/pwa/registerServiceWorker';
+import { subscribeCrossTabQuerySync } from '@/core/query/realtimeSync';
 import { RouteErrorBoundary, ToastProvider } from '@/components/ui';
 import { DownloadNotice } from '@/features/documents/DownloadNotice';
 import { AppRoutes } from './routes';
@@ -44,6 +45,11 @@ export function App() {
         },
       }),
   );
+
+  // Sync query invalidations across sibling tabs of the same browser origin.
+  useEffect(() => {
+    return subscribeCrossTabQuerySync(queryClient);
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

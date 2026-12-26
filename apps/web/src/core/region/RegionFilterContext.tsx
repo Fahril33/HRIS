@@ -6,8 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from 'react';
-import { ADMIN_NAV_ITEMS } from '@/layouts/adminNavConfig';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { DEFAULT_TIMEZONE, type Region, type RegionTimezone } from '@hris/shared';
 import { useAuth } from '../auth/AuthContext';
@@ -29,7 +28,7 @@ export interface RegionFilterContextValue {
 const RegionFilterContext = createContext<RegionFilterContextValue | null>(null);
 
 export function RegionFilterProvider({ children }: { children: ReactNode }) {
-  const { user, isAuthenticated, isAdmin, isBranchAdmin } = useAuth();
+  const { isAuthenticated, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const {
@@ -50,16 +49,11 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
   }, [refetchRegionsQuery]);
 
   const urlRegionId = searchParams.get('region_id');
-  const { pathname } = useLocation();
-  const syncBranchFilter = ADMIN_NAV_ITEMS.some(
-    (item) => item.to === pathname && (!item.roles || item.roles.includes('branch_admin')),
-  );
-  const lockedRegionId = isBranchAdmin ? (user?.region_id ?? null) : null;
-  const regionId = lockedRegionId ?? (urlRegionId && urlRegionId.trim() !== '' ? urlRegionId : null);
+  // Wave 5A: Both SUPER_ADMIN and centralized HRD can filter across all Satkers.
+  const regionId = urlRegionId && urlRegionId.trim() !== '' ? urlRegionId : null;
 
   const setRegionId = useCallback(
     (nextRegionId: string | null) => {
-      if (isBranchAdmin) return;
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -73,22 +67,8 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
         { replace: true },
       );
     },
-    [isBranchAdmin, setSearchParams],
+    [setSearchParams],
   );
-
-  // Ensure branch_admin URL stays synced with their assigned region_id when on admin pages
-  useEffect(() => {
-    if (syncBranchFilter && isBranchAdmin && lockedRegionId && urlRegionId !== lockedRegionId) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set('region_id', lockedRegionId);
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [syncBranchFilter, isBranchAdmin, lockedRegionId, urlRegionId, setSearchParams]);
 
   const activeRegion = useMemo(
     () => (regionId ? regions.find((r) => r.id === regionId) ?? null : null),
@@ -119,7 +99,7 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
       refetchRegions,
       activeRegion,
       activeTimezone,
-      isRegionLocked: Boolean(isBranchAdmin && user?.region_id),
+      isRegionLocked: false,
     }),
     [
       regionId,
@@ -130,8 +110,6 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
       refetchRegions,
       activeRegion,
       activeTimezone,
-      isBranchAdmin,
-      user?.region_id,
     ],
   );
 

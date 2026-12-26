@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   List,
   Plus,
+  Search,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -18,7 +19,7 @@ import {
   type AttendanceStatus,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, DataTable, Input, QueryErrorState, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, DataTable, Input, QueryErrorState, RefreshButton, Select, useToast } from '@/components/ui';
 import { ApiClientError } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { AttendanceCorrectionModal } from '@/features/admin-ops/AttendanceCorrectionModal';
@@ -81,7 +82,18 @@ export function AttendanceRecapPage() {
   const initialRange = getMonthRange(localMonthYear.year, localMonthYear.month);
   const [dateFrom, setDateFrom] = useState(initialRange.dateFrom);
   const [dateTo, setDateTo] = useState(localToday);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const trimmed = searchTerm.trim().slice(0, 100);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
 
   // Monthly matrix selector
   const [selectedMonth, setSelectedMonth] = useState(localMonthYear.month);
@@ -135,6 +147,7 @@ export function AttendanceRecapPage() {
     regionsMap,
     siteFilter,
     statusFilter,
+    search: debouncedSearch,
     dateFrom,
     dateTo,
     page,
@@ -311,6 +324,7 @@ export function AttendanceRecapPage() {
           {
             satker_id: siteFilter || regionId || undefined,
             status: toBackendAttendanceStatus(statusFilter),
+            search: debouncedSearch || undefined,
             start_date: dateFrom || undefined,
             end_date: dateTo || undefined,
           },
@@ -409,6 +423,7 @@ export function AttendanceRecapPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <RefreshButton group="attendance" data-testid="admin-recap-refresh-btn" />
           <Button
             variant="outline"
             size="md"
@@ -544,6 +559,17 @@ export function AttendanceRecapPage() {
               })),
             ]}
           />
+
+          {viewMode === 'daily' && (
+            <Input
+              label="Cari Karyawan"
+              placeholder="Nama, kode, NIK, atau email..."
+              maxLength={100}
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              leftIcon={<Search className="w-4 h-4 text-outline" />}
+            />
+          )}
         </div>
       </Card>
 

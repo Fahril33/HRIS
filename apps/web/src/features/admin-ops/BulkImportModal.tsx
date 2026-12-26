@@ -25,47 +25,6 @@ export interface BulkImportModalProps {
   onClose: () => void;
 }
 
-async function createEmployeeImportTemplateBlob(): Promise<Blob> {
-  const { default: ExcelJS } = await import('exceljs');
-  const wb = new ExcelJS.Workbook();
-  // Sheet name MUST be EMPLOYEES to match hris-attendance-api/internal/modules/employee/import.go
-  const ws = wb.addWorksheet('EMPLOYEES');
-
-  ws.columns = [
-    { header: 'NIK', key: 'nik', width: 20 },
-    { header: 'Kode Karyawan', key: 'employee_code', width: 16 },
-    { header: 'Nama Lengkap', key: 'full_name', width: 24 },
-    { header: 'Email', key: 'email', width: 26 },
-    { header: 'Telepon', key: 'phone', width: 16 },
-    { header: 'Role', key: 'role', width: 14 },
-    { header: 'Satker', key: 'satker', width: 18 },
-    { header: 'Jabatan', key: 'position', width: 18 },
-    { header: 'Shift', key: 'shift', width: 16 },
-    { header: 'Tanggal Masuk', key: 'join_date', width: 16 },
-    { header: 'Password', key: 'password', width: 18 },
-  ];
-
-  ws.getRow(1).font = { bold: true };
-  ws.addRow({
-    nik: '7271010101950001',
-    employee_code: 'PLU-001',
-    full_name: 'Contoh Karyawan',
-    email: 'contoh.karyawan@company.test',
-    phone: '081234567890',
-    role: 'EMPLOYEE',
-    satker: 'PLU',
-    position: 'SEC',
-    shift: 'PAGI',
-    join_date: new Date().toISOString().slice(0, 10),
-    password: '',
-  });
-
-  const buffer = await wb.xlsx.writeBuffer();
-  return new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-}
-
 export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -73,6 +32,7 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<EmployeeImportResult | null>(null);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   const resetState = () => {
     setSelectedFile(null);
@@ -81,13 +41,27 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
   };
 
   const handleClose = () => {
+    if (importMutation.isPending) return;
     resetState();
     onClose();
   };
 
   const handleDownloadTemplate = async () => {
-    const blob = await createEmployeeImportTemplateBlob();
-    downloadBlob(blob, 'template-import-karyawan.xlsx');
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
+    try {
+      const { createEmployeeImportTemplateBlob } = await import('@/features/documents/payrollReports');
+      const blob = await createEmployeeImportTemplateBlob();
+      downloadBlob(blob, 'template-import-karyawan.xlsx');
+      toast.success('Template berhasil diunduh', 'template-import-karyawan.xlsx');
+    } catch (err) {
+      toast.error(
+        'Gagal mengunduh template',
+        err instanceof Error ? err.message : 'Coba ulangi kembali.',
+      );
+    } finally {
+      setDownloadingTemplate(false);
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,12 +125,13 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
     <Modal
       open={open}
       onClose={handleClose}
+      preventClose={importMutation.isPending}
       size="xl"
       title="Import Massal Karyawan (.xlsx)"
       description="Unggah berkas Excel (.xlsx, maks. 5 MB) dengan sheet EMPLOYEES. Mode partial success: baris valid tetap tersimpan meski ada baris gagal."
       footer={
         <>
-          <Button variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" disabled={importMutation.isPending} onClick={handleClose}>
             {result ? 'Tutup' : 'Batal'}
           </Button>
           {!result && (
@@ -165,7 +140,10 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
               data-testid="employee-import-submit-btn"
               disabled={!selectedFile}
               loading={importMutation.isPending}
-              onClick={() => importMutation.mutate()}
+              onClick={() => {
+                if (importMutation.isPending) return;
+                importMutation.mutate();
+              }}
             >
               Mulai Import
             </Button>
@@ -190,6 +168,7 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
             variant="outline"
             size="sm"
             data-testid="employee-import-template-btn"
+            loading={downloadingTemplate}
             leftIcon={<Download className="w-4 h-4" />}
             onClick={() => void handleDownloadTemplate()}
           >
@@ -210,6 +189,7 @@ export function BulkImportModal({ open, onClose }: BulkImportModalProps) {
             </span>
             <input
               type="file"
+              disabled={importMutation.isPending}
               accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               data-testid="employee-import-file-input"
               onChange={handleFileChange}

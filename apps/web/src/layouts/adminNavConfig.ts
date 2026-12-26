@@ -25,6 +25,8 @@ export interface AdminNavItem {
   /** Marks modules whose backend endpoints are not yet available (e.g. Phase 2). */
   disabled?: boolean;
   disabledReason?: string;
+  /** Hides the item from the sidebar navigation while keeping route metadata for headers. */
+  hiddenInNav?: boolean;
 }
 
 export const NAV_GROUP_LABELS: Record<NavGroupId, string> = {
@@ -76,6 +78,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     icon: Briefcase,
     disabled: true,
     disabledReason: 'Belum tersedia di API',
+    hiddenInNav: true,
   },
   {
     to: '/admin/audit',
@@ -83,5 +86,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     shortLabel: 'Audit Log',
     group: 'sistem',
     icon: ShieldAlert,
+    roles: ['super_admin'],
+    hiddenInNav: true,
   },
 ];

@@ -18,7 +18,7 @@ import {
   AdminResetPasswordSchema,
   USER_ROLE_LABELS,
 } from '@hris/shared';
-import { Badge, Button, Card, DataTable, Input, Modal, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, DataTable, Input, Modal, RefreshButton, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
@@ -418,30 +418,33 @@ export function EmployeesShiftsPage() {
           </button>
         </div>
 
-        {activeTab === 'employees' && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button
-              variant="secondary"
-              size="md"
-              data-testid="admin-employees-import-btn"
-              leftIcon={<Upload className="w-4 h-4" />}
-              onClick={() => setBulkImportOpen(true)}
-            >
-              Bulk Import
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => {
-                setEditingEmployee(null);
-                setEmpModalOpen(true);
-              }}
-            >
-              Tambah Karyawan
-            </Button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <RefreshButton group="employees" data-testid="admin-employees-refresh-btn" />
+          {activeTab === 'employees' && (
+            <>
+              <Button
+                variant="secondary"
+                size="md"
+                data-testid="admin-employees-import-btn"
+                leftIcon={<Upload className="w-4 h-4" />}
+                onClick={() => setBulkImportOpen(true)}
+              >
+                Bulk Import
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                leftIcon={<Plus className="w-4 h-4" />}
+                onClick={() => {
+                  setEditingEmployee(null);
+                  setEmpModalOpen(true);
+                }}
+              >
+                Tambah Karyawan
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       {activeTab === 'employees' ? (
@@ -571,19 +574,27 @@ export function EmployeesShiftsPage() {
       {/* Deactivate Confirmation Modal */}
       <Modal
         open={Boolean(deactivateTarget)}
-        onClose={() => setDeactivateTarget(null)}
+        onClose={() => !deactivateMutation.isPending && setDeactivateTarget(null)}
+        preventClose={deactivateMutation.isPending}
         size="sm"
         title="Nonaktifkan Akun Karyawan"
         description={`Yakin ingin menonaktifkan ${deactivateTarget?.full_name ?? ''} (${deactivateTarget?.nik ?? deactivateTarget?.employee_code ?? deactivateTarget?.email ?? ''})?`}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeactivateTarget(null)}>
+            <Button
+              variant="secondary"
+              disabled={deactivateMutation.isPending}
+              onClick={() => setDeactivateTarget(null)}
+            >
               Batal
             </Button>
             <Button
               variant="danger"
               loading={deactivateMutation.isPending}
-              onClick={() => deactivateTarget && deactivateMutation.mutate(deactivateTarget.id)}
+              onClick={() => {
+                if (deactivateMutation.isPending || !deactivateTarget) return;
+                deactivateMutation.mutate(deactivateTarget.id);
+              }}
             >
               Ya, Nonaktifkan
             </Button>
@@ -598,7 +609,8 @@ export function EmployeesShiftsPage() {
       {/* Reset Password Modal */}
       <Modal
         open={Boolean(resetPwdTarget)}
-        onClose={() => setResetPwdTarget(null)}
+        onClose={() => !resetPasswordMutation.isPending && setResetPwdTarget(null)}
+        preventClose={resetPasswordMutation.isPending}
         size="sm"
         title="Reset Password Karyawan"
         description={
@@ -608,7 +620,11 @@ export function EmployeesShiftsPage() {
         }
         footer={
           <>
-            <Button variant="secondary" onClick={() => setResetPwdTarget(null)}>
+            <Button
+              variant="secondary"
+              disabled={resetPasswordMutation.isPending}
+              onClick={() => setResetPwdTarget(null)}
+            >
               Batal
             </Button>
             <Button

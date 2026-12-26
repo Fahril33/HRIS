@@ -1,9 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Region } from '@hris/shared';
 import { Button, Input, Modal, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import type { EmployeeCreateResponse, EmployeeWithRelations, WorkLocationWithRegion } from './types';
 
 export interface EmployeeFormModalProps {
@@ -113,52 +119,73 @@ export function EmployeeFormModal({
     contract_end: '',
   });
 
+  const draftKey = employee ? `modal:employee:edit:${employee.id}` : 'modal:employee:create';
+  const hydratedKeyRef = useRef<string | null>(null);
+  const baselineRef = useRef<string>('');
+
   useEffect(() => {
-    if (!open) return;
-    if (employee) {
-      const posObj = typeof employee.position === 'object' && employee.position ? employee.position : null;
-      setForm({
-        nik: employee.nik ?? '',
-        employee_code: employee.employee_code ?? '',
-        full_name: employee.full_name,
-        email: employee.email ?? '',
-        phone: employee.phone ?? '',
-        password: '',
-        role: normalizeBackendRole(employee.role),
-        account_status: (employee.account_status as BackendAccountStatus) ?? (employee.is_active ? 'ACTIVE' : 'INACTIVE'),
-        satker_id: employee.satker?.id ?? employee.work_location_id ?? employee.region_id ?? '',
-        position_id: posObj?.id ?? '',
-        default_shift_id: employee.default_shift?.id ?? '',
-        is_location_locked: employee.is_location_locked ?? true,
-        is_shift_locked: employee.is_shift_locked ?? true,
-        join_date: employee.join_date ?? '',
-        contract_start: employee.contract_start ?? '',
-        contract_end: employee.contract_end ?? '',
-      });
-    } else {
-      const initialSatker = isSuperAdmin
-        ? (defaultRegionId ?? satkerOptions[0]?.id ?? '')
-        : (user?.region_id ?? '');
-      setForm({
-        nik: '',
-        employee_code: '',
-        full_name: '',
-        email: '',
-        phone: '',
-        password: '',
-        role: 'EMPLOYEE',
-        account_status: 'ACTIVE',
-        satker_id: initialSatker,
-        position_id: '',
-        default_shift_id: '',
-        is_location_locked: true,
-        is_shift_locked: true,
-        join_date: '',
-        contract_start: '',
-        contract_end: '',
-      });
+    if (!open) {
+      hydratedKeyRef.current = null;
+      return;
     }
-  }, [open, employee, isSuperAdmin, defaultRegionId, satkerOptions, user]);
+    const base: FormState = employee
+      ? (() => {
+          const posObj = typeof employee.position === 'object' && employee.position ? employee.position : null;
+          return {
+            nik: employee.nik ?? '',
+            employee_code: employee.employee_code ?? '',
+            full_name: employee.full_name,
+            email: employee.email ?? '',
+            phone: employee.phone ?? '',
+            password: '',
+            role: normalizeBackendRole(employee.role),
+            account_status: (employee.account_status as BackendAccountStatus) ?? (employee.is_active ? 'ACTIVE' : 'INACTIVE'),
+            satker_id: employee.satker?.id ?? employee.work_location_id ?? employee.region_id ?? '',
+            position_id: posObj?.id ?? '',
+            default_shift_id: employee.default_shift?.id ?? '',
+            is_location_locked: employee.is_location_locked ?? true,
+            is_shift_locked: employee.is_shift_locked ?? true,
+            join_date: employee.join_date ?? '',
+            contract_start: employee.contract_start ?? '',
+            contract_end: employee.contract_end ?? '',
+          };
+        })()
+      : {
+          nik: '',
+          employee_code: '',
+          full_name: '',
+          email: '',
+          phone: '',
+          password: '',
+          role: 'EMPLOYEE',
+          account_status: 'ACTIVE',
+          satker_id: defaultRegionId ?? user?.region_id ?? satkerOptions[0]?.id ?? '',
+          position_id: '',
+          default_shift_id: '',
+          is_location_locked: true,
+          is_shift_locked: true,
+          join_date: '',
+          contract_start: '',
+          contract_end: '',
+        };
+    const { password: _pw, ...baseNoPw } = base;
+    baselineRef.current = JSON.stringify(baseNoPw);
+    const next = hasFormDraft(draftKey)
+      ? { ...loadFormDraft(draftKey, baseNoPw), password: '' }
+      : base;
+    setForm(next);
+    hydratedKeyRef.current = draftKey;
+  }, [open, employee, isSuperAdmin, defaultRegionId, user, draftKey]);
+
+  useEffect(() => {
+    if (!open || hydratedKeyRef.current !== draftKey) return;
+    const { password: _pw, ...draftable } = form;
+    if (JSON.stringify(draftable) === baselineRef.current) {
+      clearFormDraft(draftKey);
+    } else {
+      saveFormDraft(draftKey, draftable);
+    }
+  }, [open, draftKey, form]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -209,6 +236,7 @@ export function EmployeeFormModal({
       });
     },
     onSuccess: () => {
+      clearFormDraft(draftKey);
       void queryClient.invalidateQueries({ queryKey: ['employees'] });
       toast.success(employee ? 'Data karyawan diperbarui' : 'Karyawan berhasil didaftarkan');
       onClose();
@@ -247,6 +275,7 @@ export function EmployeeFormModal({
       toast.error('Validasi gagal', 'Tanggal berakhir kontrak tidak boleh lebih awal dari tanggal mulai.');
       return;
     }
+    if (saveMutation.isPending) return;
     saveMutation.mutate();
   };
 
@@ -264,7 +293,8 @@ export function EmployeeFormModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => !saveMutation.isPending && onClose()}
+      preventClose={saveMutation.isPending}
       size="lg"
       title={employee ? 'Edit Data Karyawan' : 'Tambah Karyawan Baru'}
       description={
@@ -371,8 +401,6 @@ export function EmployeeFormModal({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <Select
             label="Satker Penempatan"
-            disabled={!isSuperAdmin}
-            hint={!isSuperAdmin ? 'Hanya Super Admin yang dapat memindahkan Satker.' : undefined}
             value={form.satker_id}
             onChange={(e) => setForm((p) => ({ ...p, satker_id: e.target.value }))}
             options={[

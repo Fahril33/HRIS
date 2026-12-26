@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearAllFormDrafts, loadFormDraft, saveFormDraft } from '@/core/storage/formDraftCache';
+import {
+  clearAllFormDrafts,
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 
 describe('Credential exclusion & PII isolation in form drafts', () => {
   beforeEach(() => {
@@ -53,5 +59,22 @@ describe('Credential exclusion & PII isolation in form drafts', () => {
     expect(sessionStorage.getItem('hris:form-draft:v1:auth:register')).toBeNull();
     expect(localStorage.getItem('hris:form-draft:v1:legacy')).toBeNull();
     expect(localStorage.getItem('unrelated-key')).toBe('keep');
+  });
+
+  it('hasFormDraft accurately detects active vs expired vs cleared drafts', () => {
+    expect(hasFormDraft('modal:shift:create')).toBe(false);
+
+    saveFormDraft('modal:shift:create', { name: 'Shift Subuh', code: 'SUBUH' });
+    expect(hasFormDraft('modal:shift:create')).toBe(true);
+
+    clearFormDraft('modal:shift:create');
+    expect(hasFormDraft('modal:shift:create')).toBe(false);
+
+    sessionStorage.setItem(
+      'hris:form-draft:v1:modal:expired',
+      JSON.stringify({ expiresAt: Date.now() - 1000, data: { name: 'Old' } }),
+    );
+    expect(hasFormDraft('modal:expired')).toBe(false);
+    expect(sessionStorage.getItem('hris:form-draft:v1:modal:expired')).toBeNull();
   });
 });

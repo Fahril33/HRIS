@@ -14,7 +14,6 @@ import type { Payslip } from '@hris/shared';
 import { Badge, Button, Card, CardContent, EmptyState, QueryErrorState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
-import { downloadBlob } from '@/features/admin-ops/format';
 import { formatMonthYear, formatRupiah, shiftMonthYear } from '@/features/mobile/formatters';
 import { extractManualNote } from '@/features/payroll/payrollHelpers';
 
@@ -255,16 +254,16 @@ export function PayslipLoansPage() {
             loading={isDownloadingPdf}
             leftIcon={<Download className="w-4 h-4" />}
             onClick={() => {
+              if (isDownloadingPdf) return;
               void (async () => {
                 setIsDownloadingPdf(true);
                 try {
-                  const { blob, filename } = await apiClient.getBlob(`/payslips/${slip.id}/pdf`);
-                  const fallbackName = `slip-gaji-${(slip.employee_code || slip.id).replace(/[^a-zA-Z0-9_-]/g, '_')}-${slip.period_year}-${String(slip.period_month).padStart(2, '0')}.pdf`;
-                  downloadBlob(blob, filename ?? fallbackName);
+                  const { downloadPayslipPdfV2 } = await import('@/features/payroll/payrollHelpers');
+                  downloadPayslipPdfV2(slip);
                 } catch (err) {
                   toast.error(
                     'Gagal mengunduh PDF',
-                    err instanceof ApiClientError ? err.message : 'Gagal mengunduh slip gaji.',
+                    err instanceof ApiClientError ? err.message : 'Gagal membuat PDF slip gaji.',
                   );
                 } finally {
                   setIsDownloadingPdf(false);

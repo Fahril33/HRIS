@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Calendar,
@@ -41,6 +41,12 @@ import {
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { toSafeExternalUrl } from '@/lib/safeUrl';
 import { getLocalTodayIso } from '@/features/admin-ops/format';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
@@ -87,6 +93,9 @@ export function EssRequestPage() {
   const [endDate, setEndDate] = useState<string>(todayIso);
   const [reason, setReason] = useState<string>('');
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [isCompressingAttachment, setIsCompressingAttachment] = useState(false);
+  const submittingRef = useRef(false);
+  const cancellingRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -152,27 +161,68 @@ export function EssRequestPage() {
     return daysBetweenInclusive(startDate, endDate);
   }, [startDate, endDate]);
 
+  const essDraftKey =
+    modalMode === 'edit' && editingItem
+      ? `modal:ess-request:edit:${editingItem.id}`
+      : modalMode === 'create'
+        ? 'modal:ess-request:create'
+        : null;
+  const essHydratedRef = useRef<string | null>(null);
+  const essBaselineRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!essDraftKey || essHydratedRef.current !== essDraftKey) return;
+    const draft = { category, leaveTypeId, startDate, endDate, reason };
+    if (JSON.stringify(draft) === essBaselineRef.current) {
+      clearFormDraft(essDraftKey);
+    } else {
+      saveFormDraft(essDraftKey, draft);
+    }
+  }, [essDraftKey, category, leaveTypeId, startDate, endDate, reason]);
+
   const openCreateModal = () => {
+    const key = 'modal:ess-request:create';
+    const base = {
+      category: 'LEAVE' as LeaveCategory,
+      leaveTypeId: leaveTypes[0]?.id ?? '',
+      startDate: todayIso,
+      endDate: todayIso,
+      reason: '',
+    };
+    const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
+    essBaselineRef.current = JSON.stringify(base);
     setEditingItem(null);
-    setCategory('LEAVE');
-    setLeaveTypeId(leaveTypes[0]?.id ?? '');
-    setStartDate(todayIso);
-    setEndDate(todayIso);
-    setReason('');
+    setCategory(restored.category);
+    setLeaveTypeId(restored.leaveTypeId);
+    setStartDate(restored.startDate);
+    setEndDate(restored.endDate);
+    setReason(restored.reason);
     setAttachmentFile(null);
     setFormError(null);
+    essHydratedRef.current = key;
     setModalMode('create');
   };
 
   const openEditModal = (item: LeaveRequestItem) => {
+    const key = `modal:ess-request:edit:${item.id}`;
+    const base = {
+      category: item.category,
+      leaveTypeId: item.leave_type_id ?? '',
+      startDate: item.start_date,
+      endDate: item.end_date,
+      reason: item.reason,
+    };
+    const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
+    essBaselineRef.current = JSON.stringify(base);
     setEditingItem(item);
     setCategory(item.category);
-    setLeaveTypeId(item.leave_type_id ?? '');
-    setStartDate(item.start_date);
-    setEndDate(item.end_date);
-    setReason(item.reason);
+    setLeaveTypeId(restored.leaveTypeId);
+    setStartDate(restored.startDate);
+    setEndDate(restored.endDate);
+    setReason(restored.reason);
     setAttachmentFile(null);
     setFormError(null);
+    essHydratedRef.current = key;
     setModalMode('edit');
   };
 
@@ -183,6 +233,7 @@ export function EssRequestPage() {
       setAttachmentFile(null);
       return;
     }
+    setIsCompressingAttachment(true);
     try {
       const result = await compressImageFile(file, {
         allowPdf: true,
@@ -204,12 +255,14 @@ export function EssRequestPage() {
         err instanceof Error ? err.message : 'Lampiran harus berupa gambar (JPG/PNG/WebP/HEIC) atau PDF maks 2 MB.',
       );
     } finally {
+      setIsCompressingAttachment(false);
       inputEl.value = '';
     }
   };
 
   const handleFormSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isSubmitting || isCompressingAttachment) return;
     setFormError(null);
 
     if (isOffline) {
@@ -245,6 +298,7 @@ export function EssRequestPage() {
       formData.append('attachment', attachmentFile);
     }
 
+    submittingRef.current = true;
     try {
       setIsSubmitting(true);
       if (modalMode === 'edit' && editingItem) {
@@ -260,22 +314,23 @@ export function EssRequestPage() {
         });
         toast.success('Pengajuan terkirim', 'Pengajuan Anda sedang menunggu persetujuan HRD.');
       }
+      if (essDraftKey) clearFormDraft(essDraftKey);
       setModalMode(null);
       setEditingItem(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['leave-requests'] }),
-      ]);
+      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
     } catch (err) {
       const msg = getErrorMessage(err, 'Gagal mengirim pengajuan.');
       setFormError(msg);
       toast.error(modalMode === 'edit' ? 'Gagal memperbarui pengajuan' : 'Gagal mengajukan', msg);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleConfirmCancel = async () => {
-    if (!cancelTarget) return;
+    if (!cancelTarget || cancellingRef.current || isCancelling) return;
+    cancellingRef.current = true;
     try {
       setIsCancelling(true);
       await apiClient.post(`/leave-requests/${cancelTarget.id}/cancel`, {}, {
@@ -284,18 +339,20 @@ export function EssRequestPage() {
       });
       toast.success('Pengajuan dibatalkan', `Pengajuan ${cancelTarget.request_number} berhasil dibatalkan.`);
       setCancelTarget(null);
-      await queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
     } catch (err) {
       toast.error(
         'Gagal membatalkan',
         err instanceof ApiClientError ? err.message : 'Terjadi kesalahan saat membatalkan.',
       );
     } finally {
+      cancellingRef.current = false;
       setIsCancelling(false);
     }
   };
 
   const handleDownloadLetter = async (item: LeaveRequestItem) => {
+    if (downloadingId) return;
     try {
       setDownloadingId(item.id);
       const filename = await downloadLeaveLetterPdf(item.id, item.letter_number);
@@ -521,7 +578,7 @@ export function EssRequestPage() {
                           <button
                             type="button"
                             data-testid={`mobile-ess-download-${item.id}`}
-                            disabled={downloadingId === item.id}
+                            disabled={Boolean(downloadingId)}
                             onClick={() => void handleDownloadLetter(item)}
                             className="inline-flex items-center gap-1 text-brand-yn-blue hover:underline font-label text-label-sm disabled:opacity-50"
                           >
@@ -576,7 +633,7 @@ export function EssRequestPage() {
             : 'Pilih kategori, rentang tanggal kerja, dan lampiran pendukung bila diperlukan. Pengajuan akan terkunci setelah mulai diproses HRD.'
         }
         size="md"
-        closeOnBackdrop={!isSubmitting}
+        preventClose={isSubmitting || isCompressingAttachment}
       >
         <form noValidate onSubmit={(e) => void handleFormSubmit(e)} className="flex flex-col gap-4">
           <Select
@@ -721,7 +778,7 @@ export function EssRequestPage() {
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-border">
             <Button
               variant="secondary"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isCompressingAttachment}
               onClick={() => setModalMode(null)}
             >
               Batal
@@ -730,9 +787,14 @@ export function EssRequestPage() {
               type="submit"
               variant="primary"
               data-testid="mobile-ess-submit-btn"
-              loading={isSubmitting}
+              disabled={isCompressingAttachment}
+              loading={isSubmitting || isCompressingAttachment}
             >
-              {modalMode === 'edit' ? 'Simpan Perubahan' : 'Kirim Pengajuan'}
+              {isCompressingAttachment
+                ? 'Memproses Lampiran...'
+                : modalMode === 'edit'
+                  ? 'Simpan Perubahan'
+                  : 'Kirim Pengajuan'}
             </Button>
           </div>
         </form>
@@ -744,6 +806,7 @@ export function EssRequestPage() {
         onClose={() => {
           if (!isCancelling) setCancelTarget(null);
         }}
+        preventClose={isCancelling}
         title="Batalkan Pengajuan?"
         size="sm"
         footer={

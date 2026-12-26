@@ -15,6 +15,8 @@ export interface ModalProps {
   footer?: ReactNode;
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
+  /** Locks closing via backdrop, Escape, and header X button (e.g. while a mutation is pending). */
+  preventClose?: boolean;
   className?: string;
 }
 
@@ -42,10 +44,18 @@ export function Modal({
   footer,
   closeOnBackdrop = true,
   closeOnEscape = true,
+  preventClose = false,
   className,
 }: ModalProps) {
+  const effectiveCloseOnBackdrop = closeOnBackdrop && !preventClose;
+  const effectiveCloseOnEscape = closeOnEscape && !preventClose;
+  const effectiveCanClose = !preventClose && (closeOnBackdrop || closeOnEscape);
+
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closeOnEscapeRef = useRef(effectiveCloseOnEscape);
+  closeOnEscapeRef.current = effectiveCloseOnEscape;
+  const mouseDownOnBackdropRef = useRef(false);
   const dialogPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -74,7 +84,7 @@ export function Modal({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (closeOnEscape) {
+        if (closeOnEscapeRef.current) {
           onCloseRef.current();
         }
         return;
@@ -119,18 +129,28 @@ export function Modal({
         previouslyFocused.focus();
       }
     };
-  }, [open, closeOnEscape]);
+  }, [open]);
 
   if (!open) return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-primary/50 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-primary/50 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Dialog'}
-      onClick={() => {
-        if (closeOnBackdrop) onClose();
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          effectiveCloseOnBackdrop &&
+          e.target === e.currentTarget &&
+          mouseDownOnBackdropRef.current
+        ) {
+          onClose();
+        }
+        mouseDownOnBackdropRef.current = false;
       }}
     >
       <div
@@ -153,9 +173,12 @@ export function Modal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                if (effectiveCanClose) onClose();
+              }}
+              disabled={!effectiveCanClose}
               aria-label="Tutup dialog"
-              className="p-1.5 rounded text-outline hover:text-on-surface hover:bg-surface-muted transition-colors duration-state-change shrink-0"
+              className="p-1.5 rounded text-outline hover:text-on-surface hover:bg-surface-muted transition-colors duration-state-change disabled:opacity-40 disabled:pointer-events-none shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

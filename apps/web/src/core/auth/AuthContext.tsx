@@ -18,7 +18,7 @@ import {
   type LoginInput,
   type UserRole,
 } from '@hris/shared';
-import { ApiClientError, apiClient, configureApiClient } from '../connection/apiClient';
+import { ApiClientError, apiClient, configureApiClient, withInFlightLock } from '../connection/apiClient';
 import { clearAllFormDrafts } from '../storage/formDraftCache';
 
 const SESSION_STORAGE_KEY = 'absensipro.auth.session';
@@ -38,9 +38,24 @@ function isSessionExpired(session: BrowserSession): boolean {
 function isSessionExpiringSoon(session: BrowserSession): boolean {
   return session.expires_at <= nowEpochSeconds() + REFRESH_LEEWAY_SECONDS;
 }
+const SESSION_LOCK_TIMEOUT_MS = 20_000;
+
 async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-    return navigator.locks.request('absensipro.auth.session', task);
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), SESSION_LOCK_TIMEOUT_MS);
+    try {
+      return await navigator.locks.request(
+        'absensipro.auth.session',
+        { signal: ctrl.signal },
+        async () => {
+          window.clearTimeout(timer);
+          return task();
+        },
+      );
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
   return task();
 }
@@ -84,7 +99,7 @@ export interface AuthContextValue {
   isEmployee: boolean;
   hasRole: (...roles: UserRole[]) => boolean;
   login: (input: LoginInput) => Promise<AuthUser>;
-  logout: () => Promise<void>;
+  logout: (options?: { forceLocalClear?: boolean }) => Promise<void>;
   refreshSession: () => Promise<BrowserSession | null>;
   retrySessionRestore: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
@@ -209,21 +224,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return null;
       }
     }).finally(() => {
-      refreshFlightRef.current = null;
+      if (refreshFlightRef.current === pending) {
+        refreshFlightRef.current = null;
+      }
     });
     refreshFlightRef.current = pending;
     return pending;
   }, [commitSession]);
 
-  const logout = useCallback(async () => {
-    // Keep the local session on network failure so logout can be retried honestly.
-    await withSessionLock(() =>
-      apiClient.post('/auth/logout', {}, { skipAuth: true, allowOffline: true }),
-    );
-    generation.current++;
-    commitSession(null);
-    channelRef.current?.postMessage('logout');
-  }, [commitSession]);
+  const logout = useCallback(
+    async (options?: { forceLocalClear?: boolean }) => {
+      try {
+        await withSessionLock(() =>
+          apiClient.post('/auth/logout', {}, { skipAuth: true, allowOffline: true, lockKey: 'auth:logout' }),
+        );
+      } catch (err) {
+        if (!options?.forceLocalClear) {
+          // Keep the local session on network failure so normal logout can be retried honestly.
+          throw err;
+        }
+      }
+      generation.current++;
+      commitSession(null);
+      channelRef.current?.postMessage('logout');
+    },
+    [commitSession],
+  );
 
   const runSessionRestore = useCallback(async () => {
     let expiry = 0;
@@ -286,9 +312,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshSession, runSessionRestore]);
 
-  // Automatically recover an offline cold-start session as soon as connectivity returns.
+  // Automatically recover an offline cold-start or expired-offline session when connectivity returns.
   useEffect(() => {
-    if (!isSessionOffline || session) return;
+    if (!isSessionOffline || (session && !isSessionExpired(session))) return;
     const handleOnline = () => {
       void retrySessionRestore();
     };
@@ -298,12 +324,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session) return;
-    const timer = window.setTimeout(
-      () => {
-        void refreshSession();
-      },
-      Math.max(5_000, (session.expires_at - REFRESH_LEEWAY_SECONDS - nowEpochSeconds()) * 1000),
-    );
+    const secondsUntilRefresh = session.expires_at - REFRESH_LEEWAY_SECONDS - nowEpochSeconds();
+    // Guard against tight 5s refresh loops caused by clock skew or short token TTLs.
+    const delayMs = secondsUntilRefresh <= 0 ? 30_000 : Math.max(5_000, secondsUntilRefresh * 1000);
+    const timer = window.setTimeout(() => {
+      void refreshSession();
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [session, refreshSession]);
 
@@ -320,12 +346,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       channel.onmessage = (event) => {
         // Notifications contain no credentials or profile data. Identity always comes from the API.
         generation.current++;
-        refreshFlightRef.current = null;
         if (event.data === 'login') {
-          // Do not wipe current session/drafts before verifying the new cookie session;
-          // commitSession will automatically clear caches only if user/role/region changed.
-          void refreshSession();
+          // Verify new cookie session via GET /auth/me first instead of blindly rotating refresh tokens on every tab.
+          void runSessionRestore();
         } else {
+          refreshFlightRef.current = null;
           commitSession(null);
         }
       };
@@ -344,29 +369,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       channelRef.current = null;
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [commitSession, refreshSession]);
+  }, [commitSession, refreshSession, runSessionRestore]);
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthUser> => {
-      return withSessionLock(async () => {
-        const raw = await apiClient.post<{ expires_at: number; user: RawV2User }>(
-          '/auth/login',
-          {
-            email: input.identifier,
-            password: input.password,
-          },
-          { skipAuth: true, lockKey: 'auth:login' },
-        );
-        const next: BrowserSession = {
-          expires_at: raw.expires_at,
-          user: AuthUserSchema.parse(normalizeUserIdentity(raw.user)),
-        };
-        if (!Number.isFinite(next.expires_at)) throw new Error('Invalid session expiry');
-        generation.current++;
+      // Deduplicate rapid double-Enter/double-click BEFORE acquiring the Web Lock queue.
+      return withInFlightLock('auth:login', () =>
+        withSessionLock(async () => {
+          const raw = await apiClient.post<{ expires_at: number; user: RawV2User }>(
+            '/auth/login',
+            {
+              email: input.identifier,
+              password: input.password,
+            },
+            { skipAuth: true, lockKey: '' },
+          );
+          const next: BrowserSession = {
+            expires_at: raw.expires_at,
+            user: AuthUserSchema.parse(normalizeUserIdentity(raw.user)),
+          };
+          if (!Number.isFinite(next.expires_at)) throw new Error('Invalid session expiry');
+          generation.current++;
         commitSession(next);
         channelRef.current?.postMessage('login');
-        return next.user;
-      });
+          return next.user;
+        }),
+      );
     },
     [commitSession],
   );

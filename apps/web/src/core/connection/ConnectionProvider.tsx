@@ -61,12 +61,17 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       return inFlightRef.current;
     }
 
-    const run = (async (): Promise<ConnectionStatus> => {
+    let run!: Promise<ConnectionStatus>;
+    run = (async (): Promise<ConnectionStatus> => {
       if (mountedRef.current) setIsChecking(true);
       const started = performance.now();
       const ctrl = new AbortController();
       activeCtrlRef.current = ctrl;
-      const timeoutId = window.setTimeout(() => ctrl.abort(), APP_CONSTANTS.HEALTHCHECK_TIMEOUT_MS);
+      let timedOut = false;
+      const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        ctrl.abort();
+      }, APP_CONSTANTS.HEALTHCHECK_TIMEOUT_MS);
 
       try {
         const base = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '');
@@ -96,6 +101,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         }
         return 'online';
       } catch (err) {
+        // Ignore abort triggered by unmount/remount cleanup (not an actual timeout).
+        if (!timedOut && activeCtrlRef.current !== ctrl) {
+          return status;
+        }
         const isBrowserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
         const nextStatus: ConnectionStatus = isBrowserOffline ? 'offline' : 'degraded';
         updateStatus(nextStatus);
@@ -103,7 +112,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         if (mountedRef.current) {
           setLatencyMs(null);
           setLastError(
-            err instanceof DOMException && err.name === 'AbortError'
+            timedOut || (err instanceof DOMException && err.name === 'AbortError')
               ? 'Server tidak merespons dalam 5 detik.'
               : err instanceof Error
                 ? err.message
@@ -116,7 +125,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(timeoutId);
         if (activeCtrlRef.current === ctrl) activeCtrlRef.current = null;
         if (mountedRef.current) setIsChecking(false);
-        inFlightRef.current = null;
+        if (inFlightRef.current === run) inFlightRef.current = null;
       }
     })();
 
@@ -159,6 +168,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       mountedRef.current = false;
       activeCtrlRef.current?.abort();
       activeCtrlRef.current = null;
+      inFlightRef.current = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, CalendarDays, MapPin, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
@@ -14,6 +14,12 @@ import {
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Modal, QueryErrorState, Select, Textarea, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+} from '@/core/storage/formDraftCache';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { formatDateShort } from '@/features/admin-ops/format';
@@ -114,6 +120,37 @@ export function RegionsGeofencingPage() {
     holiday_date: `${currentYear}-01-01`,
     name: '',
   });
+  const holidayDraftKey = 'modal:holiday:create';
+  const holidayBaselineRef = useRef<string>('');
+  const holidayHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (!holidayModalOpen) {
+      holidayHydratedRef.current = false;
+      return;
+    }
+    if (!holidayHydratedRef.current) {
+      const base: HolidayFormState = {
+        satker_id: isSuperAdmin ? '' : (user?.region_id ?? ''),
+        holiday_date: `${currentYear}-01-01`,
+        name: '',
+      };
+      holidayBaselineRef.current = JSON.stringify(base);
+      if (hasFormDraft(holidayDraftKey)) {
+        setHolidayForm(loadFormDraft(holidayDraftKey, base));
+      }
+      holidayHydratedRef.current = true;
+    }
+  }, [holidayModalOpen, isSuperAdmin, user?.region_id, currentYear]);
+
+  useEffect(() => {
+    if (!holidayModalOpen || !holidayHydratedRef.current) return;
+    if (JSON.stringify(holidayForm) === holidayBaselineRef.current) {
+      clearFormDraft(holidayDraftKey);
+    } else {
+      saveFormDraft(holidayDraftKey, holidayForm as unknown as Record<string, unknown>);
+    }
+  }, [holidayModalOpen, holidayForm]);
   const [deleteHolidayTarget, setDeleteHolidayTarget] = useState<HolidayItem | null>(null);
 
   // Fetch Satkers
@@ -162,29 +199,44 @@ export function RegionsGeofencingPage() {
     });
   };
 
+  const lastHydratedSatkerIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (isCreating) return;
+    if (isCreating) {
+      lastHydratedSatkerIdRef.current = null;
+      return;
+    }
     if (filteredSatkers.length > 0) {
       const current = filteredSatkers.find((s) => s.id === selectedSatkerId);
       const target = current ?? filteredSatkers[0]!;
       if (target.id !== selectedSatkerId) {
         setSelectedSatkerId(target.id);
       }
-      applySatkerToForm(target);
+      // Only hydrate form when the selected Satker actually changed (prevents background
+      // refetches from silently wiping unsaved edits in the form).
+      if (lastHydratedSatkerIdRef.current !== target.id) {
+        lastHydratedSatkerIdRef.current = target.id;
+        applySatkerToForm(target);
+      }
     } else {
+      lastHydratedSatkerIdRef.current = null;
       setSelectedSatkerId(null);
     }
   }, [filteredSatkers, selectedSatkerId, isCreating]);
 
   const handleSelectSatker = (s: Satker) => {
+    if (saveSatkerMutation.isPending || deleteSatkerMutation.isPending) return;
     setIsCreating(false);
     setSelectedSatkerId(s.id);
+    lastHydratedSatkerIdRef.current = s.id;
     applySatkerToForm(s);
   };
 
   const handleStartCreate = () => {
+    if (saveSatkerMutation.isPending || deleteSatkerMutation.isPending) return;
     setIsCreating(true);
     setSelectedSatkerId(null);
+    lastHydratedSatkerIdRef.current = null;
     setForm({
       id: null,
       code: '',
@@ -222,10 +274,12 @@ export function RegionsGeofencingPage() {
       }
       return apiClient.post<Satker>('/satkers', payload);
     },
-    onSuccess: (saved) => {
-      toast.success(form.id ? 'Satker diperbarui' : 'Satker ditambahkan', `${saved.code} — ${saved.name}`);
+    onSuccess: (saved, vars) => {
+      toast.success(vars.id ? 'Satker diperbarui' : 'Satker ditambahkan', `${saved.code} — ${saved.name}`);
       setIsCreating(false);
       setSelectedSatkerId(saved.id);
+      lastHydratedSatkerIdRef.current = saved.id;
+      applySatkerToForm(saved);
       void queryClient.invalidateQueries({ queryKey: ['satkers'] });
       void queryClient.invalidateQueries({ queryKey: ['regions', 'global-filter'] });
     },
@@ -282,6 +336,7 @@ export function RegionsGeofencingPage() {
       });
     },
     onSuccess: () => {
+      clearFormDraft(holidayDraftKey);
       toast.success('Hari libur ditambahkan');
       setHolidayModalOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['holidays'] });
@@ -482,8 +537,8 @@ export function RegionsGeofencingPage() {
             </div>
           </section>
 
-          {/* Center Panel (5 cols): Unobstructed Interactive Map */}
-          <section className="lg:col-span-5 relative min-h-[420px] lg:min-h-0 flex flex-col bg-surface-muted">
+          {/* Center Panel (5 cols): Unobstructed Interactive Map (isolated stacking context) */}
+          <section className="lg:col-span-5 relative isolate z-0 min-h-[420px] lg:min-h-0 flex flex-col bg-surface-muted overflow-hidden">
             <GeofenceMap
               locations={mapLocations}
               selectedId={selectedSatkerId}
@@ -505,8 +560,8 @@ export function RegionsGeofencingPage() {
             />
 
             {draftCenter && (
-              <div className="pointer-events-none absolute bottom-3 left-3 z-[400] bg-surface-card/95 border border-border rounded px-3 py-1.5 shadow-sm flex items-center gap-2 font-mono text-[11px] text-[#162032]">
-                <MapPin className="w-3.5 h-3.5 text-[#0022B8] shrink-0" />
+              <div className="pointer-events-none absolute top-3 left-3 z-[450] bg-surface-card/95 border border-border rounded-full px-3 py-1.5 shadow-sm flex items-center gap-2 font-mono text-[11px] text-[#162032]">
+                <MapPin className="w-3.5 h-3.5 text-[#0022B8] shrink-0" aria-hidden="true" />
                 <span>
                   {draftCenter.lat.toFixed(5)}, {draftCenter.lng.toFixed(5)} • {form.radius_meters}m
                 </span>
@@ -907,19 +962,28 @@ export function RegionsGeofencingPage() {
       {/* Delete Satker Confirmation */}
       <Modal
         open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
+        onClose={() => !deleteSatkerMutation.isPending && setDeleteTarget(null)}
+        preventClose={deleteSatkerMutation.isPending}
         title="Nonaktifkan Satker?"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={deleteSatkerMutation.isPending}
+              onClick={() => setDeleteTarget(null)}
+            >
               Batal
             </Button>
             <Button
               variant="danger"
               size="sm"
               loading={deleteSatkerMutation.isPending}
-              onClick={() => deleteTarget && deleteSatkerMutation.mutate(deleteTarget.id)}
+              onClick={() => {
+                if (deleteSatkerMutation.isPending || !deleteTarget) return;
+                deleteSatkerMutation.mutate(deleteTarget.id);
+              }}
             >
               Nonaktifkan
             </Button>
@@ -934,12 +998,18 @@ export function RegionsGeofencingPage() {
       {/* Create Holiday Modal */}
       <Modal
         open={holidayModalOpen}
-        onClose={() => setHolidayModalOpen(false)}
+        onClose={() => !createHolidayMutation.isPending && setHolidayModalOpen(false)}
+        preventClose={createHolidayMutation.isPending}
         title="Tambah Hari Libur"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setHolidayModalOpen(false)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={createHolidayMutation.isPending}
+              onClick={() => setHolidayModalOpen(false)}
+            >
               Batal
             </Button>
             <Button
@@ -960,6 +1030,7 @@ export function RegionsGeofencingPage() {
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
+            if (createHolidayMutation.isPending) return;
             createHolidayMutation.mutate(holidayForm);
           }}
         >
@@ -998,19 +1069,28 @@ export function RegionsGeofencingPage() {
       {/* Delete Holiday Confirmation */}
       <Modal
         open={Boolean(deleteHolidayTarget)}
-        onClose={() => setDeleteHolidayTarget(null)}
+        onClose={() => !deleteHolidayMutation.isPending && setDeleteHolidayTarget(null)}
+        preventClose={deleteHolidayMutation.isPending}
         title="Hapus Hari Libur?"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={() => setDeleteHolidayTarget(null)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={deleteHolidayMutation.isPending}
+              onClick={() => setDeleteHolidayTarget(null)}
+            >
               Batal
             </Button>
             <Button
               variant="danger"
               size="sm"
               loading={deleteHolidayMutation.isPending}
-              onClick={() => deleteHolidayTarget && deleteHolidayMutation.mutate(deleteHolidayTarget.id)}
+              onClick={() => {
+                if (deleteHolidayMutation.isPending || !deleteHolidayTarget) return;
+                deleteHolidayMutation.mutate(deleteHolidayTarget.id);
+              }}
             >
               Hapus
             </Button>

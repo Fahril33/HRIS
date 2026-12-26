@@ -93,7 +93,7 @@ export function useDashboardData({
         },
       }),
     staleTime: 60_000,
-    retry: 1,
+    retry: false,
   });
 
   const activeEmployeesList = useMemo(
@@ -124,7 +124,7 @@ export function useDashboardData({
         query: { satker_id: regionId ?? undefined, account_status: 'PENDING_APPROVAL', limit: 5 },
       }),
     staleTime: 30_000,
-    retry: 1,
+    retry: false,
   });
   const pendingRegistrationsList = pendingRegistrationsRes?.data ?? [];
 
@@ -147,7 +147,7 @@ export function useDashboardData({
         },
       }),
     staleTime: 60_000,
-    retry: 1,
+    retry: false,
   });
 
   // Live attendance feed (latest 20 rows for the table preview).

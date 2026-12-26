@@ -24,13 +24,17 @@ export async function fetchAllAttendances(
   query: Record<string, string | undefined>,
   regionsMap?: Map<string, Region>,
   employeesMap?: Map<string, EmployeeWithRelations>,
+  signal?: AbortSignal,
 ): Promise<NormalizedAttendance[]> {
-  const rows = await fetchAllPages<BackendAttendanceDTO>('/attendances', query);
+  const rows = await fetchAllPages<BackendAttendanceDTO>('/attendances', query, { signal });
   return rows.map(row => normalizeAttendanceRecord(row, regionsMap, employeesMap));
 }
 
-export async function fetchAllEmployees(query: Record<string, string | undefined>): Promise<EmployeeWithRelations[]> {
-  return fetchAllPages<EmployeeWithRelations>('/employees', query);
+export async function fetchAllEmployees(
+  query: Record<string, string | undefined>,
+  signal?: AbortSignal,
+): Promise<EmployeeWithRelations[]> {
+  return fetchAllPages<EmployeeWithRelations>('/employees', query, { signal });
 }
 
 interface UseAttendanceRecapParams {
@@ -39,6 +43,7 @@ interface UseAttendanceRecapParams {
   regionsMap: Map<string, Region>;
   siteFilter: string;
   statusFilter: AttendanceStatus | '';
+  search?: string;
   dateFrom: string;
   dateTo: string;
   page: number;
@@ -51,6 +56,7 @@ export function useAttendanceRecapData({
   regionsMap,
   siteFilter,
   statusFilter,
+  search = '',
   dateFrom,
   dateTo,
   page,
@@ -63,6 +69,7 @@ export function useAttendanceRecapData({
         query: { limit: APP_CONSTANTS.MAX_PAGE_SIZE },
       }),
     staleTime: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   const sites = useMemo(() => {
@@ -79,12 +86,16 @@ export function useAttendanceRecapData({
     refetch: refetchEmployees,
   } = useQuery({
     queryKey: ['employees', 'recap-all', regionId, siteFilter],
-    queryFn: () =>
-      fetchAllEmployees({
-        satker_id: regionId || siteFilter || undefined,
-        role: 'EMPLOYEE',
-      }),
+    queryFn: ({ signal }) =>
+      fetchAllEmployees(
+        {
+          satker_id: regionId || siteFilter || undefined,
+          role: 'EMPLOYEE',
+        },
+        signal,
+      ),
     staleTime: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   const employees = useMemo(
@@ -111,6 +122,7 @@ export function useAttendanceRecapData({
       regionId,
       siteFilter,
       statusFilter,
+      search,
       dateFrom,
       dateTo,
       page,
@@ -120,6 +132,7 @@ export function useAttendanceRecapData({
         query: {
           satker_id: regionId || siteFilter || undefined,
           status: toBackendAttendanceStatus(statusFilter),
+          search: search || undefined,
           start_date: dateFrom || undefined,
           end_date: dateTo || undefined,
           page,
@@ -152,7 +165,7 @@ export function useAttendanceRecapData({
       monthRange.dateFrom,
       monthRange.dateTo,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchAllAttendances(
         {
           satker_id: regionId || siteFilter || undefined,
@@ -161,6 +174,7 @@ export function useAttendanceRecapData({
         },
         regionsMap,
         employeesMap,
+        signal,
       ),
     enabled: viewMode === 'monthly',
   });

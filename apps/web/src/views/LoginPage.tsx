@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -26,6 +26,7 @@ export function LoginPage() {
   const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const submittingRef = useRef(false);
 
   const { data: regOptions } = useQuery({
     queryKey: ['auth', 'registration-options'],
@@ -78,6 +79,12 @@ export function LoginPage() {
   }
 
   const onSubmit = async (values: LoginInput) => {
+    if (submittingRef.current || isSubmitting) return;
+    if (isOffline) {
+      toast.error('Perangkat Offline', 'Hubungkan internet untuk masuk ke akun Anda.');
+      return;
+    }
+    submittingRef.current = true;
     try {
       const loggedIn = await login(values);
       clearFormDraft(LOGIN_DRAFT_KEY);
@@ -90,6 +97,7 @@ export function LoginPage() {
           : 'Gagal masuk. Periksa email dan kata sandi Anda.';
       toast.error('Login gagal', msg);
     } finally {
+      submittingRef.current = false;
       resetField('password');
       setShowPassword(false);
     }

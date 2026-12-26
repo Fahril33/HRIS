@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ColumnDef } from '@tanstack/react-table';
-import { Eye, FileDown, FileText, RefreshCw } from 'lucide-react';
+import { Eye, FileDown, FileText, RefreshCw, Search } from 'lucide-react';
 import { Badge, Button, Card, CardContent, DataTable, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
@@ -18,8 +18,19 @@ export function DailyReportsAdminPage() {
   const isSuperAdmin = hasRole('super_admin');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  useEffect(() => {
+    const trimmed = searchTerm.trim().slice(0, 100);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [backdateConfirmNext, setBackdateConfirmNext] = useState<boolean | null>(null);
@@ -36,13 +47,14 @@ export function DailyReportsAdminPage() {
   });
 
   const reportsQuery = useQuery({
-    queryKey: ['daily-reports', 'admin-list', { regionId, dateFrom, dateTo, page, pageSize }],
+    queryKey: ['daily-reports', 'admin-list', { regionId, dateFrom, dateTo, debouncedSearch, page, pageSize }],
     queryFn: () =>
       apiClient.getPaginated<DailyReportDTO[]>('/daily-reports', {
         query: {
           satker_id: regionId ?? undefined,
           date_from: dateFrom || undefined,
           date_to: dateTo || undefined,
+          search: debouncedSearch || undefined,
           page,
           limit: pageSize,
         },
@@ -227,7 +239,15 @@ export function DailyReportsAdminPage() {
       </Card>
 
       <Card>
-        <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+        <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <Input
+            label="Cari Karyawan"
+            placeholder="Nama, kode, NIK, atau email..."
+            maxLength={100}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            leftIcon={<Search className="w-4 h-4 text-outline" />}
+          />
           <Input
             label="Dari Tanggal"
             type="date"
