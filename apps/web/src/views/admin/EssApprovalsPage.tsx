@@ -311,17 +311,15 @@ export function EssApprovalsPage() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex flex-col">
-              <span className="font-label text-label-md text-on-surface-card">
+            <div className="flex flex-col min-w-[175px] max-w-[230px]">
+              <span className="font-label text-label-md text-on-surface-card truncate" title={item.employee_name}>
                 {item.employee_name}
               </span>
-              <span className="font-body text-body-sm text-outline">
-                <span className="font-mono text-mono-sm">
-                  {item.employee_code || '—'}
-                </span>
-                {` • ${item.satker_name}`}
+              <span className="font-body text-[12px] text-outline truncate" title={item.satker_name}>
+                <span className="font-mono">{item.employee_code || '—'}</span>
+                {` · ${item.satker_name}`}
               </span>
-              <span className="font-mono text-[11px] text-outline/80">
+              <span className="font-mono text-[11px] text-outline/80 truncate">
                 {item.request_number}
               </span>
             </div>
@@ -330,17 +328,17 @@ export function EssApprovalsPage() {
       },
       {
         id: 'category',
-        header: 'Kategori & Jenis',
+        header: 'Kategori',
         accessorKey: 'category',
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex flex-col gap-1 items-start">
-              <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[item.category]}>
+            <div className="flex flex-col gap-1 items-start whitespace-nowrap">
+              <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[item.category]} size="sm">
                 {LEAVE_CATEGORY_LABELS[item.category]}
               </Badge>
               {item.leave_type_name && (
-                <span className="font-body text-body-sm text-on-surface-muted">
+                <span className="font-body text-[12px] text-on-surface-muted max-w-[140px] truncate" title={item.leave_type_name}>
                   {item.leave_type_name}
                 </span>
               )}
@@ -355,11 +353,11 @@ export function EssApprovalsPage() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex flex-col gap-0.5">
+            <div className="flex flex-col gap-0.5 whitespace-nowrap">
               <span className="font-body text-body-sm text-on-surface-card tabular-nums">
                 {formatDateRangeId(item.start_date, item.end_date)}
               </span>
-              <span className="font-body text-body-sm text-outline tabular-nums">
+              <span className="font-body text-[12px] text-outline tabular-nums">
                 {item.total_days} hari kerja
               </span>
             </div>
@@ -373,8 +371,10 @@ export function EssApprovalsPage() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex flex-col gap-1 max-w-md">
-              <span className="font-body text-body-sm text-on-surface-card">{item.reason}</span>
+            <div className="flex flex-col gap-1 min-w-[180px] max-w-[280px]">
+              <span className="font-body text-body-sm text-on-surface-card line-clamp-2" title={item.reason}>
+                {item.reason}
+              </span>
               {item.attachment_url && (
                 <button
                   type="button"
@@ -382,23 +382,23 @@ export function EssApprovalsPage() {
                   className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline w-fit"
                 >
                   <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate max-w-[220px]">
+                  <span className="truncate max-w-[200px]">
                     {extractAttachmentName(item.attachment_url)}
                   </span>
                 </button>
               )}
               {item.hrd_note && (
-                <span className="font-body text-body-sm text-outline bg-surface-muted px-2 py-1 rounded border border-border">
-                  Catatan HRD: {item.hrd_note}
+                <span className="font-body text-[12px] text-outline bg-surface-muted px-2 py-0.5 rounded border border-border truncate" title={`Catatan HRD: ${item.hrd_note}`}>
+                  HRD: {item.hrd_note}
                 </span>
               )}
               {item.superadmin_note && (
-                <span className="font-body text-body-sm text-outline bg-surface-muted px-2 py-1 rounded border border-border">
-                  Catatan Super Admin: {item.superadmin_note}
+                <span className="font-body text-[12px] text-outline bg-surface-muted px-2 py-0.5 rounded border border-border truncate" title={`Catatan Super Admin: ${item.superadmin_note}`}>
+                  Admin: {item.superadmin_note}
                 </span>
               )}
               {item.letter_number && item.status === 'APPROVED' && (
-                <span className="font-mono text-[11px] text-success">
+                <span className="font-mono text-[11px] text-success truncate" title={item.letter_number}>
                   Surat: {item.letter_number}
                 </span>
               )}
@@ -411,14 +411,14 @@ export function EssApprovalsPage() {
         header: 'Status',
         accessorKey: 'status',
         cell: ({ row }) => (
-          <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[row.original.status]} dot>
+          <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[row.original.status]} size="sm" dot className="whitespace-nowrap">
             {APPROVAL_STATUS_LABELS[row.original.status]}
           </Badge>
         ),
       },
       {
         id: 'actions',
-        header: () => <div className="text-right">Tindakan</div>,
+        header: () => <div className="text-right">Aksi</div>,
         enableSorting: false,
         cell: ({ row }) => {
           const item = row.original;
@@ -429,7 +429,7 @@ export function EssApprovalsPage() {
 
           if (canReviewStage) {
             return (
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                 <Button
                   variant="primary"
                   size="sm"
@@ -455,7 +455,7 @@ export function EssApprovalsPage() {
           if (item.status === 'APPROVED') {
             const hasLetter = item.category === 'LEAVE' && Boolean(item.letter_number);
             return (
-              <div className="flex items-center justify-end gap-2 flex-wrap">
+              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                 {hasLetter && (
                   <Button
                     variant="secondary"

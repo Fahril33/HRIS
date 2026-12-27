@@ -85,7 +85,7 @@ export function GeofenceMiniMap({
   userLat,
   userLng,
   isWithinRadius,
-  heightClassName = 'h-36',
+  heightClassName = 'h-56 sm:h-64 md:h-72 lg:h-80',
   interactive = true,
 }: GeofenceMiniMapProps) {
   const centerLat = userLat ?? siteLat;
@@ -135,8 +135,8 @@ export function GeofenceMiniMap({
             radius={safeRadius}
             interactive={false}
             pathOptions={{
-              color: isWithinRadius ? '#0022B8' : '#D92638',
-              fillColor: isWithinRadius ? '#0022B8' : '#D92638',
+              color: isWithinRadius ? '#0B63CE' : '#D92638',
+              fillColor: isWithinRadius ? '#0B63CE' : '#D92638',
               fillOpacity: 0.12,
               weight: 2,
             }}
@@ -144,7 +144,7 @@ export function GeofenceMiniMap({
           <CircleMarker
             center={[siteLat, siteLng]}
             radius={6}
-            pathOptions={{ color: '#FFFFFF', fillColor: '#0022B8', fillOpacity: 1, weight: 2 }}
+            pathOptions={{ color: '#FFFFFF', fillColor: '#0B63CE', fillOpacity: 1, weight: 2 }}
           >
             <Popup>{siteName}</Popup>
           </CircleMarker>

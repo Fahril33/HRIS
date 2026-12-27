@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Camera,
   ChevronDown,
   ChevronRight,
   Globe,
@@ -21,11 +22,13 @@ import {
   prefetchRouteData,
   warmUpRoutesOnIdle,
 } from '@/core/navigation/routePreload';
+import { useOverlayBackGuard } from '@/core/navigation/useOverlayBackGuard';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { routeToQueryGroup } from '@/core/query/realtimeSync';
 import { ConnectionBanner } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
-import { Button, Modal, ModuleLoader, RefreshButton, RouteErrorBoundary, YnLogo, useToast } from '@/components/ui';
+import { Button, Modal, ModuleLoader, RefreshButton, RouteErrorBoundary, UserAvatar, YnLogo, useToast } from '@/components/ui';
+import { AvatarUploadModal } from '@/features/profile/AvatarUploadModal';
 import {
   ADMIN_NAV_ITEMS,
   NAV_GROUP_LABELS,
@@ -48,15 +51,6 @@ function readSidebarCollapsed(): boolean {
 
 function BrandLogo({ compact = false }: { compact?: boolean }) {
   return <YnLogo variant={compact ? 'icon' : 'full'} size={compact ? 'md' : 'lg'} />;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0];
-  const second = parts[1];
-  if (!first) return 'AD';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 export function AdminDesktopShell() {
@@ -94,8 +88,15 @@ export function AdminDesktopShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const desktopUserMenuRef = useRef<HTMLDivElement>(null);
   const mobileUserMenuRef = useRef<HTMLDivElement>(null);
+  const drawerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useOverlayBackGuard({
+    open: mobileOpen,
+    onClose: () => setMobileOpen(false),
+  });
 
   const roleAllowedNavItems = useMemo(
     () => ADMIN_NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles)),
@@ -313,10 +314,10 @@ export function AdminDesktopShell() {
                   onTouchStart={() => handleNavIntent(to)}
                   className={({ isActive }) =>
                     cn(
-                      'relative flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md transition-colors duration-state-change ease-state-change',
+                      'relative flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md select-none',
                       isCompact && 'justify-center px-2',
                       isActive
-                        ? 'bg-[#0022B8] text-white shadow-sm'
+                        ? 'bg-accent text-on-accent'
                         : 'text-[#5B677A] hover:bg-[#EDF2F8] hover:text-[#162032]',
                     )
                   }
@@ -367,6 +368,19 @@ export function AdminDesktopShell() {
             <button
               type="button"
               role="menuitem"
+              data-testid="shell-admin-avatar-btn"
+              onClick={() => {
+                setUserMenuOpen(false);
+                setAvatarModalOpen(true);
+              }}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 font-label text-label-md text-on-surface hover:bg-surface-muted transition-colors duration-state-change"
+            >
+              <Camera className="w-4 h-4 shrink-0 text-brand-yn-blue" aria-hidden="true" />
+              <span>Foto Profil</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
               data-testid="shell-admin-logout-btn"
               onClick={() => {
                 setUserMenuOpen(false);
@@ -393,14 +407,14 @@ export function AdminDesktopShell() {
             isCompact && 'justify-center px-2',
           )}
         >
-          <span
-            className={cn(
-              'w-9 h-9 rounded-full bg-[#EBF0FF] text-[#0022B8] flex items-center justify-center font-label text-label-md shrink-0',
-              connectionRingClass,
-            )}
-          >
-            {getInitials(user?.full_name ?? 'Admin')}
-          </span>
+          <UserAvatar
+            src={user?.avatar_url}
+            name={user?.full_name ?? 'Admin'}
+            size="md"
+            variant="brand"
+            previewable={false}
+            className={connectionRingClass}
+          />
           {!isCompact && (
             <>
               <div className="flex flex-col min-w-0 flex-1">
@@ -453,7 +467,24 @@ export function AdminDesktopShell() {
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative w-64 max-w-[85vw] h-full bg-surface-card text-on-surface border-r border-border flex flex-col z-10 shadow-xl">
+          <aside
+            className="relative w-64 max-w-[85vw] h-full bg-surface-card text-on-surface border-r border-border flex flex-col z-10 shadow-xl safe-top safe-bottom"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (t) drawerSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              const start = drawerSwipeStartRef.current;
+              drawerSwipeStartRef.current = null;
+              const t = e.changedTouches[0];
+              if (!start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = Math.abs(t.clientY - start.y);
+              if (dx < -60 && Math.abs(dx) > dy * 1.2) {
+                setMobileOpen(false);
+              }
+            }}
+          >
             {renderSidebarContent(false, true)}
           </aside>
         </div>
@@ -462,7 +493,7 @@ export function AdminDesktopShell() {
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Sticky Banner + Top Header Container */}
-        <div className="sticky top-0 z-30 shrink-0">
+        <div className="sticky top-0 z-30 shrink-0 safe-top bg-surface-card">
           <ConnectionBanner />
 
           <header className="min-h-16 bg-surface-card border-b border-border px-4 lg:px-6 py-2.5 flex items-center justify-between gap-3">
@@ -473,7 +504,7 @@ export function AdminDesktopShell() {
                 onClick={() => setMobileOpen(true)}
                 aria-label="Buka navigasi admin"
                 title={currentNav.label}
-                className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-md bg-[#0022B8] text-white shadow-sm hover:bg-[#001A91] active:scale-95 transition-all shrink-0"
+                className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-md bg-accent text-on-accent shadow-sm hover:bg-accent-hover active:scale-95 transition-transform shrink-0"
               >
                 <ActiveNavIcon className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -610,6 +641,12 @@ export function AdminDesktopShell() {
           Sesi admin Anda akan diakhiri dan Anda akan diarahkan ke halaman login.
         </p>
       </Modal>
+      <AvatarUploadModal
+        open={avatarModalOpen}
+        onClose={() => setAvatarModalOpen(false)}
+        currentAvatarUrl={user?.avatar_url}
+        displayName={user?.full_name ?? 'Admin'}
+      />
     </div>
   );
 }

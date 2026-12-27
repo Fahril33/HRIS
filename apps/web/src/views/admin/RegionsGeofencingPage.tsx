@@ -24,6 +24,7 @@ import { getErrorMessage } from '@/features/admin-hr/formatters';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { formatDateShort } from '@/features/admin-ops/format';
 import { GeofenceMap } from '@/features/admin-ops/GeofenceMap';
+import { HolidayCalendarPanel } from '@/features/admin-ops/HolidayCalendarPanel';
 import { PositionsTabPanel } from '@/features/admin-ops/PositionsTabPanel';
 import type { WorkLocationWithRegion } from '@/features/admin-ops/types';
 
@@ -58,6 +59,7 @@ interface HolidayFormState {
 const DEFAULT_SATKER_CONFIG: SatkerConfig = {
   require_selfie: true,
   allow_wfh: false,
+  allow_business_trip: true,
   allow_early_clock_out: false,
   default_late_tolerance_minutes: 5,
   cutoff_day: 31,
@@ -89,7 +91,7 @@ export function RegionsGeofencingPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user, isSuperAdmin } = useAuth();
-  const { regionId } = useRegionFilter();
+  const { regionId, activeTimezone } = useRegionFilter();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('geofencing');
   const [searchTerm, setSearchTerm] = useState('');
@@ -434,23 +436,6 @@ export function RegionsGeofencingPage() {
               Tambah Satker
             </Button>
           )}
-          {activeTab === 'holidays' && (
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => {
-                setHolidayForm({
-                  satker_id: isSuperAdmin ? (regionId ?? '') : (user?.region_id ?? ''),
-                  holiday_date: `${holidayYear}-01-01`,
-                  name: '',
-                });
-                setHolidayModalOpen(true);
-              }}
-            >
-              Tambah Hari Libur
-            </Button>
-          )}
         </div>
       </div>
 
@@ -501,7 +486,7 @@ export function RegionsGeofencingPage() {
                       onClick={() => handleSelectSatker(s)}
                       className={`w-full text-left p-3 rounded-md border transition-colors ${
                         selected
-                          ? 'bg-[#EBF0FF] border-[#0022B8] border-l-4 shadow-sm'
+                          ? 'bg-accent-bg border-accent border-l-4 shadow-sm'
                           : 'bg-surface-card border-border hover:bg-[#EDF2F8]'
                       }`}
                     >
@@ -513,7 +498,7 @@ export function RegionsGeofencingPage() {
                           {s.is_active ? 'Aktif' : 'Nonaktif'}
                         </Badge>
                       </div>
-                      <p className="font-mono text-[11px] text-[#0022B8] mt-0.5">{s.code}</p>
+                      <p className="font-mono text-[11px] text-accent mt-0.5">{s.code}</p>
                       <p className="font-body text-body-sm text-[#5B677A] mt-1 line-clamp-1">
                         {s.address}
                       </p>
@@ -527,6 +512,11 @@ export function RegionsGeofencingPage() {
                         {s.config?.allow_wfh && (
                           <span className="px-1.5 py-0.5 rounded bg-[#E6F3EE] text-[#165E43]">
                             WFH
+                          </span>
+                        )}
+                        {(s.config?.allow_business_trip ?? true) && (
+                          <span className="px-1.5 py-0.5 rounded bg-accent-bg text-on-accent-bg">
+                            Dinas Luar
                           </span>
                         )}
                       </div>
@@ -561,7 +551,7 @@ export function RegionsGeofencingPage() {
 
             {draftCenter && (
               <div className="pointer-events-none absolute top-3 left-3 z-[450] bg-surface-card/95 border border-border rounded-full px-3 py-1.5 shadow-sm flex items-center gap-2 font-mono text-[11px] text-[#162032]">
-                <MapPin className="w-3.5 h-3.5 text-[#0022B8] shrink-0" aria-hidden="true" />
+                <MapPin className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
                 <span>
                   {draftCenter.lat.toFixed(5)}, {draftCenter.lng.toFixed(5)} • {form.radius_meters}m
                 </span>
@@ -692,7 +682,7 @@ export function RegionsGeofencingPage() {
                             setForm((p) => ({ ...p, radius_meters: Math.max(10, Math.min(5000, Math.round(v))) }));
                           }
                         }}
-                        className="w-24 rounded border border-border bg-surface-card px-2 py-0.5 text-right font-mono text-label-sm text-[#0022B8] font-semibold"
+                        className="w-24 rounded border border-border bg-surface-card px-2 py-0.5 text-right font-mono text-label-sm text-accent font-semibold"
                       />
                     </div>
                     <input
@@ -703,7 +693,7 @@ export function RegionsGeofencingPage() {
                       disabled={!isSuperAdmin}
                       value={form.radius_meters}
                       onChange={(e) => setForm((p) => ({ ...p, radius_meters: Number(e.target.value) }))}
-                      className="w-full accent-[#0022B8]"
+                      className="w-full accent-[#0B63CE]"
                     />
                   </div>
                 </div>
@@ -821,6 +811,21 @@ export function RegionsGeofencingPage() {
                     <label className="inline-flex items-center gap-2">
                       <input
                         type="checkbox"
+                        data-testid="admin-wilayah-allow-business-trip-checkbox"
+                        disabled={!isSuperAdmin}
+                        checked={form.config.allow_business_trip ?? true}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            config: { ...p.config, allow_business_trip: e.target.checked },
+                          }))
+                        }
+                      />
+                      Izinkan Dinas Luar
+                    </label>
+                    <label className="inline-flex items-center gap-2">
+                      <input
+                        type="checkbox"
                         disabled={!isSuperAdmin}
                         checked={form.config.allow_early_clock_out}
                         onChange={(e) =>
@@ -897,66 +902,33 @@ export function RegionsGeofencingPage() {
       ) : activeTab === 'positions' ? (
         <PositionsTabPanel />
       ) : (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Kalender Hari Libur Nasional & Satker</CardTitle>
-              <p className="font-body text-body-sm text-outline">
-                Hari libur nasional berlaku untuk seluruh Satker; libur Satker hanya berlaku di Satker terkait. Untuk mengubah hari libur, hapus lalu tambahkan ulang.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Select
-                aria-label="Tahun libur"
-                value={String(holidayYear)}
-                onChange={(e) => setHolidayYear(Number(e.target.value))}
-                options={[currentYear - 1, currentYear, currentYear + 1].map((y) => ({
-                  value: String(y),
-                  label: String(y),
-                }))}
-              />
-            </div>
-          </CardHeader>
-          <CardContent>
-            {isLoadingHolidays ? (
-              <div className="h-32 rounded bg-surface-muted animate-pulse" />
-            ) : isErrorHolidays ? (
-              <QueryErrorState
-                title="Gagal memuat hari libur"
-                message={getErrorMessage(holidaysError, 'Daftar hari libur gagal diambil dari server.')}
-                onRetry={() => void refetchHolidays()}
-              />
-            ) : holidays.length === 0 ? (
-              <p className="font-body text-body-sm text-outline text-center py-8">
-                Belum ada hari libur terdaftar pada tahun {holidayYear}.
-              </p>
-            ) : (
-              <div className="divide-y divide-border">
-                {holidays.map((h) => {
-                  const satker = h.satker_id ? satkerNameMap.get(h.satker_id) : null;
-                  return (
-                    <div key={h.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex flex-col">
-                        <span className="font-label text-label-md text-on-surface">{h.name}</span>
-                        <span className="font-mono text-mono-sm text-outline">
-                          {formatDateShort(h.holiday_date)} • {satker ? satker.name : 'Nasional (Semua Satker)'}
-                        </span>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Hapus ${h.name}`}
-                        onClick={() => setDeleteHolidayTarget(h)}
-                      >
-                        <Trash2 className="w-4 h-4 text-error" />
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <HolidayCalendarPanel
+          holidayYear={holidayYear}
+          onYearChange={setHolidayYear}
+          currentYear={currentYear}
+          customHolidays={holidays}
+          isLoadingCustom={isLoadingHolidays}
+          isErrorCustom={isErrorHolidays}
+          customErrorMessage={
+            isErrorHolidays
+              ? getErrorMessage(holidaysError, 'Daftar hari libur gagal diambil dari server.')
+              : undefined
+          }
+          onRetryCustom={() => void refetchHolidays()}
+          satkerNameMap={satkerNameMap}
+          timeZone={activeTimezone}
+          onAddCustom={(prefill) => {
+            clearFormDraft(holidayDraftKey);
+            holidayHydratedRef.current = false;
+            setHolidayForm({
+              satker_id: isSuperAdmin ? (regionId ?? '') : (user?.region_id ?? ''),
+              holiday_date: prefill?.date ?? `${holidayYear}-01-01`,
+              name: prefill?.name ?? '',
+            });
+            setHolidayModalOpen(true);
+          }}
+          onDeleteCustom={(h) => setDeleteHolidayTarget(h)}
+        />
       )}
 
       {/* Delete Satker Confirmation */}

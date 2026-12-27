@@ -76,7 +76,7 @@ function drawWatermarkedFrame(
   ctx.fillRect(0, barY, targetWidth, barHeight);
 
   // Accent top divider line (YN Cobalt Blue)
-  ctx.fillStyle = '#0022B8';
+  ctx.fillStyle = '#0B63CE';
   ctx.fillRect(0, barY, targetWidth, 2);
 
   const padX = Math.max(12, Math.round(targetWidth * 0.025));

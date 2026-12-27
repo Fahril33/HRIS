@@ -11,19 +11,39 @@ import {
 import { formatDateShort } from '@/features/admin-ops/format';
 import type { EmployeeWithRelations } from '@/features/admin-ops/types';
 
+export interface DashboardAttendanceSummaryDTO {
+  active_total: number;
+  clocked_in: number;
+  on_time: number;
+  late: number;
+  wfo: number;
+  wfh: number;
+  business_trip: number;
+  on_leave: number;
+  not_yet_clocked: number;
+}
+
+export interface DashboardQueuesDTO {
+  pending_leave_requests: number;
+  pending_leave_hrd?: number;
+  pending_leave_superadmin?: number;
+  needs_review_count: number;
+  daily_reports_submitted_today: number;
+}
+
+export interface DashboardPersonalSummaryDTO {
+  has_clocked_in: boolean;
+  has_submitted_report: boolean;
+  leave_status_today?: 'LEAVE' | 'SICK' | null;
+}
+
 export interface DashboardSummaryDTO {
   date: string;
-  satker_id: string | null;
-  active_employees: number;
-  pending_approvals: number;
-  total_attendance_records: number;
-  present_count: number;
-  late_count: number;
-  leave_or_sick_count: number;
-  absent_count: number;
-  not_yet_clocked_in: number;
-  outside_radius_count: number;
-  attendance_rate_pct: number;
+  timezone: string;
+  scope: 'ALL' | 'SATKER' | 'SELF';
+  attendance: DashboardAttendanceSummaryDTO;
+  queues: DashboardQueuesDTO | null;
+  personal?: DashboardPersonalSummaryDTO | null;
 }
 
 interface UseDashboardDataParams {
@@ -44,8 +64,7 @@ export function useDashboardData({
   const toast = useToast();
   const [exportingType, setExportingType] = useState<'excel' | 'pdf' | null>(null);
 
-  // Opt-in server-side KPI aggregation (backend currently does not expose /dashboard/summary).
-  const dashboardSummaryEnabled = process.env.NEXT_PUBLIC_ENABLE_DASHBOARD_SUMMARY === 'true';
+  // Wave 6C: Consolidated server-side KPI & queue summary (falls back to client counts on 404).
   const {
     data: summaryData,
     isLoading: isLoadingSummary,
@@ -53,8 +72,7 @@ export function useDashboardData({
     isError: isErrorSummary,
     refetch: refetchSummary,
   } = useQuery({
-    queryKey: ['dashboard', 'summary', regionId, selectedDate],
-    enabled: dashboardSummaryEnabled,
+    queryKey: ['dashboard-summary', regionId, selectedDate],
     queryFn: async () => {
       try {
         return await apiClient.get<DashboardSummaryDTO>('/dashboard/summary', {
@@ -70,7 +88,7 @@ export function useDashboardData({
         throw err;
       }
     },
-    refetchInterval: dashboardSummaryEnabled ? 30_000 : false,
+    staleTime: 30_000,
     retry: false,
   });
 
@@ -180,19 +198,20 @@ export function useDashboardData({
   );
   const liveAttendances = allTodayAttendances.slice(0, 20);
 
-  // Prefer server-aggregated KPIs when available; fall back to client computation otherwise.
+  // Prefer Wave 6C server-aggregated KPIs when available; fall back to client computation otherwise.
   const totalActiveEmployees =
-    summaryData?.active_employees ?? activeEmployeesRes?.meta?.total ?? activeEmployeesList.length;
+    summaryData?.attendance?.active_total ??
+    activeEmployeesRes?.meta?.total ??
+    activeEmployeesList.length;
 
   const pendingRegistrationsCount =
-    summaryData?.pending_approvals ??
     pendingRegistrationsRes?.meta?.total ??
     pendingRegistrationsList.length;
 
   const totalAttendanceToday =
-    summaryData?.total_attendance_records ??
-    attendanceRes?.meta?.total ??
-    allTodayAttendances.length;
+    summaryData?.attendance
+      ? summaryData.attendance.clocked_in + summaryData.attendance.on_leave
+      : (attendanceRes?.meta?.total ?? allTodayAttendances.length);
 
   const fallbackPresentCount = useMemo(
     () =>
@@ -205,7 +224,7 @@ export function useDashboardData({
       ).length,
     [allTodayAttendances],
   );
-  const presentCount = summaryData?.present_count ?? fallbackPresentCount;
+  const presentCount = summaryData?.attendance?.clocked_in ?? fallbackPresentCount;
 
   const fallbackLateCount = useMemo(
     () =>
@@ -214,25 +233,23 @@ export function useDashboardData({
       ).length,
     [allTodayAttendances],
   );
-  const lateCount = summaryData?.late_count ?? fallbackLateCount;
+  const lateCount = summaryData?.attendance?.late ?? fallbackLateCount;
 
   const notYetCount =
-    summaryData?.not_yet_clocked_in ?? Math.max(0, totalActiveEmployees - totalAttendanceToday);
+    summaryData?.attendance?.not_yet_clocked ??
+    Math.max(0, totalActiveEmployees - totalAttendanceToday);
 
   const livePresentPct =
-    summaryData !== undefined && summaryData !== null
-      ? totalActiveEmployees > 0
-        ? `${summaryData.attendance_rate_pct.toFixed(1).replace('.', ',')}%`
-        : undefined
-      : totalActiveEmployees > 0
-        ? `${((presentCount / totalActiveEmployees) * 100).toFixed(1).replace('.', ',')}%`
-        : undefined;
+    totalActiveEmployees > 0
+      ? `${((presentCount / totalActiveEmployees) * 100).toFixed(1).replace('.', ',')}%`
+      : undefined;
 
   const outsideRadiusRows = useMemo(
     () => allTodayAttendances.filter((row) => row.is_outside_radius),
     [allTodayAttendances],
   );
-  const outsideRadiusCount = summaryData?.outside_radius_count ?? outsideRadiusRows.length;
+  const outsideRadiusCount = outsideRadiusRows.length;
+  const summaryQueues = summaryData?.queues ?? null;
 
   const fallbackExpiringEmployees = useMemo(() => {
     return activeEmployeesList
@@ -288,7 +305,7 @@ export function useDashboardData({
 
   const handleRefreshAll = () => {
     void Promise.all([
-      ...(dashboardSummaryEnabled ? [refetchSummary()] : []),
+      refetchSummary(),
       refetchActiveEmployees(),
       refetchPendingRegistrations(),
       refetchExpiring(),
@@ -358,6 +375,7 @@ export function useDashboardData({
     livePresentPct,
     outsideRadiusRows,
     outsideRadiusCount,
+    summaryQueues,
     expiringEmployees,
     expiringTotal,
     handleRefreshAll,

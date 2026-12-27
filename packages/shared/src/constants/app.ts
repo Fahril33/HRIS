@@ -1,7 +1,7 @@
 /** Application-wide business constants. Mirrored in SQL where enforced server-side. */
 export const APP_CONSTANTS = {
-  /** Max GPS accuracy (meters) accepted by submit_clock_in / submit_clock_out. */
-  MAX_GPS_ACCURACY_M: 100,
+  /** Max GPS accuracy (meters) accepted by clock-in / clock-out (Wave 6A: <= 150m). */
+  MAX_GPS_ACCURACY_M: 150,
   /** Geofence radius bounds (meters). */
   MIN_RADIUS_M: 10,
   MAX_RADIUS_M: 5000,
@@ -48,6 +48,7 @@ export const RPC_ERROR_CODES = [
   'FORBIDDEN_FIELD_UPDATE',
   'CORRECTION_NOTE_REQUIRED',
   'JOB_POSTING_NOT_OPEN',
+  'BUSINESS_TRIP_NOT_ALLOWED',
 ] as const;
 export type RpcErrorCode = (typeof RPC_ERROR_CODES)[number];
 
@@ -76,4 +77,5 @@ export const RPC_ERROR_MESSAGES: Record<RpcErrorCode, string> = {
   FORBIDDEN_FIELD_UPDATE: 'Anda tidak berhak mengubah data tersebut.',
   CORRECTION_NOTE_REQUIRED: 'Catatan koreksi wajib diisi (minimal 5 karakter).',
   JOB_POSTING_NOT_OPEN: 'Lowongan sudah ditutup atau tidak ditemukan.',
+  BUSINESS_TRIP_NOT_ALLOWED: 'Absensi Dinas Luar tidak diizinkan untuk Satker Anda.',
 };

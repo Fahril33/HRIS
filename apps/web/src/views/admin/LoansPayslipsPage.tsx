@@ -354,14 +354,16 @@ export function LoansPayslipsPage() {
         cell: ({ row }) => {
           const slip = row.original;
           return (
-            <div className="flex flex-col">
-              <span className="font-label text-label-md text-on-surface-card">
+            <div className="flex flex-col min-w-[180px] max-w-[240px]">
+              <span className="font-label text-label-md text-on-surface-card truncate" title={slip.employee_name}>
                 {slip.employee_name}
               </span>
-              <span className="font-body text-body-sm text-outline">
-                <span className="font-mono text-mono-sm">{slip.employee_code ?? '—'}</span>
-                {slip.position_name ? ` • ${slip.position_name}` : ''}
-                {` • ${slip.satker_name}`}
+              <span className="font-mono text-[12px] text-outline truncate">
+                {slip.employee_code ?? '—'}
+                {slip.position_name ? ` · ${slip.position_name}` : ''}
+              </span>
+              <span className="font-body text-[12px] text-outline truncate" title={slip.satker_name}>
+                {slip.satker_name}
               </span>
             </div>
           );
@@ -369,30 +371,30 @@ export function LoansPayslipsPage() {
       },
       {
         id: 'attendance',
-        header: 'Ringkasan Hadir',
+        header: 'Hadir',
         enableSorting: false,
         cell: ({ row }) => {
           const s = row.original;
           return (
-            <div className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
-              H:{s.total_present_days} • T:{s.total_late_count} • C:{s.total_leave_days} • S:{s.total_sick_days} • A:{s.total_absent_days}
+            <div className="font-mono text-[12px] text-on-surface-muted tabular-nums whitespace-nowrap">
+              H:{s.total_present_days} · T:{s.total_late_count} · C:{s.total_leave_days} · S:{s.total_sick_days} · A:{s.total_absent_days}
             </div>
           );
         },
       },
       {
         id: 'gross',
-        header: 'Bruto (Gaji + Tunj.)',
+        header: () => <div className="text-right">Bruto</div>,
         accessorFn: (r) => r.base_salary_idr + r.allowance_idr,
         cell: ({ row }) => (
-          <span className="font-mono text-mono-sm text-on-surface-card tabular-nums">
+          <div className="text-right font-mono text-[12px] text-on-surface-card tabular-nums whitespace-nowrap">
             {formatRupiah(row.original.base_salary_idr + row.original.allowance_idr)}
-          </span>
+          </div>
         ),
       },
       {
         id: 'deductions',
-        header: 'Total Potongan',
+        header: () => <div className="text-right">Potongan</div>,
         accessorFn: (r) =>
           r.late_deduction_idr +
           r.absent_deduction_idr +
@@ -408,20 +410,20 @@ export function LoansPayslipsPage() {
             s.bpjs_tk_employee_idr +
             s.other_deductions_idr;
           return (
-            <span className="font-mono text-mono-sm text-error tabular-nums">
+            <div className="text-right font-mono text-[12px] text-error tabular-nums whitespace-nowrap">
               {total > 0 ? `-${formatRupiah(total)}` : formatRupiah(0)}
-            </span>
+            </div>
           );
         },
       },
       {
         id: 'net',
-        header: 'Gaji Bersih',
+        header: () => <div className="text-right">Gaji Bersih</div>,
         accessorKey: 'net_salary_idr',
         cell: ({ row }) => (
-          <span className="font-mono text-mono-sm font-semibold text-on-surface-card tabular-nums">
+          <div className="text-right font-mono text-[12px] font-semibold text-on-surface-card tabular-nums whitespace-nowrap">
             {formatRupiah(row.original.net_salary_idr)}
-          </span>
+          </div>
         ),
       },
       {
@@ -429,7 +431,7 @@ export function LoansPayslipsPage() {
         header: 'Status',
         accessorKey: 'is_published',
         cell: ({ row }) => (
-          <Badge variant={row.original.is_published ? 'success' : 'warning'} dot>
+          <Badge variant={row.original.is_published ? 'success' : 'warning'} size="sm" dot className="whitespace-nowrap">
             {row.original.is_published ? 'Terbit' : 'Draft'}
           </Badge>
         ),
@@ -441,7 +443,7 @@ export function LoansPayslipsPage() {
         cell: ({ row }) => {
           const slip = row.original;
           return (
-            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
               <Button
                 variant="ghost"
                 size="sm"
@@ -461,7 +463,7 @@ export function LoansPayslipsPage() {
                     leftIcon={<Pencil className="w-3.5 h-3.5" />}
                     onClick={() => openEditDraft(slip)}
                   >
-                    Ubah Draft
+                    Edit
                   </Button>
                   <Button
                     variant="primary"

@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  Award,
   Camera,
   CheckCircle2,
   FileDown,
@@ -241,6 +239,7 @@ export function DailyReportsPage() {
       }
       setConfirmAction(null);
       void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
     },
     onError: (err) => {
       toast.error(
@@ -317,6 +316,7 @@ export function DailyReportsPage() {
       toast.success('Item kegiatan dihapus');
       setConfirmAction(null);
       void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
     },
     onError: (err) => {
       toast.error(
@@ -371,13 +371,6 @@ export function DailyReportsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/m/leaderboard"
-              className="inline-flex items-center gap-1.5 rounded border border-border bg-surface-card px-2.5 py-1.5 font-label text-label-sm text-on-surface hover:bg-surface-muted"
-            >
-              <Award className="w-3.5 h-3.5 text-accent" />
-              Peringkat
-            </Link>
             <Button
               variant="primary"
               size="sm"
@@ -476,8 +469,29 @@ export function DailyReportsPage() {
         onClose={() => !createMutation.isPending && setCreateOpen(false)}
         preventClose={createMutation.isPending}
         title="Buat Draft Laporan Harian"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={createMutation.isPending}
+              onClick={() => setCreateOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="mobile-daily-report-create-form"
+              variant="primary"
+              loading={createMutation.isPending}
+            >
+              Buat Draft
+            </Button>
+          </>
+        }
       >
         <form
+          id="mobile-daily-report-create-form"
           noValidate
           className="flex flex-col gap-3.5"
           onSubmit={(e) => {
@@ -514,19 +528,6 @@ export function DailyReportsPage() {
             value={summaryInput}
             onChange={(e) => setSummaryInput(e.target.value)}
           />
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={createMutation.isPending}
-              onClick={() => setCreateOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button type="submit" variant="primary" loading={createMutation.isPending}>
-              Buat Draft
-            </Button>
-          </div>
         </form>
       </Modal>
 

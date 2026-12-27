@@ -18,7 +18,12 @@ import {
   loadFormDraft,
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
-import { toBackendAttendanceStatus, toRfc3339InTimezone } from './attendanceAdapter';
+import {
+  formatRiskFlagDescription,
+  formatRiskFlagLabel,
+  toBackendAttendanceStatus,
+  toRfc3339InTimezone,
+} from './attendanceAdapter';
 import {
   formatEmployeeIdentityCode,
   formatEmployeeOptionLabel,
@@ -207,6 +212,7 @@ export function AttendanceCorrectionModal({
       toast.success('Koreksi absensi disimpan', 'Perubahan tercatat di audit log.');
       void queryClient.invalidateQueries({ queryKey: ['attendances'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-kpi'] });
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
       onSuccess?.();
       onClose();
     },
@@ -271,6 +277,20 @@ export function AttendanceCorrectionModal({
             <p className="font-mono text-mono-sm text-outline">
               NIK / Kode: {formatEmployeeIdentityCode(attendance.employee, '-')}
             </p>
+            {(attendance.needs_review || (attendance.risk_flags?.length ?? 0) > 0) && (
+              <div className="mt-2 pt-2 border-t border-border text-body-sm text-on-warning-bg bg-warning-bg/70 rounded px-2.5 py-1.5">
+                <span className="font-label text-label-sm block">Perlu Tinjauan HRD</span>
+                {(attendance.risk_flags?.length ?? 0) > 0 ? (
+                  <span>
+                    {(attendance.risk_flags ?? [])
+                      .map((f) => `${formatRiskFlagLabel(f)} (${formatRiskFlagDescription(f)})`)
+                      .join(' · ')}
+                  </span>
+                ) : (
+                  <span>Catatan ini ditandai otomatis oleh server untuk diverifikasi.</span>
+                )}
+              </div>
+            )}
             <input type="hidden" {...register('employee_id')} />
           </div>
         ) : (

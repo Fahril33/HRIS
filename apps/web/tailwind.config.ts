@@ -9,20 +9,20 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Brand YN Monogram & Dark Slate Backing
-        'brand-yn-blue': '#0022B8',
-        'brand-yn-blue-hover': '#001B94',
+        // Brand Monogram & Dark Slate Backing (Clean Blue — zero purple/indigo cast)
+        'brand-yn-blue': '#0B63CE',
+        'brand-yn-blue-hover': '#0952AD',
         'brand-yn-red': '#F00A14',
         primary: '#0F172A',
         'on-primary': '#FFFFFF',
         'primary-soft': '#1E293B',
 
-        // Controlled Primary Action (YN Cobalt)
-        accent: '#0022B8',
-        'accent-hover': '#001B94',
+        // Controlled Primary Action (Clean Operational Blue)
+        accent: '#0B63CE',
+        'accent-hover': '#0952AD',
         'on-accent': '#FFFFFF',
-        'accent-bg': '#EBF0FF',
-        'on-accent-bg': '#0022B8',
+        'accent-bg': '#EBF3FC',
+        'on-accent-bg': '#0952AD',
 
         // Role-Aware App Surfaces & Cards
         'surface-logo': '#FFFFFF',

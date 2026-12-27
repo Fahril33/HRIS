@@ -351,6 +351,17 @@ async function performRequest<T>(
     } catch (err) {
       timed.cleanup();
       if (err instanceof ApiClientError) {
+        const isTransientGateway =
+          isGet && (err.status === 502 || err.status === 503 || err.status === 504);
+        const stillOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (isTransientGateway && !stillOffline && attempt < maxAttempts - 1) {
+          const backoffMs = 400 * Math.pow(2, attempt);
+          await sleep(backoffMs, options.signal);
+          if (options.signal?.aborted) {
+            throw new ApiClientError('Permintaan dibatalkan.', { status: 0, code: 'ABORTED' });
+          }
+          continue;
+        }
         throw err;
       }
 

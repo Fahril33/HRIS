@@ -357,3 +357,23 @@ export async function computeVerificationSeal(payload: string): Promise<string> 
   }
   return (hash >>> 0).toString(16).padStart(8, '0').toUpperCase();
 }
+
+/**
+ * Computes full 64-char SHA-256 hex digest of a captured selfie Blob so the
+ * client can prevent accidental duplicate/replayed photo uploads in-session
+ * (mirroring backend Wave 6A SHA-256 anti-replay check).
+ */
+export async function computeBlobSha256Hex(blob: Blob): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    return null;
+  }
+  try {
+    const buffer = await blob.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+}

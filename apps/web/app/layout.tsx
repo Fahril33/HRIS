@@ -5,6 +5,17 @@ export const metadata: Metadata = {
   title: 'Yudha Nusantara HRIS',
   description: 'Sistem Kehadiran & HRIS Multi-Satker Yudha Nusantara',
   manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'HRIS YN',
+  },
+  formatDetection: {
+    telephone: false,
+    date: false,
+    address: false,
+    email: false,
+  },
   icons: {
     icon: '/assets/LOGO HRIS.png',
     apple: '/assets/LOGO HRIS.png',

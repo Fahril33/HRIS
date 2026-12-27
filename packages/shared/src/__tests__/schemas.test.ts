@@ -110,6 +110,15 @@ describe('Shared Zod Schemas across all HRIS features', () => {
         accuracy_m: 150,
         photo_path: 'u/in.webp',
       }).success,
+      true,
+    );
+    assert.equal(
+      ClockInPayloadSchema.safeParse({
+        lat: -6.2,
+        lng: 106.8,
+        accuracy_m: 151,
+        photo_path: 'u/in.webp',
+      }).success,
       false,
     );
     assert.equal(

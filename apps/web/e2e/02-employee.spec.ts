@@ -40,8 +40,8 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/es
       await expect(page.getByRole('button', { name: 'Absen Belum Tersedia' })).toBeDisabled();
     }
 
-    // Riwayat
-    await nav.getByRole('link', { name: 'Riwayat' }).click();
+    // Beranda (Dashboard & Riwayat)
+    await nav.getByRole('link', { name: 'Beranda' }).click();
     await expect(page).toHaveURL(/\/m\/riwayat/);
     await expect(page.getByTestId('mobile-riwayat-month-prev')).toBeVisible();
     await page.getByTestId('mobile-riwayat-month-prev').click();
@@ -56,9 +56,16 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/es
     await nav.getByRole('link', { name: 'ESS' }).click();
     await expect(page).toHaveURL(/\/m\/ess/);
     await expect(page.getByTestId('mobile-ess-quota-summary')).toBeVisible();
-    await page.getByTestId('mobile-ess-tab-pending_hrd').click();
-    await page.getByTestId('mobile-ess-tab-approved').click();
-    await page.getByTestId('mobile-ess-tab-all').click();
+    const essStatusSelect = page.getByTestId('mobile-ess-status-select');
+    if (await essStatusSelect.isVisible()) {
+      await essStatusSelect.selectOption('PENDING_HRD');
+      await essStatusSelect.selectOption('APPROVED');
+      await essStatusSelect.selectOption('ALL');
+    } else {
+      await page.getByTestId('mobile-ess-tab-pending_hrd').click();
+      await page.getByTestId('mobile-ess-tab-approved').click();
+      await page.getByTestId('mobile-ess-tab-all').click();
+    }
     await page.getByTestId('mobile-ess-create-btn').click();
     await page.getByLabel('Kategori Pengajuan').selectOption('SICK');
     await page.getByLabel('Alasan / Keterangan').fill('abc');

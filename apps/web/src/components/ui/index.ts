@@ -21,4 +21,12 @@ export { StatCard, type StatCardProps, type StatCardTone } from './StatCard';
 export { Textarea, type TextareaProps } from './Textarea';
 export { ToastProvider, useToast, type ToastContextValue, type ToastItem, type ToastType } from './ToastProvider';
 export { InfoTooltip, type InfoTooltipProps } from './Tooltip';
+export {
+  UserAvatar,
+  getAvatarInitials,
+  isSafeAvatarUrl,
+  type UserAvatarProps,
+  type UserAvatarSize,
+  type UserAvatarVariant,
+} from './UserAvatar';
 export { YnLogo, type YnLogoProps } from './YnLogo';

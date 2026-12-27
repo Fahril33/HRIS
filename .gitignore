@@ -19,3 +19,4 @@ apps/web/e2e/.auth/
 supabase/.temp/
 supabase/.branches/
 hris-attendance-api/
+apps/web/scripts/seed-*.mjs

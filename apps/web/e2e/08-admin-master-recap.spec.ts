@@ -264,6 +264,7 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     const satkers = [baseSatker];
     const holidays: Array<Record<string, unknown>> = [];
     const positions = [basePosition];
+    let createdSatkerConfig: Record<string, unknown> | null = null;
 
     await mockAdminApi(page, (route, path, method) => {
       if (path === '/satkers' && method === 'GET') {
@@ -271,11 +272,13 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
       }
       if (path === '/satkers' && method === 'POST') {
         const body = route.request().postDataJSON() as Record<string, unknown>;
+        createdSatkerConfig = (body.config as Record<string, unknown> | undefined) ?? null;
         const created = {
           ...baseSatker,
           id: 'bc771738-fa97-4c8d-b945-cf708d84a072',
           code: String(body.code ?? 'MKS'),
           name: String(body.name ?? 'Makassar'),
+          config: (body.config as typeof baseSatker.config) ?? baseSatker.config,
         };
         satkers.push(created);
         return ok(route, created, 201);
@@ -315,13 +318,17 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     await page.goto('/admin/wilayah');
     await expect(page.locator('main').getByText('Palu Timur').first()).toBeVisible();
 
-    // 1. Create Satker
+    // 1. Create Satker (including Wave 6A allow_business_trip toggle)
     await page.getByRole('button', { name: 'Tambah Satker' }).click();
     await page.getByPlaceholder('STK-PLW-01').fill('MKS-01');
     await page.getByPlaceholder('Kantor Pelayanan Palu').fill('Kantor Makassar');
     await page.getByPlaceholder('Jl. Moh. Yamin No. 12, Palu').fill('Jl. Sudirman No. 10, Makassar');
+    const bizTripCheckbox = page.getByTestId('admin-wilayah-allow-business-trip-checkbox');
+    await expect(bizTripCheckbox).toBeChecked();
+    await bizTripCheckbox.uncheck();
     await page.getByRole('button', { name: 'Buat Satker' }).click();
     await expect(page.locator('main').getByText('Kantor Makassar').first()).toBeVisible();
+    expect(createdSatkerConfig).toMatchObject({ allow_business_trip: false });
 
     // 2. Holidays tab -> create holiday
     await page.getByTestId('admin-wilayah-tab-holidays').click();
@@ -350,6 +357,7 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     test.setTimeout(60_000);
     let correctionPayload: Record<string, unknown> | null = null;
     let payslipsFetchedForExport = false;
+    let needsReviewQueryParamSeen = false;
 
     const attendanceRow = {
       id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
@@ -361,13 +369,15 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
       late_minutes: 0,
       fine_amount_idr: 0,
       is_outside_radius: false,
-      work_mode: 'WFO',
+      work_mode: 'BUSINESS_TRIP',
+      needs_review: true,
+      risk_flags: ['BUSINESS_TRIP', 'IMPOSSIBLE_TRAVEL'],
       employee: activeEmployee,
       shift: baseShift,
       work_location: { id: SATKER_ID, name: baseSatker.name },
     };
 
-    await mockAdminApi(page, (route, path, method) => {
+    await mockAdminApi(page, (route, path, method, url) => {
       if (path === '/satkers' && method === 'GET') {
         return ok(route, [baseSatker], 200, { page: 1, limit: 200, total: 1 });
       }
@@ -375,6 +385,9 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
         return ok(route, [activeEmployee], 200, { page: 1, limit: 200, total: 1 });
       }
       if (path === '/attendances' && method === 'GET') {
+        if (url.searchParams.get('needs_review') === 'true') {
+          needsReviewQueryParamSeen = true;
+        }
         return ok(route, [attendanceRow], 200, { page: 1, limit: 20, total: 1 });
       }
       if (path === '/attendances/corrections' && method === 'POST') {
@@ -421,9 +434,13 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
       return undefined;
     });
 
-    // 1. Submit manual attendance correction
+    // 1. Verify Wave 6A HRD review & risk_flags badges + ?needs_review=true filter, then submit manual attendance correction
     await page.goto('/admin/rekap');
     await expect(page.getByText('Budi Santoso', { exact: true })).toBeVisible();
+    await expect(page.getByText('Perlu Tinjauan', { exact: true })).toBeVisible();
+    await expect(page.getByText('Impossible Travel', { exact: true })).toBeVisible();
+    await page.getByTestId('admin-recap-review-filter').selectOption('needs_review');
+    await expect.poll(() => needsReviewQueryParamSeen).toBe(true);
     await page.getByTestId('admin-recap-correction-btn').click();
     const corrDialog = page.getByRole('dialog', { name: 'Tambah Koreksi Absensi Manual' });
     await expect(corrDialog).toBeVisible();

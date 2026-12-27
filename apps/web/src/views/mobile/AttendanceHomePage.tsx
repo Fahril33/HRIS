@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -32,6 +31,7 @@ import {
   loadFormDraft,
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
+import { getErrorMessage } from '@/features/admin-hr/formatters';
 import {
   normalizeAttendanceRecord,
   normalizeAttendanceStatus,
@@ -41,6 +41,7 @@ import {
   CAPTURE_TTL_MS,
   CLOCK_JUMP_THRESHOLD_MS,
   analyzeGpsIntegrity,
+  computeBlobSha256Hex,
   computeVerificationSeal,
   detectVirtualCamera,
   evaluateRoiPixels,
@@ -52,6 +53,8 @@ import {
   CameraStreamController,
   isDocumentActive,
 } from '@/features/mobile/cameraLifecycle';
+import { AttendanceDetailModal } from '@/features/mobile/AttendanceDetailModal';
+import { DailyAttendanceLogSection } from '@/features/mobile/DailyAttendanceLogSection';
 import { GeofenceMiniMap } from '@/features/mobile/GeofenceMiniMap';
 import {
   formatClockFull,
@@ -104,7 +107,8 @@ export function AttendanceHomePage() {
     };
   }, []);
 
-  const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'paused' | 'error'>('initializing');
+  const [cameraRequested, setCameraRequested] = useState<boolean>(false);
+  const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'paused' | 'error'>('paused');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [hasMultipleCameras, setHasMultipleCameras] = useState<boolean>(false);
@@ -149,10 +153,29 @@ export function AttendanceHomePage() {
   const [pendingAction, setPendingAction] = useState<'in' | 'out' | null>(null);
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [todayDetailOpen, setTodayDetailOpen] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   // Stable per-capture idempotency key so network-timeout retries send the exact same key.
   const submitIdempotencyKeyRef = useRef<string | null>(null);
   const submittingRef = useRef<boolean>(false);
+  const submittedSelfieHashesRef = useRef<Set<string> | null>(null);
+  if (submittedSelfieHashesRef.current === null) {
+    const initial = new Set<string>();
+    try {
+      const raw = sessionStorage.getItem('hris:submitted-selfie-hashes');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((h) => {
+            if (typeof h === 'string' && h.length > 0) initial.add(h);
+          });
+        }
+      }
+    } catch {
+      // Ignore storage access errors in restricted webviews.
+    }
+    submittedSelfieHashesRef.current = initial;
+  }
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -181,7 +204,11 @@ export function AttendanceHomePage() {
           latitude: number;
           longitude: number;
           radius_meters: number;
-          config?: { allow_wfh?: boolean; require_selfie?: boolean } | null;
+          config?: {
+            allow_wfh?: boolean;
+            allow_business_trip?: boolean;
+            require_selfie?: boolean;
+          } | null;
         } | null;
         active_shift: {
           id: string;
@@ -313,7 +340,8 @@ export function AttendanceHomePage() {
     }
   }, [selectedShiftId, todayV2]);
 
-  const shouldRunCamera = !(hasClockedIn && hasClockedOut && !loadingTodayAttendance);
+  const shouldRunCamera =
+    cameraRequested && !(hasClockedIn && hasClockedOut && !loadingTodayAttendance);
   shouldRunCameraRef.current = shouldRunCamera;
 
   const stopCameraWatchdog = useCallback(() => {
@@ -746,7 +774,34 @@ export function AttendanceHomePage() {
   const effectiveGpsError = gpsError;
   const isFlexible = todayV2 ? !todayV2.is_location_locked : Boolean(profile?.is_flexible_location);
   const allowWfh = Boolean(todayV2?.satker?.config?.allow_wfh);
-  const bypassGeofenceForMode = workMode === 'WFH' || workMode === 'BUSINESS_TRIP';
+  const allowBusinessTrip = todayV2?.satker?.config?.allow_business_trip ?? true;
+
+  useEffect(() => {
+    if (workMode === 'WFH' && !allowWfh) {
+      setWorkMode('WFO');
+    } else if (workMode === 'BUSINESS_TRIP' && !allowBusinessTrip) {
+      setWorkMode('WFO');
+    }
+  }, [workMode, allowWfh, allowBusinessTrip]);
+
+  const availableWorkModes = useMemo(
+    () =>
+      [
+        'WFO',
+        ...(allowWfh ? (['WFH'] as const) : []),
+        ...(allowBusinessTrip ? (['BUSINESS_TRIP'] as const) : []),
+      ] as const,
+    [allowWfh, allowBusinessTrip],
+  );
+
+  const activeWorkMode: 'WFO' | 'WFH' | 'BUSINESS_TRIP' =
+    nextMode === 'out' &&
+    (todayAttendance?.work_mode === 'WFH' ||
+      todayAttendance?.work_mode === 'BUSINESS_TRIP' ||
+      todayAttendance?.work_mode === 'WFO')
+      ? todayAttendance.work_mode
+      : workMode;
+  const bypassGeofenceForMode = activeWorkMode === 'WFH' || activeWorkMode === 'BUSINESS_TRIP';
 
   const distanceMeters = useMemo(() => {
     if (!effectiveGps || !workLocation) return null;
@@ -925,6 +980,25 @@ export function AttendanceHomePage() {
       );
       return;
     }
+    if (notesRequired && notes.trim().length < 5) {
+      toast.warning(
+        'Catatan wajib diisi',
+        'Isi catatan lokasi atau penugasan minimal 5 karakter sebelum mengirim absensi.',
+      );
+      return;
+    }
+
+    const selfieSha256 = captured.blob ? await computeBlobSha256Hex(captured.blob) : null;
+    if (selfieSha256 && submittedSelfieHashesRef.current?.has(selfieSha256)) {
+      toast.error(
+        'Foto selfie sudah pernah digunakan',
+        'Ambil foto selfie baru secara langsung untuk mencegah pengiriman ulang (anti-replay).',
+      );
+      submitIdempotencyKeyRef.current = null;
+      setCaptured(null);
+      setPendingAction(null);
+      return;
+    }
 
     const validation = ClockPayloadSchema.safeParse({
       lat: effectiveGps.lat,
@@ -989,19 +1063,34 @@ export function AttendanceHomePage() {
         `Tercatat pukul ${formatTimeShort(ts, timeZone)} ${tzAbbr} • Status: ${statusLabel}`,
       );
 
+      if (selfieSha256 && submittedSelfieHashesRef.current) {
+        submittedSelfieHashesRef.current.add(selfieSha256);
+        try {
+          const recent = Array.from(submittedSelfieHashesRef.current).slice(-20);
+          sessionStorage.setItem('hris:submitted-selfie-hashes', JSON.stringify(recent));
+        } catch {
+          // Ignore storage quota errors.
+        }
+      }
       clearFormDraft('modal:attendance-notes');
       submitIdempotencyKeyRef.current = null;
       setCaptured(null);
       setPendingAction(null);
       setNotes('');
       void queryClient.invalidateQueries({ queryKey: ['attendances'] });
+      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
     } catch (err) {
-      const msg =
-        err instanceof ApiClientError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Gagal mengirim data absensi.';
+      const msg = getErrorMessage(err, 'Gagal mengirim data absensi.');
+      if (
+        err instanceof ApiClientError &&
+        err.details &&
+        typeof err.details === 'object' &&
+        'selfie' in (err.details as Record<string, unknown>)
+      ) {
+        submitIdempotencyKeyRef.current = null;
+        setCaptured(null);
+        setPendingAction(null);
+      }
       toast.error('Absensi gagal', msg);
     } finally {
       submittingRef.current = false;
@@ -1065,9 +1154,14 @@ export function AttendanceHomePage() {
                     : ''}
                 </span>
               </div>
-              <Link to="/m/riwayat" className="font-label text-label-sm text-accent shrink-0 hover:underline">
+              <button
+                type="button"
+                data-testid="mobile-absen-today-detail-btn"
+                onClick={() => setTodayDetailOpen(true)}
+                className="font-label text-label-sm text-accent shrink-0 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded px-1"
+              >
                 Detail
-              </Link>
+              </button>
             </div>
           )}
         </CardContent>
@@ -1194,6 +1288,7 @@ export function AttendanceHomePage() {
               userLat={effectiveGps?.lat ?? null}
               userLng={effectiveGps?.lng ?? null}
               isWithinRadius={isWithinRadius}
+              heightClassName="h-56 sm:h-64 md:h-72 lg:h-80"
             />
           )}
         </CardContent>
@@ -1215,11 +1310,18 @@ export function AttendanceHomePage() {
                 {formatTimeShort(todayAttendance?.clock_out_at, timeZone)} {tzAbbr}
               </p>
             </div>
-            <Link to="/m/riwayat" className="w-full">
-              <Button variant="secondary" fullWidth>
-                Lihat Riwayat Kehadiran
-              </Button>
-            </Link>
+            <Button
+              variant="secondary"
+              fullWidth
+              data-testid="mobile-absen-scroll-history-btn"
+              onClick={() => {
+                document
+                  .getElementById('riwayat-kehadiran-harian')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            >
+              Lihat Riwayat Kehadiran
+            </Button>
           </CardContent>
         </Card>
       ) : (
@@ -1400,15 +1502,29 @@ export function AttendanceHomePage() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-on-primary p-5 text-center bg-primary/95">
                     <Camera className="w-8 h-8 text-on-primary/80" aria-hidden="true" />
                     <p className="font-body text-body-sm text-on-primary/90 max-w-xs">
-                      Kamera dimatikan sementara karena halaman tidak sedang fokus.
+                      {cameraRequested
+                        ? 'Kamera dimatikan sementara karena halaman tidak sedang fokus.'
+                        : 'Kamera belum aktif. Tekan tombol di bawah saat Anda siap mengambil selfie absensi.'}
                     </p>
                     <Button
-                      variant="secondary"
+                      variant="primary"
                       size="sm"
-                      leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-                      onClick={() => void startCamera()}
+                      leftIcon={
+                        cameraRequested ? (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5" />
+                        )
+                      }
+                      onClick={() => {
+                        if (!cameraRequested) {
+                          setCameraRequested(true);
+                        } else {
+                          void startCamera();
+                        }
+                      }}
                     >
-                      Aktifkan Kamera
+                      {cameraRequested ? 'Aktifkan Kamera' : 'Buka Kamera'}
                     </Button>
                   </div>
                 )}
@@ -1443,27 +1559,39 @@ export function AttendanceHomePage() {
               <CardContent className="p-3.5 flex flex-col gap-3">
                 <div className="flex flex-col gap-2">
                   <span className="font-label text-label-md text-on-surface">Mode Kerja</span>
-                  <div className={`grid gap-2 ${allowWfh ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                    {(['WFO', ...(allowWfh ? (['WFH'] as const) : []), 'BUSINESS_TRIP'] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        data-testid={`mobile-absen-workmode-${mode.toLowerCase()}`}
-                        onClick={() => setWorkMode(mode)}
-                        className={`px-2.5 py-2 rounded border text-label-sm font-label transition-colors ${
-                          workMode === mode
-                            ? 'bg-primary text-on-primary border-primary'
-                            : 'bg-surface-card text-on-surface border-border hover:bg-surface-muted'
-                        }`}
-                      >
-                        {mode === 'WFO' ? 'WFO' : mode === 'WFH' ? 'WFH' : 'Dinas Luar'}
-                      </button>
-                    ))}
-                  </div>
+                  {availableWorkModes.length > 1 ? (
+                    <div
+                      className={`grid gap-2 ${
+                        availableWorkModes.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      {availableWorkModes.map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          data-testid={`mobile-absen-workmode-${mode.toLowerCase()}`}
+                          onClick={() => setWorkMode(mode)}
+                          className={`px-2.5 py-2 rounded border text-label-sm font-label transition-colors ${
+                            workMode === mode
+                              ? 'bg-primary text-on-primary border-primary'
+                              : 'bg-surface-card text-on-surface border-border hover:bg-surface-muted'
+                          }`}
+                        >
+                          {mode === 'WFO' ? 'WFO' : mode === 'WFH' ? 'WFH' : 'Dinas Luar'}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded border border-border bg-surface-muted text-label-sm font-label text-on-surface">
+                      WFO (Kantor / Site) — WFH &amp; Dinas Luar tidak diaktifkan untuk Satker ini
+                    </div>
+                  )}
                   <p className="font-body text-body-sm text-outline">
                     {workMode === 'WFO'
                       ? 'WFO mewajibkan posisi berada di dalam radius geofence site.'
-                      : 'Mode WFH / Dinas Luar mengizinkan absen di luar radius geofence. Mode & shift tidak dapat diubah sendiri setelah absen masuk.'}
+                      : workMode === 'BUSINESS_TRIP'
+                        ? 'Mode Dinas Luar mengizinkan absen di luar radius geofence (wajib catatan min. 5 karakter & otomatis ditandai untuk tinjauan HRD).'
+                        : 'Mode WFH mengizinkan absen di luar radius geofence (wajib catatan min. 5 karakter saat absen masuk).'}
                   </p>
                 </div>
 
@@ -1571,6 +1699,17 @@ export function AttendanceHomePage() {
           </div>
         </>
       )}
+
+      {/* Riwayat Kehadiran Harian di bagian bawah halaman Absen */}
+      <DailyAttendanceLogSection timeZone={timeZone} tzAbbr={tzAbbr} />
+
+      {/* Detail modal for today's attendance summary button */}
+      <AttendanceDetailModal
+        record={todayDetailOpen ? todayAttendance : null}
+        timeZone={timeZone}
+        tzAbbr={tzAbbr}
+        onClose={() => setTodayDetailOpen(false)}
+      />
 
       {/* Confirmation Preview Modal (Step 2 of <= 3-tap flow) */}
       <Modal

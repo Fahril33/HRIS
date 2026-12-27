@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   Calendar,
   Camera,
+  CameraOff,
+  CheckCircle2,
   Edit3,
   FileSpreadsheet,
   FileText,
@@ -19,11 +22,14 @@ import {
   type AttendanceStatus,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, DataTable, Input, QueryErrorState, RefreshButton, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, DataTable, Input, QueryErrorState, RefreshButton, Select, UserAvatar, useToast } from '@/components/ui';
 import { ApiClientError } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { AttendanceCorrectionModal } from '@/features/admin-ops/AttendanceCorrectionModal';
 import {
+  formatAttendanceReviewSummary,
+  formatRiskFlagDescription,
+  formatRiskFlagLabel,
   toBackendAttendanceStatus,
   type NormalizedAttendance,
 } from '@/features/admin-ops/attendanceAdapter';
@@ -68,6 +74,7 @@ const MONTH_NAMES = [
 
 export function AttendanceRecapPage() {
   const toast = useToast();
+  const [searchParams] = useSearchParams();
   const { regionId, regions, activeRegion, activeTimezone } = useRegionFilter();
 
   const localToday = useMemo(() => getLocalTodayIso(activeTimezone), [activeTimezone]);
@@ -77,6 +84,9 @@ export function AttendanceRecapPage() {
   // Shared filters
   const [siteFilter, setSiteFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<AttendanceStatus | ''>('');
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'needs_review'>(() =>
+    searchParams.get('needs_review') === 'true' ? 'needs_review' : 'all',
+  );
 
   // Daily log filters + pagination
   const initialRange = getMonthRange(localMonthYear.year, localMonthYear.month);
@@ -147,6 +157,7 @@ export function AttendanceRecapPage() {
     regionsMap,
     siteFilter,
     statusFilter,
+    needsReviewOnly: reviewFilter === 'needs_review',
     search: debouncedSearch,
     dateFrom,
     dateTo,
@@ -162,62 +173,72 @@ export function AttendanceRecapPage() {
         accessorFn: (row) => row.employee?.full_name ?? '',
         cell: ({ row }) => {
           const item = row.original;
+          const posLabel = item.employee?.position ? formatPositionLabel(item.employee.position) : '';
           return (
-            <div className="flex flex-col min-w-[160px]">
-              <span className="font-label text-label-md text-on-surface-card">
+            <div className="flex flex-col min-w-[170px] max-w-[230px]">
+              <span className="font-label text-label-md text-on-surface-card truncate">
                 {item.employee?.full_name ?? 'Karyawan'}
               </span>
-              <span className="font-mono text-mono-sm text-outline tabular-nums">
+              <span className="font-mono text-[12px] text-outline tabular-nums truncate">
                 {formatEmployeeIdentityCode(item.employee, '-')}
-                {item.employee?.position ? ` · ${formatPositionLabel(item.employee.position)}` : ''}
               </span>
-            </div>
-          );
-        },
-      },
-      {
-        id: 'date',
-        header: 'Tanggal',
-        accessorFn: (row) => row.attendance_date,
-        cell: ({ row }) => (
-          <span className="font-mono text-mono-sm text-on-surface whitespace-nowrap tabular-nums">
-            {formatDateShort(row.original.attendance_date)}
-          </span>
-        ),
-      },
-      {
-        id: 'site',
-        header: 'Site & Wilayah',
-        accessorFn: (row) => row.work_location?.name ?? '',
-        cell: ({ row }) => {
-          const item = row.original;
-          const reg = regionsMap.get(item.region_id);
-          return (
-            <div className="flex flex-col">
-              <span className="font-body text-body-sm text-on-surface-card">
-                {item.work_location?.name ?? 'Fleksibel'}
-              </span>
-              <span className="font-body text-body-sm text-outline">
-                {reg?.name ?? '-'}
-              </span>
+              {posLabel && (
+                <span className="font-body text-[12px] text-outline truncate">
+                  {posLabel}
+                </span>
+              )}
             </div>
           );
         },
       },
       {
         id: 'time',
-        header: 'Masuk — Pulang',
-        accessorFn: (row) => row.clock_in_at ?? '',
+        header: 'Tanggal & Jam',
+        accessorFn: (row) => row.attendance_date,
         cell: ({ row }) => {
           const item = row.original;
           const tz = regionsMap.get(item.region_id)?.timezone ?? DEFAULT_TIMEZONE;
           return (
-            <div className="flex flex-col whitespace-nowrap">
-              <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-                {formatTimeOnly(item.clock_in_at, tz)} — {formatTimeOnly(item.clock_out_at, tz)}
+            <div className="flex flex-col whitespace-nowrap min-w-[130px]">
+              <span className="font-label text-label-md text-on-surface-card tabular-nums">
+                {formatDateShort(item.attendance_date)}
+              </span>
+              <span className="font-mono text-[12px] text-on-surface tabular-nums">
+                {formatTimeOnly(item.clock_in_at, tz)} – {formatTimeOnly(item.clock_out_at, tz)}
               </span>
               {item.shift && (
-                <span className="font-body text-body-sm text-outline">{item.shift.name}</span>
+                <span className="font-body text-[12px] text-outline truncate max-w-[160px]">
+                  {item.shift.name}
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'site',
+        header: 'Lokasi',
+        accessorFn: (row) => row.work_location?.name ?? '',
+        cell: ({ row }) => {
+          const item = row.original;
+          const reg = regionsMap.get(item.region_id);
+          const siteName = item.work_location?.name || reg?.name || 'Fleksibel';
+          const showRegion = Boolean(reg?.name && reg.name !== siteName);
+          const modeLabel =
+            item.work_mode === 'BUSINESS_TRIP'
+              ? 'Dinas Luar'
+              : item.work_mode && item.work_mode !== 'WFO'
+                ? item.work_mode
+                : null;
+          return (
+            <div className="flex flex-col min-w-[130px] max-w-[200px]">
+              <span className="font-body text-body-sm text-on-surface-card truncate" title={siteName}>
+                {siteName}
+              </span>
+              {(showRegion || modeLabel) && (
+                <span className="font-body text-[12px] text-outline truncate">
+                  {[modeLabel, showRegion ? reg?.name : null].filter(Boolean).join(' · ')}
+                </span>
               )}
             </div>
           );
@@ -229,61 +250,117 @@ export function AttendanceRecapPage() {
         accessorFn: (row) => row.status,
         cell: ({ row }) => {
           const item = row.original;
+          const extraRiskFlags = (item.risk_flags ?? []).filter(
+            (flag) => flag.trim().toUpperCase() !== 'BUSINESS_TRIP' || item.work_mode !== 'BUSINESS_TRIP',
+          );
+          const reviewTitle =
+            (item.risk_flags ?? []).length > 0
+              ? (item.risk_flags ?? []).map(formatRiskFlagDescription).join(' ')
+              : 'Absensi ditandai perlu tinjauan HRD.';
+          const hasSubBadges =
+            item.needs_review ||
+            (!item.needs_review && Boolean(item.reviewed_at)) ||
+            extraRiskFlags.length > 0 ||
+            (item.fine_amount_idr ?? 0) > 0 ||
+            item.is_outside_radius ||
+            Boolean(item.corrected_at);
           return (
-            <div className="flex flex-wrap items-center gap-1">
-              <Badge variant={ATTENDANCE_STATUS_BADGE_VARIANT[item.status]} dot>
-                {formatAttendanceStatusLabel(item.status, item.late_minutes)}
-              </Badge>
-              {item.work_mode && item.work_mode !== 'WFO' && (
-                <Badge variant="muted">
-                  {item.work_mode === 'BUSINESS_TRIP' ? 'Dinas Luar' : item.work_mode}
+            <div className="flex flex-col gap-1 min-w-[150px] max-w-[260px]">
+              <div className="flex items-center gap-1.5">
+                <Badge variant={ATTENDANCE_STATUS_BADGE_VARIANT[item.status]} size="sm" dot>
+                  {formatAttendanceStatusLabel(item.status, item.late_minutes)}
                 </Badge>
+              </div>
+              {hasSubBadges && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {item.needs_review && (
+                    <Badge
+                      variant="warning"
+                      size="sm"
+                      icon={<ShieldAlert className="w-3 h-3" />}
+                      title={reviewTitle}
+                    >
+                      Perlu Tinjauan
+                    </Badge>
+                  )}
+                  {!item.needs_review && item.reviewed_at && (
+                    <Badge
+                      variant="success"
+                      size="sm"
+                      icon={<CheckCircle2 className="w-3 h-3" />}
+                      title={item.review_note ?? 'Sudah ditinjau HRD'}
+                    >
+                      Ditinjau
+                    </Badge>
+                  )}
+                  {extraRiskFlags.map((flag) => (
+                    <Badge
+                      key={flag}
+                      size="sm"
+                      variant={flag.trim().toUpperCase() === 'IMPOSSIBLE_TRAVEL' ? 'error' : 'warning'}
+                      icon={<ShieldAlert className="w-3 h-3" />}
+                      title={formatRiskFlagDescription(flag)}
+                    >
+                      {formatRiskFlagLabel(flag)}
+                    </Badge>
+                  ))}
+                  {(item.fine_amount_idr ?? 0) > 0 && (
+                    <Badge variant="warning" size="sm">
+                      Denda {formatCurrencyIdr(item.fine_amount_idr)}
+                    </Badge>
+                  )}
+                  {item.is_outside_radius && (
+                    <Badge variant="error" size="sm" icon={<ShieldAlert className="w-3 h-3" />}>
+                      Luar Radius
+                    </Badge>
+                  )}
+                  {item.corrected_at && (
+                    <Badge variant="accent" size="sm">
+                      Dikoreksi
+                    </Badge>
+                  )}
+                </div>
               )}
-              {(item.fine_amount_idr ?? 0) > 0 && (
-                <Badge variant="warning">
-                  Denda {formatCurrencyIdr(item.fine_amount_idr)}
-                </Badge>
+              {item.notes && (
+                <span
+                  className="font-body text-[12px] text-outline truncate"
+                  title={item.notes}
+                >
+                  Catatan: {item.notes}
+                </span>
               )}
-              {item.is_outside_radius && (
-                <Badge variant="error" icon={<ShieldAlert className="w-3 h-3" />}>
-                  Luar Radius
-                </Badge>
-              )}
-              {item.corrected_at && <Badge variant="accent">Dikoreksi</Badge>}
             </div>
           );
         },
       },
       {
-        id: 'notes',
-        header: 'Catatan',
-        accessorFn: (row) => row.notes ?? '',
-        cell: ({ row }) => (
-          <span className="font-body text-body-sm text-on-surface-muted line-clamp-2 max-w-[200px]">
-            {row.original.notes || '—'}
-          </span>
-        ),
-      },
-      {
         id: 'actions',
-        header: 'Aksi',
+        header: () => <div className="text-right">Aksi</div>,
         enableSorting: false,
         cell: ({ row }) => {
           const item = row.original;
           const hasPhoto = Boolean(item.clock_in_photo_path || item.clock_out_photo_path);
           return (
-            <div className="flex items-center justify-end gap-1">
-              {hasPhoto && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title="Inspeksi foto selfie"
-                  leftIcon={<Camera className="w-3.5 h-3.5 text-accent" />}
-                  onClick={() => setInspectTarget(item)}
-                >
-                  Selfie
-                </Button>
-              )}
+            <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!hasPhoto}
+                title={hasPhoto ? 'Inspeksi foto selfie & lokasi' : 'Tidak ada foto selfie'}
+                aria-label={
+                  hasPhoto
+                    ? `Inspeksi selfie ${item.employee?.full_name ?? ''}`
+                    : `Tidak ada foto selfie ${item.employee?.full_name ?? ''}`
+                }
+                className={hasPhoto ? 'px-2 hover:bg-accent-bg' : 'px-2 opacity-60'}
+                onClick={() => setInspectTarget(item)}
+              >
+                {hasPhoto ? (
+                  <Camera className="w-4 h-4 text-accent" aria-hidden="true" />
+                ) : (
+                  <CameraOff className="w-4 h-4 text-outline" aria-hidden="true" />
+                )}
+              </Button>
               <Button
                 variant="secondary"
                 size="sm"
@@ -324,6 +401,7 @@ export function AttendanceRecapPage() {
           {
             satker_id: siteFilter || regionId || undefined,
             status: toBackendAttendanceStatus(statusFilter),
+            needs_review: reviewFilter === 'needs_review' ? 'true' : undefined,
             search: debouncedSearch || undefined,
             start_date: dateFrom || undefined,
             end_date: dateTo || undefined,
@@ -472,15 +550,19 @@ export function AttendanceRecapPage() {
         />
       )}
 
-      {viewMode === 'monthly' && statusFilter && (
+      {viewMode === 'monthly' && (statusFilter || reviewFilter === 'needs_review') && (
         <p className="text-sm text-outline">
-          Filter status memilih karyawan yang memiliki status tersebut. Ringkasan dan persentase tetap dihitung dari seluruh catatan bulan ini.
+          Filter status/tinjauan memilih karyawan yang memiliki catatan sesuai kriteria tersebut. Ringkasan dan persentase tetap dihitung dari seluruh catatan bulan ini.
         </p>
       )}
 
       {/* Filter Bar */}
       <Card className="p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            viewMode === 'daily' ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-5'
+          } gap-3 items-end`}
+        >
           {viewMode === 'daily' ? (
             <>
               <Input
@@ -557,6 +639,20 @@ export function AttendanceRecapPage() {
                 value: st,
                 label: ATTENDANCE_STATUS_LABELS[st],
               })),
+            ]}
+          />
+
+          <Select
+            label="Filter Tinjauan"
+            data-testid="admin-recap-review-filter"
+            value={reviewFilter}
+            onChange={(e) => {
+              setReviewFilter(e.target.value as 'all' | 'needs_review');
+              setPage(1);
+            }}
+            options={[
+              { value: 'all', label: 'Semua Catatan' },
+              { value: 'needs_review', label: 'Perlu Tinjauan HRD' },
             ]}
           />
 
@@ -656,16 +752,16 @@ export function AttendanceRecapPage() {
               <table className="w-full text-left border-collapse">
                 <thead className="bg-surface-muted border-b border-border">
                   <tr>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted sticky left-0 bg-surface-muted z-10 min-w-[190px]">
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted sticky left-0 bg-surface-muted z-20 min-w-[230px] max-w-[260px] border-r border-border">
                       Karyawan
                     </th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted">Site</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Hadir</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Telat</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Izin/Cuti</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Alpha</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Denda</th>
-                    <th className="px-3 py-3 font-label text-label-md text-on-surface-muted text-right">Kehadiran</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted whitespace-nowrap">Site</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Hadir</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Telat</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Izin/Cuti</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Alpha</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Denda</th>
+                    <th className="px-3 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Kehadiran</th>
                     {showDayGrid &&
                       dayNumbers.map((d) => (
                         <th
@@ -686,39 +782,60 @@ export function AttendanceRecapPage() {
                           ? 'warning'
                           : 'error';
 
+                    const posLabel = item.employee.position
+                      ? formatPositionLabel(item.employee.position)
+                      : '';
                     return (
-                      <tr key={item.employee.id} className="hover:bg-surface">
-                        <td className="px-3 py-3 sticky left-0 bg-surface-card z-10 border-r border-border">
-                          <div className="flex flex-col">
-                            <span className="font-label text-label-md text-on-surface-card truncate max-w-[180px]">
-                              {item.employee.full_name}
-                            </span>
-                            <span className="font-mono text-mono-sm text-outline tabular-nums">
-                              {formatEmployeeIdentityCode(item.employee, '-')}
-                              {item.employee.position ? ` · ${formatPositionLabel(item.employee.position)}` : ''}
-                            </span>
+                      <tr key={item.employee.id} className="group hover:bg-surface transition-colors">
+                        <td className="px-3 py-2.5 sticky left-0 bg-surface-card group-hover:bg-surface z-10 border-r border-border min-w-[230px] max-w-[260px] transition-colors">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <UserAvatar
+                              src={item.employee.avatar_url}
+                              name={item.employee.full_name}
+                              size="sm"
+                              variant="muted"
+                            />
+                            <div className="flex flex-col min-w-0">
+                              <span
+                                className="font-label text-label-md text-on-surface-card truncate"
+                                title={item.employee.full_name}
+                              >
+                                {item.employee.full_name}
+                              </span>
+                              <span className="font-mono text-[12px] text-outline tabular-nums truncate">
+                                {formatEmployeeIdentityCode(item.employee, '-')}
+                              </span>
+                              {posLabel && (
+                                <span
+                                  className="font-body text-[12px] text-outline truncate"
+                                  title={posLabel}
+                                >
+                                  {posLabel}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3 font-body text-body-sm text-on-surface-muted whitespace-nowrap">
+                        <td className="px-3 py-2.5 font-body text-body-sm text-on-surface-muted whitespace-nowrap">
                           {item.employee.satker?.name ?? item.employee.work_location?.name ?? 'Fleksibel'}
                         </td>
-                        <td className="px-3 py-3 font-body text-body-md text-on-success-bg text-right tabular-nums">
+                        <td className="px-3 py-2.5 font-body text-body-md text-on-success-bg text-right tabular-nums">
                           {item.present}
                         </td>
-                        <td className="px-3 py-3 font-body text-body-md text-on-warning-bg text-right tabular-nums">
+                        <td className="px-3 py-2.5 font-body text-body-md text-on-warning-bg text-right tabular-nums">
                           {item.late}
                         </td>
-                        <td className="px-3 py-3 font-body text-body-md text-on-surface-card text-right tabular-nums">
+                        <td className="px-3 py-2.5 font-body text-body-md text-on-surface-card text-right tabular-nums">
                           {item.leaveOrPermit}
                         </td>
-                        <td className="px-3 py-3 font-body text-body-md text-on-error-bg text-right tabular-nums">
+                        <td className="px-3 py-2.5 font-body text-body-md text-on-error-bg text-right tabular-nums">
                           {item.alpha}
                         </td>
-                        <td className="px-3 py-3 font-mono text-mono-sm text-on-surface-muted text-right whitespace-nowrap tabular-nums">
+                        <td className="px-3 py-2.5 font-mono text-mono-sm text-on-surface-muted text-right whitespace-nowrap tabular-nums">
                           {item.totalFineIdr > 0 ? formatCurrencyIdr(item.totalFineIdr) : '—'}
                         </td>
-                        <td className="px-3 py-3 text-right">
-                          <Badge variant={rateVariant}>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <Badge variant={rateVariant} size="sm">
                             {item.attendanceRatePct.toFixed(1).replace('.', ',')}%
                           </Badge>
                         </td>
@@ -743,7 +860,11 @@ export function AttendanceRecapPage() {
                                   type="button"
                                   title={
                                     att
-                                      ? `${item.employee.full_name} (${dateStr}): ${ATTENDANCE_STATUS_LABELS[att.status]}`
+                                      ? `${item.employee.full_name} (${dateStr}): ${ATTENDANCE_STATUS_LABELS[att.status]}${
+                                          att.needs_review
+                                            ? ` — ${formatAttendanceReviewSummary(att.needs_review, att.risk_flags)}`
+                                            : ''
+                                        }`
                                       : `Koreksi ${item.employee.full_name} (${dateStr})`
                                   }
                                   onClick={() => {
@@ -752,7 +873,9 @@ export function AttendanceRecapPage() {
                                     setCorrectionPresetEmpId(item.employee.id);
                                     setCorrectionOpen(true);
                                   }}
-                                  className={`w-7 h-7 rounded-sm font-mono text-mono-sm inline-flex items-center justify-center transition-colors ${cellColor}`}
+                                  className={`w-7 h-7 rounded-sm font-mono text-mono-sm inline-flex items-center justify-center transition-colors ${cellColor} ${
+                                    att?.needs_review ? 'ring-1 ring-warning' : ''
+                                  }`}
                                 >
                                   {code}
                                 </button>

@@ -1,7 +1,7 @@
 import { Suspense, useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Banknote, CalendarCheck, Camera, ClipboardList, FileText, LayoutDashboard, User } from 'lucide-react';
+import { Banknote, Camera, ClipboardList, FileText, Home, LayoutDashboard, User } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { ModuleLoader, RouteErrorBoundary } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -23,7 +23,7 @@ interface MobileNavItem {
 
 const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { to: '/m/absen', label: 'Absen', icon: Camera },
-  { to: '/m/riwayat', label: 'Riwayat', icon: CalendarCheck },
+  { to: '/m/riwayat', label: 'Beranda', icon: Home },
   { to: '/m/laporan', label: 'Laporan', icon: ClipboardList },
   { to: '/m/ess', label: 'ESS', icon: FileText },
   { to: '/m/slip', label: 'Slip', icon: Banknote },
@@ -46,8 +46,8 @@ export function EmployeeMobileShell() {
   };
 
   return (
-    <div className="min-h-screen min-h-[100dvh] flex flex-col mx-auto bg-surface-user overflow-x-clip max-w-md md:max-w-5xl md:px-4">
-      <div className="sticky top-0 z-30 shrink-0">
+    <div className="min-h-screen min-h-[100dvh] flex flex-col mx-auto bg-surface-user overflow-x-clip max-w-md md:max-w-5xl md:px-4 safe-x">
+      <div className="sticky top-0 z-30 shrink-0 safe-top bg-surface-card md:bg-transparent">
         {isAdmin && (
           <div className="bg-primary text-on-primary px-4 py-2 flex items-center justify-between gap-2 text-label-sm font-label md:rounded-t-md">
             <span className="text-on-primary/80 truncate">Pratinjau Mode Absen Karyawan</span>
@@ -85,9 +85,9 @@ export function EmployeeMobileShell() {
                 onTouchStart={() => handleNavIntent(to)}
                 className={({ isActive }) =>
                   cn(
-                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-md transition-colors',
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-md select-none',
                     isActive
-                      ? 'bg-[#0022B8] text-white'
+                      ? 'bg-accent text-on-accent'
                       : 'text-on-surface-muted hover:bg-surface-muted hover:text-on-surface',
                   )
                 }
@@ -137,8 +137,10 @@ export function EmployeeMobileShell() {
                 onTouchStart={() => handleNavIntent(to)}
                 className={({ isActive }) =>
                   cn(
-                    'flex flex-col items-center justify-center gap-1 py-1 px-0.5 min-w-0 rounded transition-colors duration-state-change ease-state-change',
-                    isActive ? 'text-accent' : 'text-outline hover:text-on-surface',
+                    'relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-w-0 rounded-md select-none',
+                    isActive
+                      ? 'bg-accent-bg text-accent'
+                      : 'text-outline active:bg-surface-muted',
                   )
                 }
               >

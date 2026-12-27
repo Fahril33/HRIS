@@ -189,6 +189,8 @@ describe('Document Exporters (Excel & PDF Audit)', () => {
         late_minutes: 20,
         early_leave_minutes: 0,
         is_outside_radius: false,
+        needs_review: true,
+        risk_flags: ['BUSINESS_TRIP', 'IMPOSSIBLE_TRAVEL'],
         notes: '=2+2 macet',
         employee: {
           id: 'emp-1',
@@ -206,7 +208,12 @@ describe('Document Exporters (Excel & PDF Audit)', () => {
       const dailyWb = await loadWorkbookFromBlob(captured.docs[0]!.blob);
       const dailySheet = dailyWb.getWorksheet('Log Absensi')!;
       expect(dailySheet.getRow(5).getCell(3).value).toBe('Driver Lapangan');
-      expect(dailySheet.getRow(5).getCell(14).value).toBe(`'=2+2 macet`);
+      expect(dailySheet.getRow(5).getCell(12).value).toBe('WFO');
+      expect(dailySheet.getRow(5).getCell(13).value).toBe('Dalam Radius');
+      expect(dailySheet.getRow(5).getCell(15).value).toBe(`'=2+2 macet`);
+      expect(dailySheet.getRow(5).getCell(16).value).toBe(
+        'Perlu Tinjauan (Dinas Luar, Impossible Travel)',
+      );
 
       const matrixRow: MonthlyMatrixRow = {
         employee: attRow.employee as unknown as MonthlyMatrixRow['employee'],

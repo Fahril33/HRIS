@@ -59,7 +59,7 @@ async function pruneCache(cache, maxEntries) {
 
 function buildEmergencyOfflineResponse() {
   return new Response(
-    '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Offline — Yudha Nusantara HRIS</title></head><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100dvh;margin:0;background:#F4F7FB;color:#162032;padding:20px;text-align:center"><div><h1>Perangkat Sedang Offline</h1><p>Hubungkan ke internet lalu muat ulang halaman.</p><button onclick="location.reload()" style="padding:10px 18px;border:0;border-radius:8px;background:#0022B8;color:#fff;font-weight:600;cursor:pointer">Muat Ulang</button></div></body></html>',
+    '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Offline — Yudha Nusantara HRIS</title></head><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100dvh;margin:0;background:#F4F7FB;color:#162032;padding:20px;text-align:center"><div><h1>Perangkat Sedang Offline</h1><p>Hubungkan ke internet lalu muat ulang halaman.</p><button onclick="location.reload()" style="padding:10px 18px;border:0;border-radius:8px;background:#0B63CE;color:#fff;font-weight:600;cursor:pointer">Muat Ulang</button></div></body></html>',
     {
       status: 503,
       headers: {

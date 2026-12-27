@@ -26,6 +26,7 @@ export const UserProfileSchema = z
     email: z.string().nullable(),
     auth_email: z.string(),
     phone: z.string().nullable(),
+    avatar_url: z.string().nullable().optional(),
     role: z.enum(USER_ROLES),
     region_id: UuidSchema.nullable(),
     work_location_id: UuidSchema.nullable(),

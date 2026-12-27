@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useOverlayBackGuard } from '@/core/navigation/useOverlayBackGuard';
 import { cn } from '@/lib/cn';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
@@ -57,6 +58,12 @@ export function Modal({
   closeOnEscapeRef.current = effectiveCloseOnEscape;
   const mouseDownOnBackdropRef = useRef(false);
   const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useOverlayBackGuard({
+    open,
+    onClose: () => onCloseRef.current(),
+    canClose: effectiveCanClose,
+  });
 
   useEffect(() => {
     if (!open) return;

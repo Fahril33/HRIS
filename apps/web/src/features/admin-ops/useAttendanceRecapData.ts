@@ -43,6 +43,7 @@ interface UseAttendanceRecapParams {
   regionsMap: Map<string, Region>;
   siteFilter: string;
   statusFilter: AttendanceStatus | '';
+  needsReviewOnly?: boolean;
   search?: string;
   dateFrom: string;
   dateTo: string;
@@ -56,6 +57,7 @@ export function useAttendanceRecapData({
   regionsMap,
   siteFilter,
   statusFilter,
+  needsReviewOnly = false,
   search = '',
   dateFrom,
   dateTo,
@@ -122,6 +124,7 @@ export function useAttendanceRecapData({
       regionId,
       siteFilter,
       statusFilter,
+      needsReviewOnly,
       search,
       dateFrom,
       dateTo,
@@ -132,6 +135,7 @@ export function useAttendanceRecapData({
         query: {
           satker_id: regionId || siteFilter || undefined,
           status: toBackendAttendanceStatus(statusFilter),
+          needs_review: needsReviewOnly ? 'true' : undefined,
           search: search || undefined,
           start_date: dateFrom || undefined,
           end_date: dateTo || undefined,
@@ -205,8 +209,14 @@ export function useAttendanceRecapData({
       attByEmp.set(row.employee_id, list);
     }
 
-    return employees.filter(emp => !statusFilter ||
-      (attByEmp.get(emp.id) ?? []).some(row => row.status === statusFilter)).map((emp) => {
+    return employees
+      .filter((emp) => {
+        const empRows = attByEmp.get(emp.id) ?? [];
+        if (statusFilter && !empRows.some((row) => row.status === statusFilter)) return false;
+        if (needsReviewOnly && !empRows.some((row) => Boolean(row.needs_review))) return false;
+        return true;
+      })
+      .map((emp) => {
       const rows = attByEmp.get(emp.id) ?? [];
       const byDay: Record<number, AttendanceWithRelations> = {};
       let present = 0;
@@ -262,7 +272,7 @@ export function useAttendanceRecapData({
         byDay,
       };
     });
-  }, [employees, monthlyAttendances, statusFilter]);
+  }, [employees, monthlyAttendances, statusFilter, needsReviewOnly]);
 
   return {
     monthlyExportError: employeesError || monthlyError,

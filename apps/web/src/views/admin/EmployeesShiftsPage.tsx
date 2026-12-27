@@ -18,13 +18,13 @@ import {
   AdminResetPasswordSchema,
   USER_ROLE_LABELS,
 } from '@hris/shared';
-import { Badge, Button, Card, DataTable, Input, Modal, RefreshButton, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, DataTable, Input, Modal, RefreshButton, Select, UserAvatar, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { BulkImportModal } from '@/features/admin-ops/BulkImportModal';
 import { EmployeeFormModal } from '@/features/admin-ops/EmployeeFormModal';
-import { formatEmployeeIdentityCode, formatPositionLabel, getInitials } from '@/features/admin-ops/format';
+import { formatEmployeeIdentityCode, formatPositionLabel } from '@/features/admin-ops/format';
 import { ShiftsTabPanel } from '@/features/admin-ops/ShiftsTabPanel';
 import { RegistrationVerifyTabPanel } from '@/features/admin-ops/RegistrationVerifyTabPanel';
 import type { EmployeeWithRelations, WorkLocationWithRegion } from '@/features/admin-ops/types';
@@ -206,15 +206,18 @@ export function EmployeesShiftsPage() {
           const emp = row.original;
           const identityCode = formatEmployeeIdentityCode(emp);
           return (
-            <div className="flex items-center gap-2.5 min-w-[180px]">
-              <div className="w-8 h-8 rounded-full bg-surface-muted text-on-surface-muted border border-border flex items-center justify-center font-label text-label-sm shrink-0">
-                {getInitials(emp.full_name)}
-              </div>
+            <div className="flex items-center gap-2.5 min-w-[190px] max-w-[240px]">
+              <UserAvatar
+                src={emp.avatar_url}
+                name={emp.full_name}
+                size="sm"
+                variant="muted"
+              />
               <div className="flex flex-col min-w-0">
-                <span className="font-label text-label-md text-on-surface-card truncate">
+                <span className="font-label text-label-md text-on-surface-card truncate" title={emp.full_name}>
                   {emp.full_name}
                 </span>
-                <span className="font-mono text-mono-sm text-outline tabular-nums">
+                <span className="font-mono text-[12px] text-outline tabular-nums truncate">
                   {identityCode}
                 </span>
               </div>
@@ -229,11 +232,11 @@ export function EmployeesShiftsPage() {
         cell: ({ row }) => {
           const emp = row.original;
           return (
-            <div className="flex flex-col min-w-[160px]">
-              <span className="font-body text-body-sm text-on-surface-card truncate">
+            <div className="flex flex-col min-w-[150px] max-w-[210px]">
+              <span className="font-body text-body-sm text-on-surface-card truncate" title={emp.email || undefined}>
                 {emp.email || '—'}
               </span>
-              <span className="font-mono text-mono-sm text-outline tabular-nums">
+              <span className="font-mono text-[12px] text-outline tabular-nums truncate">
                 {emp.phone || '—'}
               </span>
             </div>
@@ -257,12 +260,13 @@ export function EmployeesShiftsPage() {
                   : emp.role?.toLowerCase()
           ) as keyof typeof USER_ROLE_LABELS;
           const roleLabel = USER_ROLE_LABELS[normalizedRole] ?? emp.role;
+          const posLabel = formatPositionLabel(emp.position);
           return (
-            <div className="flex flex-col">
-              <span className="font-body text-body-sm text-on-surface-card">
-                {formatPositionLabel(emp.position)}
+            <div className="flex flex-col min-w-[140px] max-w-[200px]">
+              <span className="font-body text-body-sm text-on-surface-card truncate" title={posLabel}>
+                {posLabel}
               </span>
-              <span className="font-label text-label-sm text-outline">
+              <span className="font-label text-[12px] text-outline truncate">
                 {roleLabel}
               </span>
             </div>
@@ -278,11 +282,11 @@ export function EmployeesShiftsPage() {
           const satkerLabel = emp.satker?.name ?? emp.work_location?.name ?? emp.region?.name ?? '—';
           const shiftLabel = emp.default_shift?.name ?? (emp.is_location_locked === false ? 'Lokasi Fleksibel' : 'Shift Default');
           return (
-            <div className="flex flex-col">
-              <span className="font-body text-body-sm text-on-surface-card">
+            <div className="flex flex-col min-w-[140px] max-w-[200px]">
+              <span className="font-body text-body-sm text-on-surface-card truncate" title={satkerLabel}>
                 {satkerLabel}
               </span>
-              <span className="font-body text-body-sm text-outline">
+              <span className="font-body text-[12px] text-outline truncate" title={shiftLabel}>
                 {shiftLabel}
               </span>
             </div>
@@ -291,7 +295,7 @@ export function EmployeesShiftsPage() {
       },
       {
         id: 'status',
-        header: 'Status Akun',
+        header: 'Status',
         accessorFn: (row) => row.account_status ?? (row.is_active ? 'ACTIVE' : 'INACTIVE'),
         cell: ({ row }) => {
           const emp = row.original;
@@ -304,7 +308,7 @@ export function EmployeesShiftsPage() {
           };
           const badge = statusMap[status] ?? { label: status, variant: 'muted' as const };
           return (
-            <Badge variant={badge.variant} dot>
+            <Badge variant={badge.variant} size="sm" dot className="whitespace-nowrap">
               {badge.label}
             </Badge>
           );
@@ -312,14 +316,14 @@ export function EmployeesShiftsPage() {
       },
       {
         id: 'actions',
-        header: 'Aksi',
+        header: () => <div className="text-right">Aksi</div>,
         enableSorting: false,
         cell: ({ row }) => {
           const emp = row.original;
           const isSelf = emp.id === currentUser?.id;
           const isActiveAccount = emp.account_status ? emp.account_status === 'ACTIVE' : emp.is_active;
           return (
-            <div className="flex items-center justify-end gap-1">
+            <div className="flex items-center justify-end gap-1 whitespace-nowrap">
               <Button
                 variant="ghost"
                 size="sm"

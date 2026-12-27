@@ -20,6 +20,7 @@ export const AuthUserSchema = z.object({
   employee_code: z.string(),
   full_name: z.string(),
   email: z.string().nullable(),
+  avatar_url: z.string().nullable().optional(),
   role: z.enum(USER_ROLES),
   region_id: UuidSchema.nullable(),
   work_location_id: UuidSchema.nullable(),

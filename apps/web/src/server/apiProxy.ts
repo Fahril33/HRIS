@@ -29,6 +29,7 @@ const modules = new Set([
   'audit-logs',
   'leaderboard',
   'dashboard',
+  'sync',
   'healthz',
 ]);
 
@@ -175,7 +176,28 @@ export async function proxyApi(request: NextRequest, path: string[]) {
         signal: combinedSignal,
       });
     };
-    let upstream = await call(url, { method, headers, body });
+    const isSafeRead = method === 'GET' || method === 'HEAD';
+    let upstream: Response;
+    try {
+      upstream = await call(url, { method, headers, body });
+    } catch (firstErr) {
+      const errCause =
+        firstErr && typeof firstErr === 'object' && 'cause' in firstErr
+          ? (firstErr as { cause?: { code?: string } }).cause
+          : undefined;
+      const errCode = errCause?.code ?? (firstErr as { code?: string } | undefined)?.code ?? '';
+      const isTransientSocket =
+        errCode === 'UND_ERR_CONNECT_TIMEOUT' ||
+        errCode === 'UND_ERR_SOCKET' ||
+        errCode === 'ECONNRESET' ||
+        errCode === 'ETIMEDOUT' ||
+        errCode === 'EPIPE';
+      if (isSafeRead && isTransientSocket && !request.signal.aborted) {
+        upstream = await call(url, { method, headers, body });
+      } else {
+        throw firstErr;
+      }
+    }
     // Logout must revoke even when the short-lived access cookie has expired.
     if (isLogout && upstream.status === 401) {
       const renewed = await call(new URL(`${apiBase}/auth/refresh`), {
@@ -259,6 +281,15 @@ export async function proxyApi(request: NextRequest, path: string[]) {
   } catch (cause) {
     if (cause instanceof RangeError)
       return error(413, 'Ukuran permintaan terlalu besar.', 'FILE_TOO_LARGE');
+    const nested =
+      cause && typeof cause === 'object' && 'cause' in cause
+        ? (cause as { cause?: { code?: string; message?: string } }).cause
+        : undefined;
+    console.warn(
+      `[apiProxy] 502 ${method} /${endpoint}:`,
+      nested?.code ?? (cause instanceof Error ? cause.name : 'UNKNOWN'),
+      nested?.message ?? (cause instanceof Error ? cause.message : String(cause)),
+    );
     return error(502, 'Gagal menghubungi layanan API.', 'UPSTREAM_UNAVAILABLE');
   }
 }

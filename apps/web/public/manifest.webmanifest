@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Yudha Nusantara HRIS",
   "short_name": "HRIS YN",
   "description": "Sistem Kehadiran & HRIS Multi-Satker Yudha Nusantara",
@@ -6,6 +7,7 @@
   "background_color": "#F4F7FB",
   "display": "standalone",
   "orientation": "any",
+  "scope": "/",
   "start_url": "/",
   "lang": "id",
   "icons": [

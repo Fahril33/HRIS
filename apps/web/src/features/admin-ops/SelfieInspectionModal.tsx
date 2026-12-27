@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Camera, Clock, MapPin, ShieldAlert } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Camera, CheckCircle2, Clock, MapPin, ShieldAlert } from 'lucide-react';
 import { DEFAULT_TIMEZONE, type Region } from '@hris/shared';
-import { Badge, Button, Modal } from '@/components/ui';
+import { Badge, Button, Modal, Textarea, useToast } from '@/components/ui';
+import { useAuth } from '@/core/auth/AuthContext';
+import { ApiClientError, apiClient } from '@/core/connection/apiClient';
+import { reloadQueryGroup } from '@/core/query/realtimeSync';
+import {
+  formatRiskFlagDescription,
+  formatRiskFlagLabel,
+} from './attendanceAdapter';
 import {
   formatAttendanceStatusLabel,
   formatDateShort,
@@ -30,6 +38,17 @@ export function SelfieInspectionModal({
   regionsMap,
   onClose,
 }: SelfieInspectionModalProps) {
+  const { hasRole } = useAuth();
+  const canReview = hasRole('super_admin', 'branch_admin');
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewedLocally, setReviewedLocally] = useState<{
+    reviewed_at: string;
+    review_note: string | null;
+  } | null>(null);
+
   const [photoState, setPhotoState] = useState<SignedPhotoState>({
     inUrl: null,
     outUrl: null,
@@ -37,6 +56,40 @@ export function SelfieInspectionModal({
     loading: false,
     error: null,
   });
+
+  useEffect(() => {
+    setReviewNote(attendance?.review_note ?? '');
+    setReviewedLocally(null);
+  }, [attendance?.id, attendance?.review_note]);
+
+  const reviewMutation = useMutation({
+    mutationFn: async () => {
+      if (!attendance) throw new Error('Data absensi tidak tersedia.');
+      const trimmed = reviewNote.trim();
+      return apiClient.post<{
+        reviewed_at?: string | null;
+        review_note?: string | null;
+      }>(`/attendances/${attendance.id}/review`, trimmed ? { review_note: trimmed } : {});
+    },
+    onSuccess: (res) => {
+      setReviewedLocally({
+        reviewed_at: res?.reviewed_at ?? new Date().toISOString(),
+        review_note: res?.review_note ?? (reviewNote.trim() || null),
+      });
+      toast.success('Absensi ditandai sudah ditinjau');
+      void reloadQueryGroup(queryClient, 'attendance');
+    },
+    onError: (err) => {
+      toast.error(
+        'Gagal menandai tinjauan',
+        err instanceof ApiClientError ? err.message : 'Coba lagi beberapa saat.',
+      );
+    },
+  });
+
+  const effectiveNeedsReview = Boolean(attendance?.needs_review) && !reviewedLocally;
+  const effectiveReviewedAt = reviewedLocally?.reviewed_at ?? attendance?.reviewed_at ?? null;
+  const effectiveReviewNote = reviewedLocally?.review_note ?? attendance?.review_note ?? null;
 
   useEffect(() => {
     if (!attendance) return;
@@ -82,7 +135,10 @@ export function SelfieInspectionModal({
   return (
     <Modal
       open={Boolean(attendance)}
-      onClose={onClose}
+      onClose={() => {
+        if (!reviewMutation.isPending) onClose();
+      }}
+      preventClose={reviewMutation.isPending}
       size="lg"
       title="Inspeksi Foto Selfie & Lokasi Absensi"
       description={
@@ -91,9 +147,27 @@ export function SelfieInspectionModal({
           : undefined
       }
       footer={
-        <Button variant="secondary" data-testid="modal-selfie-close-btn" onClick={onClose}>
-          Tutup
-        </Button>
+        <>
+          <Button
+            variant="secondary"
+            data-testid="modal-selfie-close-btn"
+            disabled={reviewMutation.isPending}
+            onClick={onClose}
+          >
+            Tutup
+          </Button>
+          {canReview && effectiveNeedsReview && (
+            <Button
+              variant="primary"
+              data-testid="modal-selfie-review-btn"
+              loading={reviewMutation.isPending}
+              leftIcon={<CheckCircle2 className="w-4 h-4" />}
+              onClick={() => reviewMutation.mutate()}
+            >
+              Tandai Sudah Ditinjau
+            </Button>
+          )}
+        </>
       }
     >
       {attendance && (
@@ -103,6 +177,24 @@ export function SelfieInspectionModal({
               <Badge variant={ATTENDANCE_STATUS_BADGE_VARIANT[attendance.status]} dot>
                 {formatAttendanceStatusLabel(attendance.status, attendance.late_minutes)}
               </Badge>
+              {effectiveNeedsReview && (
+                <Badge variant="warning" icon={<ShieldAlert className="w-3 h-3" />}>
+                  Perlu Tinjauan HRD
+                </Badge>
+              )}
+              {!effectiveNeedsReview && effectiveReviewedAt && (
+                <Badge variant="success" icon={<CheckCircle2 className="w-3 h-3" />}>
+                  Sudah Ditinjau
+                </Badge>
+              )}
+              {(attendance.risk_flags ?? []).map((flag) => (
+                <Badge
+                  key={flag}
+                  variant={flag.trim().toUpperCase() === 'IMPOSSIBLE_TRAVEL' ? 'error' : 'muted'}
+                >
+                  {formatRiskFlagLabel(flag)}
+                </Badge>
+              ))}
               {attendance.is_outside_radius && (
                 <Badge variant="error" icon={<ShieldAlert className="w-3 h-3" />}>
                   Di Luar Radius
@@ -116,6 +208,53 @@ export function SelfieInspectionModal({
               {attendance.work_location?.name ?? 'Lokasi Fleksibel'} • {region?.name ?? '-'}
             </span>
           </div>
+
+          {(effectiveNeedsReview || (attendance.risk_flags?.length ?? 0) > 0 || effectiveReviewedAt) && (
+            <div className="p-3 rounded border border-warning/40 bg-warning-bg/70 text-on-warning-bg font-body text-body-sm flex flex-col gap-2">
+              <span className="font-label text-label-sm flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                Catatan Audit &amp; Penanda Risiko
+              </span>
+              {(attendance.risk_flags?.length ?? 0) > 0 ? (
+                <ul className="list-disc pl-5 flex flex-col gap-0.5">
+                  {(attendance.risk_flags ?? []).map((flag) => (
+                    <li key={flag}>
+                      <strong>{formatRiskFlagLabel(flag)}:</strong> {formatRiskFlagDescription(flag)}
+                    </li>
+                  ))}
+                </ul>
+              ) : effectiveNeedsReview ? (
+                <p>Absensi ini ditandai otomatis oleh sistem untuk ditinjau HRD.</p>
+              ) : null}
+
+              {effectiveReviewedAt && (
+                <div className="pt-2 border-t border-warning/30 text-on-surface flex flex-col gap-0.5">
+                  <span className="font-label text-label-sm text-on-success-bg flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Ditinjau pada {formatDateShort(effectiveReviewedAt)} {formatTimeOnly(effectiveReviewedAt, tz)}
+                  </span>
+                  {effectiveReviewNote && (
+                    <p className="font-body text-body-sm text-on-surface-muted">
+                      Catatan: {effectiveReviewNote}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {canReview && effectiveNeedsReview && (
+                <div className="pt-2 border-t border-warning/30">
+                  <Textarea
+                    label="Catatan Tinjauan HRD (Opsional)"
+                    placeholder="Contoh: Koordinat sesuai surat tugas lapangan, disetujui."
+                    rows={2}
+                    maxLength={500}
+                    value={reviewNote}
+                    onChange={(e) => setReviewNote(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {photoState.error && (
             <div className="p-3 rounded border border-error/30 bg-error-bg text-on-error-bg font-body text-body-sm">

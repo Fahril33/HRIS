@@ -368,109 +368,146 @@ export function EssRequestPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Top Quota Banner */}
-      <Card>
-        <CardContent className="p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="font-body text-body-sm text-outline">Kuota Cuti {currentYear}</span>
-              <p
-                data-testid="mobile-ess-quota-summary"
-                className="font-title text-title-md text-on-surface-card tabular-nums"
-              >
-                {primaryQuota
-                  ? `${primaryQuota.name}: Sisa ${primaryQuota.remaining_days} Hari`
-                  : isLoadingQuotas
-                    ? 'Memuat kuota cuti...'
-                    : isErrorQuotas
-                      ? 'Gagal memuat kuota cuti'
-                      : 'Belum ada kuota cuti aktif'}
-              </p>
-              {isErrorQuotas && (
-                <button
-                  type="button"
-                  onClick={() => void refetchQuotas()}
-                  className="text-left font-label text-label-sm text-accent hover:underline"
-                >
-                  Coba muat ulang kuota
-                </button>
-              )}
-              {primaryQuota && (
-                <span className="font-body text-body-sm text-outline tabular-nums">
-                  Kuota {primaryQuota.annual_quota} • Terpakai {primaryQuota.used_days} • Menunggu {primaryQuota.pending_days}
-                </span>
-              )}
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              data-testid="mobile-ess-create-btn"
-              leftIcon={<Plus className="w-4 h-4" />}
-              disabled={isOffline}
-              onClick={openCreateModal}
-              className="shrink-0"
+    <div className="flex flex-col gap-4 md:gap-5">
+      {/* Top Quota Summary Surface (grounded neutral card with brand top border — no navy gradient/glassmorphism) */}
+      <section
+        aria-label="Ringkasan kuota cuti"
+        className="rounded-md bg-surface-card border border-border border-t-2 border-t-brand-yn-blue p-4 md:p-5 flex flex-col gap-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-body text-body-sm text-outline">
+              Kuota Cuti {currentYear}
+            </span>
+            <h1
+              data-testid="mobile-ess-quota-summary"
+              className="font-title text-title-lg text-on-surface-card tabular-nums"
             >
-              Ajukan Baru
-            </Button>
+              {primaryQuota
+                ? `${primaryQuota.name}: Sisa ${primaryQuota.remaining_days} Hari`
+                : isLoadingQuotas
+                  ? 'Memuat kuota cuti...'
+                  : isErrorQuotas
+                    ? 'Gagal memuat kuota cuti'
+                    : 'Belum ada kuota cuti aktif'}
+            </h1>
+            {isErrorQuotas && (
+              <button
+                type="button"
+                onClick={() => void refetchQuotas()}
+                className="w-fit text-left font-label text-label-sm text-accent hover:underline"
+              >
+                Coba muat ulang kuota
+              </button>
+            )}
+            {primaryQuota && (
+              <p className="font-body text-body-sm text-on-surface-muted tabular-nums">
+                Total {primaryQuota.annual_quota} hr · Terpakai {primaryQuota.used_days} hr · Menunggu {primaryQuota.pending_days} hr
+              </p>
+            )}
           </div>
 
-          {quotas.length > 1 && (
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border">
-              {quotas.map((q) => (
-                <div
-                  key={q.leave_type_id}
-                  className="rounded border border-border bg-surface px-2.5 py-1.5 flex items-center justify-between gap-2 text-body-sm"
-                >
-                  <span className="truncate text-on-surface-muted" title={q.name}>
-                    {q.name}
-                  </span>
-                  <span className="font-mono text-mono-sm text-on-surface shrink-0 tabular-nums">
-                    {q.remaining_days}/{q.annual_quota} hr
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          <Button
+            variant="primary"
+            size="md"
+            data-testid="mobile-ess-create-btn"
+            leftIcon={<Plus className="w-4 h-4" />}
+            disabled={isOffline}
+            onClick={openCreateModal}
+            className="w-full sm:w-auto shrink-0 justify-center"
+          >
+            Ajukan Baru
+          </Button>
+        </div>
 
-      {/* Filter Tabs */}
-      <div
-        role="tablist"
-        aria-label="Filter status pengajuan"
-        className="flex items-center gap-1 overflow-x-auto bg-surface-muted p-1 rounded border border-border"
-      >
-        {STATUS_TABS.map((tab) => {
-          const active = statusFilter === tab.key;
-          return (
-            <button
-              key={tab.key}
-              role="tab"
-              aria-selected={active}
-              data-testid={`mobile-ess-tab-${tab.key.toLowerCase()}`}
-              type="button"
-              onClick={() => setStatusFilter(tab.key)}
-              className={`py-1.5 px-3 rounded-sm font-label text-label-md whitespace-nowrap transition-colors duration-state-change ${
-                active
-                  ? 'bg-surface-card text-on-surface-card shadow-sm'
-                  : 'text-on-surface-muted hover:text-on-surface'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+        {quotas.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3 pt-3 border-t border-border">
+            {quotas.map((q) => {
+              const remainingPct =
+                q.annual_quota > 0
+                  ? Math.max(0, Math.min(100, Math.round((q.remaining_days / q.annual_quota) * 100)))
+                  : 0;
+              return (
+                <div key={q.leave_type_id} className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2 text-body-sm">
+                    <span className="font-label text-on-surface truncate" title={q.name}>
+                      {q.name}
+                    </span>
+                    <span className="font-mono text-mono-sm text-on-surface-muted shrink-0 tabular-nums">
+                      {q.remaining_days}/{q.annual_quota} hr
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-brand-yn-blue"
+                      style={{ width: `${remainingPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Filter Toolbar: Select on Mobile, Segmented Tabs on Tablet/Desktop (flat, directly above list) */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        {/* Mobile dropdown (< md) */}
+        <div className="md:hidden w-full">
+          <Select
+            label="Filter Status Pengajuan"
+            aria-label="Filter status pengajuan"
+            data-testid="mobile-ess-status-select"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            options={STATUS_TABS.map((tab) => ({
+              value: tab.key,
+              label: tab.label,
+            }))}
+          />
+        </div>
+
+        {/* Tablet/Desktop segmented tabs (>= md) */}
+        <div
+          role="tablist"
+          aria-label="Filter status pengajuan"
+          className="hidden md:flex items-center gap-1 overflow-x-auto bg-surface-muted p-1 rounded border border-border"
+        >
+          {STATUS_TABS.map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                role="tab"
+                aria-selected={active}
+                data-testid={`mobile-ess-tab-${tab.key.toLowerCase()}`}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`py-1.5 px-3 rounded-sm font-label text-label-sm whitespace-nowrap transition-colors duration-150 ${
+                  active
+                    ? 'bg-surface-card text-on-surface-card'
+                    : 'text-on-surface-muted hover:text-on-surface'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="font-body text-body-sm text-outline tabular-nums shrink-0">
+          {requests.length} pengajuan
+        </span>
       </div>
 
       {/* Request Cards */}
-      <section aria-label="Daftar Pengajuan ESS" className="flex flex-col gap-3">
+      <section aria-label="Daftar Pengajuan ESS">
         {isLoading ? (
-          <div className="flex flex-col gap-3">
-            {[1, 2, 3].map((idx) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {[1, 2, 3, 4].map((idx) => (
               <div
                 key={idx}
-                className="h-28 rounded-md border border-border bg-surface-card animate-pulse"
+                className="h-36 rounded-md border border-border bg-surface-card animate-pulse"
               />
             ))}
           </div>
@@ -488,135 +525,145 @@ export function EssRequestPage() {
             <EmptyState
               icon={<FileText className="w-5 h-5" />}
               title="Belum Ada Pengajuan Cuti / Sakit"
-              description="Ajukan cuti, izin, atau sakit menggunakan tombol Ajukan Baru."
+              description="Ajukan cuti, izin, atau sakit menggunakan tombol Ajukan Baru di atas."
             />
           </Card>
         ) : (
-          requests.map((item) => {
-            const attachmentLabel = extractAttachmentName(item.attachment_url);
-            const canModify = item.status === 'PENDING_HRD';
-            const canDownloadLetter =
-              item.category === 'LEAVE' && item.status === 'APPROVED' && Boolean(item.letter_number);
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+            {requests.map((item) => {
+              const attachmentLabel = extractAttachmentName(item.attachment_url);
+              const canModify = item.status === 'PENDING_HRD';
+              const canDownloadLetter =
+                item.category === 'LEAVE' && item.status === 'APPROVED' && Boolean(item.letter_number);
 
-            return (
-              <Card key={item.id}>
-                <CardContent className="p-4 flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[item.category]} size="md">
-                        {item.leave_type_name || LEAVE_CATEGORY_LABELS[item.category]}
-                      </Badge>
-                      <span className="font-mono text-mono-sm text-outline">
-                        {item.request_number}
-                      </span>
-                    </div>
-                    <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[item.status]} size="md">
-                      {APPROVAL_STATUS_LABELS[item.status]}
-                    </Badge>
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <p className="font-title text-title-md text-on-surface-card tabular-nums">
-                      {formatDateRangeId(item.start_date, item.end_date)} ({item.total_days} Hari Kerja)
-                    </p>
-                    <p className="font-body text-body-sm text-on-surface-muted text-pretty">
-                      {item.reason}
-                    </p>
-                  </div>
-
-                  {(item.hrd_note || item.superadmin_note) && (
-                    <div className="rounded bg-surface-muted px-3 py-2 flex flex-col gap-1 text-body-sm text-on-surface-muted">
-                      {item.hrd_note && (
-                        <p>
-                          <span className="font-label text-label-sm text-on-surface">
-                            Catatan HRD:{' '}
+              return (
+                <Card key={item.id} className="h-full">
+                  <CardContent className="p-4 h-full flex flex-col justify-between gap-3">
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap min-w-0">
+                          <Badge variant={LEAVE_CATEGORY_BADGE_VARIANT[item.category]} size="sm">
+                            {item.leave_type_name || LEAVE_CATEGORY_LABELS[item.category]}
+                          </Badge>
+                          <span className="font-mono text-mono-sm text-outline truncate">
+                            {item.request_number}
                           </span>
-                          {item.hrd_note}
-                        </p>
-                      )}
-                      {item.superadmin_note && (
-                        <p>
-                          <span className="font-label text-label-sm text-on-surface">
-                            Catatan Super Admin:{' '}
-                          </span>
-                          {item.superadmin_note}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {item.letter_number && item.status === 'APPROVED' && (
-                    <div className="text-body-sm text-on-surface-muted flex items-center justify-between gap-2 rounded border border-success/25 bg-success-bg/40 px-3 py-1.5">
-                      <span>
-                        No. Surat: <span className="font-mono text-mono-sm text-on-surface">{item.letter_number}</span>
-                      </span>
-                    </div>
-                  )}
-
-                  {(item.attachment_url || canModify || canDownloadLetter) && (
-                    <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-border">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.attachment_url && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewAttachment({
-                                url: item.attachment_url!,
-                                title: attachmentLabel,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 text-accent hover:underline font-label text-label-sm min-w-0"
-                          >
-                            <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span className="truncate max-w-[160px]">{attachmentLabel}</span>
-                          </button>
-                        )}
+                        </div>
+                        <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[item.status]} size="sm" className="shrink-0">
+                          {APPROVAL_STATUS_LABELS[item.status]}
+                        </Badge>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0">
-                        {canDownloadLetter && (
-                          <button
-                            type="button"
-                            data-testid={`mobile-ess-download-${item.id}`}
-                            disabled={Boolean(downloadingId)}
-                            onClick={() => void handleDownloadLetter(item)}
-                            className="inline-flex items-center gap-1 text-brand-yn-blue hover:underline font-label text-label-sm disabled:opacity-50"
-                          >
-                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{downloadingId === item.id ? 'Mengunduh...' : 'Surat Cuti (PDF)'}</span>
-                          </button>
-                        )}
-                        {canModify && (
-                          <>
-                            <button
-                              type="button"
-                              data-testid={`mobile-ess-edit-${item.id}`}
-                              disabled={isOffline}
-                              onClick={() => openEditModal(item)}
-                              className="inline-flex items-center gap-1 text-accent hover:underline font-label text-label-sm disabled:opacity-50"
-                            >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Ubah</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`mobile-ess-cancel-${item.id}`}
-                              disabled={isOffline}
-                              onClick={() => setCancelTarget(item)}
-                              className="inline-flex items-center gap-1 text-error hover:underline font-label text-label-sm disabled:opacity-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Batalkan</span>
-                            </button>
-                          </>
-                        )}
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                          <p className="font-title text-title-sm text-on-surface-card tabular-nums">
+                            {formatDateRangeId(item.start_date, item.end_date)}
+                          </p>
+                          <span className="font-mono text-mono-sm text-on-surface-muted tabular-nums shrink-0">
+                            {item.total_days} Hari Kerja
+                          </span>
+                        </div>
+                        <p className="font-body text-body-sm text-on-surface-muted text-pretty">
+                          {item.reason}
+                        </p>
                       </div>
+
+                      {(item.hrd_note || item.superadmin_note) && (
+                        <div className="rounded bg-surface px-3 py-2 flex flex-col gap-1 text-body-sm text-on-surface-muted">
+                          {item.hrd_note && (
+                            <p>
+                              <span className="font-label text-on-surface">
+                                Catatan HRD:{' '}
+                              </span>
+                              {item.hrd_note}
+                            </p>
+                          )}
+                          {item.superadmin_note && (
+                            <p>
+                              <span className="font-label text-on-surface">
+                                Catatan Super Admin:{' '}
+                              </span>
+                              {item.superadmin_note}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {item.letter_number && item.status === 'APPROVED' && (
+                        <p className="text-body-sm text-on-success-bg">
+                          No. Surat:{' '}
+                          <span className="font-mono text-mono-sm text-on-surface font-medium">
+                            {item.letter_number}
+                          </span>
+                        </p>
+                      )}
                     </div>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })
+
+                    {(item.attachment_url || canModify || canDownloadLetter) && (
+                      <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-border">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.attachment_url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewAttachment({
+                                  url: item.attachment_url!,
+                                  title: attachmentLabel,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 text-accent hover:underline font-label text-label-sm min-w-0"
+                            >
+                              <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate max-w-[160px]">{attachmentLabel}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0 ml-auto">
+                          {canDownloadLetter && (
+                            <button
+                              type="button"
+                              data-testid={`mobile-ess-download-${item.id}`}
+                              disabled={Boolean(downloadingId)}
+                              onClick={() => void handleDownloadLetter(item)}
+                              className="inline-flex items-center gap-1 text-brand-yn-blue hover:underline font-label text-label-sm disabled:opacity-50"
+                            >
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{downloadingId === item.id ? 'Mengunduh...' : 'Surat Cuti (PDF)'}</span>
+                            </button>
+                          )}
+                          {canModify && (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`mobile-ess-edit-${item.id}`}
+                                disabled={isOffline}
+                                onClick={() => openEditModal(item)}
+                                className="inline-flex items-center gap-1 text-accent hover:underline font-label text-label-sm disabled:opacity-50"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Ubah</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`mobile-ess-cancel-${item.id}`}
+                                disabled={isOffline}
+                                onClick={() => setCancelTarget(item)}
+                                className="inline-flex items-center gap-1 text-error hover:underline font-label text-label-sm disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Batalkan</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         )}
       </section>
 
@@ -634,8 +681,38 @@ export function EssRequestPage() {
         }
         size="md"
         preventClose={isSubmitting || isCompressingAttachment}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={isSubmitting || isCompressingAttachment}
+              onClick={() => setModalMode(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="mobile-ess-request-form"
+              variant="primary"
+              data-testid="mobile-ess-submit-btn"
+              disabled={isCompressingAttachment}
+              loading={isSubmitting || isCompressingAttachment}
+            >
+              {isCompressingAttachment
+                ? 'Memproses Lampiran...'
+                : modalMode === 'edit'
+                  ? 'Simpan Perubahan'
+                  : 'Kirim Pengajuan'}
+            </Button>
+          </>
+        }
       >
-        <form noValidate onSubmit={(e) => void handleFormSubmit(e)} className="flex flex-col gap-4">
+        <form
+          id="mobile-ess-request-form"
+          noValidate
+          onSubmit={(e) => void handleFormSubmit(e)}
+          className="flex flex-col gap-4"
+        >
           <Select
             label="Kategori Pengajuan"
             required
@@ -774,29 +851,6 @@ export function EssRequestPage() {
               {formError}
             </div>
           )}
-
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-border">
-            <Button
-              variant="secondary"
-              disabled={isSubmitting || isCompressingAttachment}
-              onClick={() => setModalMode(null)}
-            >
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              data-testid="mobile-ess-submit-btn"
-              disabled={isCompressingAttachment}
-              loading={isSubmitting || isCompressingAttachment}
-            >
-              {isCompressingAttachment
-                ? 'Memproses Lampiran...'
-                : modalMode === 'edit'
-                  ? 'Simpan Perubahan'
-                  : 'Kirim Pengajuan'}
-            </Button>
-          </div>
         </form>
       </Modal>
 

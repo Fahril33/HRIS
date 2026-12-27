@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, CalendarOff, Clock, Moon, Pencil, Plus, Power, Trash2, Users } from 'lucide-react';
+import { CalendarClock, Clock, Moon, Pencil, Plus, Power, Search, Trash2, Users } from 'lucide-react';
+import { cn } from '@/lib/cn';
 import type { Region } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, InfoTooltip, Input, Modal, QueryErrorState, Select, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, InfoTooltip, Input, Modal, QueryErrorState, Select, UserAvatar, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
@@ -17,7 +18,6 @@ import {
   formatEmployeeIdentityCode,
   formatEmployeeOptionLabel,
   formatShortShiftTime,
-  getInitials,
   getLocalTodayIso,
 } from './format';
 import type { EmployeeWithRelations, ShiftWithRegion } from './types';
@@ -43,6 +43,16 @@ const DAY_LABELS: Record<number, string> = {
   5: 'Jumat',
   6: 'Sabtu',
   7: 'Minggu',
+};
+
+const SHORT_DAY_LABELS: Record<number, string> = {
+  1: 'Sen',
+  2: 'Sel',
+  3: 'Rab',
+  4: 'Kam',
+  5: 'Jum',
+  6: 'Sab',
+  7: 'Min',
 };
 
 export interface ShiftsTabPanelProps {
@@ -358,6 +368,170 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
     return map;
   }, [shifts]);
 
+  // ---- Master/detail assignment panel state & helpers ----
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [checkedEmployeeIds, setCheckedEmployeeIds] = useState<Set<string>>(() => new Set());
+
+  const filteredScheduleEmployees = useMemo(() => {
+    const q = employeeSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((e) =>
+      [e.full_name, e.nik, e.employee_code, e.satker?.name, e.region?.name, e.default_shift?.name]
+        .filter((v): v is string => typeof v === 'string' && v.length > 0)
+        .some((v) => v.toLowerCase().includes(q)),
+    );
+  }, [employees, employeeSearch]);
+
+  const selectedScheduleEmployee = useMemo(
+    () => employees.find((e) => e.id === selectedScheduleEmployeeId) ?? null,
+    [employees, selectedScheduleEmployeeId],
+  );
+
+  // Drop checked ids that no longer exist (e.g. after Satker filter change).
+  useEffect(() => {
+    setCheckedEmployeeIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(employees.map((e) => e.id));
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [employees]);
+
+  const allVisibleChecked =
+    filteredScheduleEmployees.length > 0 &&
+    filteredScheduleEmployees.every((e) => checkedEmployeeIds.has(e.id));
+
+  const toggleCheckedEmployee = (id: string) => {
+    setCheckedEmployeeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllVisibleEmployees = () => {
+    setCheckedEmployeeIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleChecked) {
+        filteredScheduleEmployees.forEach((e) => next.delete(e.id));
+      } else {
+        filteredScheduleEmployees.forEach((e) => next.add(e.id));
+      }
+      return next;
+    });
+  };
+
+  const effectiveWeek = useMemo(() => {
+    const weeklyMap = new Map<number, string | null>();
+    (employeeScheduleData?.weekly_schedules ?? []).forEach((ws) => {
+      weeklyMap.set(ws.day_of_week, ws.shift_id);
+    });
+    const def = employeeScheduleData?.default_shift ?? null;
+    return [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => {
+      const hasWeekly = weeklyMap.has(dayOfWeek);
+      const weeklyShiftId = weeklyMap.get(dayOfWeek) ?? null;
+      const source: 'weekly' | 'default' = hasWeekly ? 'weekly' : 'default';
+      const isOff = hasWeekly && !weeklyShiftId;
+      const sh = weeklyShiftId ? shiftsMap.get(weeklyShiftId) : null;
+      const shiftName = hasWeekly ? (sh?.name ?? (weeklyShiftId ? 'Shift' : null)) : (def?.name ?? null);
+      const start = hasWeekly ? sh?.start_time : def?.start_time;
+      const end = hasWeekly ? sh?.end_time : def?.end_time;
+      const timeRange = start && end ? `${formatShortShiftTime(start)}–${formatShortShiftTime(end)}` : null;
+      const dayLabel = DAY_LABELS[dayOfWeek] ?? `Hari ${dayOfWeek}`;
+      const tooltip = isOff
+        ? `${dayLabel}: libur rutin`
+        : shiftName
+          ? `${dayLabel}: ${shiftName}${timeRange ? ` (${timeRange})` : ''} — ${source === 'weekly' ? 'jadwal rutin' : 'mengikuti shift default'}`
+          : `${dayLabel}: belum ada shift`;
+      return {
+        dayOfWeek,
+        dayLabel,
+        shortLabel: SHORT_DAY_LABELS[dayOfWeek] ?? String(dayOfWeek),
+        source,
+        isOff,
+        shiftName,
+        timeRange,
+        tooltip,
+      };
+    });
+  }, [employeeScheduleData, shiftsMap]);
+
+  const weeklyWorkDays = effectiveWeek.filter((d) => !d.isOff && Boolean(d.shiftName)).length;
+
+  const openBulkModal = () => {
+    const base = {
+      shift_id: shifts[0]?.id ?? '',
+      employee_ids: [] as string[],
+    };
+    let restored = hasFormDraft('modal:shift-bulk') ? loadFormDraft('modal:shift-bulk', base) : base;
+    if (checkedEmployeeIds.size > 0) {
+      restored = { ...restored, employee_ids: [...checkedEmployeeIds] };
+    }
+    setBulkForm(restored);
+    bulkHydratedRef.current = true;
+    setBulkModalOpen(true);
+  };
+
+  const openDefaultModal = () => {
+    const targetEmp = selectedScheduleEmployee ?? employees[0];
+    const matchingShifts = targetEmp ? getShiftsForEmployee(targetEmp.id) : shifts;
+    const base = {
+      employee_id: targetEmp?.id ?? '',
+      shift_id: targetEmp?.default_shift?.id ?? matchingShifts[0]?.id ?? '',
+    };
+    const restored = hasFormDraft('modal:shift-default')
+      ? loadFormDraft('modal:shift-default', base)
+      : base;
+    setDefaultForm(restored.employee_id === base.employee_id ? restored : base);
+    defaultHydratedRef.current = true;
+    setDefaultModalOpen(true);
+  };
+
+  const openWeeklyModal = () => {
+    const targetEmp = selectedScheduleEmployee ?? employees[0];
+    const defaultId = employeeScheduleData?.default_shift?.id ?? '';
+    const dayMap: Record<number, string> = {
+      1: defaultId,
+      2: defaultId,
+      3: defaultId,
+      4: defaultId,
+      5: defaultId,
+      6: '',
+      7: '',
+    };
+    if (employeeScheduleData?.weekly_schedules?.length) {
+      for (const ws of employeeScheduleData.weekly_schedules) {
+        dayMap[ws.day_of_week] = ws.shift_id ?? '';
+      }
+    }
+    const empId = targetEmp?.id ?? '';
+    const key = empId ? `modal:shift-weekly:${empId}` : '';
+    const base = { employee_id: empId, days: dayMap };
+    weeklyBaselineRef.current = JSON.stringify(base);
+    setWeeklyForm(key && hasFormDraft(key) ? loadFormDraft(key, base) : base);
+    weeklyHydratedRef.current = key || null;
+    setWeeklyModalOpen(true);
+  };
+
+  const openOverrideModal = () => {
+    const targetEmp = selectedScheduleEmployee ?? employees[0];
+    const matchingShifts = targetEmp ? getShiftsForEmployee(targetEmp.id) : shifts;
+    const base = {
+      employee_id: targetEmp?.id ?? '',
+      specific_date: localToday,
+      shift_id: matchingShifts[0]?.id ?? '',
+      is_off_day: false,
+      note: '',
+    };
+    const restored = hasFormDraft('modal:shift-override')
+      ? loadFormDraft('modal:shift-override', base)
+      : base;
+    setOverrideForm(restored.employee_id === base.employee_id ? restored : base);
+    overrideHydratedRef.current = true;
+    setOverrideModalOpen(true);
+  };
+
   // Shift CRUD
   const saveShiftMutation = useMutation({
     mutationFn: async () => {
@@ -564,6 +738,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         );
       } else {
         clearFormDraft('modal:shift-bulk');
+        setCheckedEmployeeIds(new Set());
         toast.success(`Shift berhasil ditetapkan ke ${res.assigned_count} karyawan`);
         setBulkModalOpen(false);
       }
@@ -818,421 +993,389 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         </CardContent>
       </Card>
 
-      {/* Employee Shift Schedules Section */}
-      <Card>
-        <CardHeader className="flex-col items-stretch gap-3.5 border-b border-border pb-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex flex-col gap-0.5">
-              <div className="flex items-center gap-1.5">
-                <CardTitle>Penugasan &amp; Jadwal Shift Karyawan</CardTitle>
-                <InfoTooltip
-                  align="left"
-                  label="Cara kerja jadwal shift"
-                  text="Setiap karyawan memiliki 3 tingkat jadwal: (1) Shift Default sebagai cadangan, (2) Jadwal Mingguan untuk pola Senin–Minggu, dan (3) Override Tanggal Khusus yang selalu menang untuk 1 tanggal tertentu."
-                />
-              </div>
-              <p className="font-body text-body-sm text-outline">
-                Pilih karyawan untuk melihat dan mengatur jam kerja rutin maupun pengecualian tanggal tertentu.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Users className="w-4 h-4" />}
-                onClick={() => {
-                  const base = {
-                    shift_id: shifts[0]?.id ?? '',
-                    employee_ids: [] as string[],
-                  };
-                  const restored = hasFormDraft('modal:shift-bulk')
-                    ? loadFormDraft('modal:shift-bulk', base)
-                    : base;
-                  setBulkForm(restored);
-                  bulkHydratedRef.current = true;
-                  setBulkModalOpen(true);
-                }}
-              >
-                Tetapkan Massal
+      {/* Employee Shift Schedules Section — master/detail layout */}
+      <Card className="overflow-hidden">
+        {/* Compact header */}
+        <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <CardTitle>Penugasan &amp; Jadwal Shift</CardTitle>
+            <InfoTooltip
+              align="left"
+              label="Cara kerja jadwal shift"
+              text="Urutan prioritas: (1) Pengecualian tanggal selalu dipakai bila ada, (2) jika tidak, sistem memakai Jadwal Rutin hari itu, (3) hari yang belum diatur memakai Shift Default. Centang beberapa karyawan untuk menetapkan Shift Default sekaligus."
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {checkedEmployeeIds.size > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setCheckedEmployeeIds(new Set())}>
+                Batal Pilih
               </Button>
-              <InfoTooltip
-                align="right"
-                label="Info tetapkan massal"
-                text="Terapkan satu Shift Default ke banyak karyawan sekaligus dalam satu langkah tanpa mengubah override tanggal yang sudah ada."
-              />
-            </div>
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Users className="w-4 h-4" />}
+              onClick={openBulkModal}
+            >
+              {checkedEmployeeIds.size > 0
+                ? `Tetapkan Shift (${checkedEmployeeIds.size})`
+                : 'Tetapkan Massal'}
+            </Button>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface p-3">
-            <div className="flex-1 min-w-[260px] max-w-lg">
-              <Select
-                label="Karyawan"
-                aria-label="Pilih karyawan jadwal"
-                value={selectedScheduleEmployeeId}
-                onChange={(e) => setScheduleEmployeeFilter(e.target.value)}
-                options={
-                  employees.length === 0
-                    ? [{ value: '', label: 'Tidak ada karyawan' }]
-                    : employees.map((e) => ({
-                        value: e.id,
-                        label: formatEmployeeOptionLabel(e),
-                      }))
-                }
+        <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
+          {/* Left: searchable employee list */}
+          <aside className="flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-border bg-surface/40">
+            <div className="p-3 flex flex-col gap-2 border-b border-border">
+              <Input
+                aria-label="Cari karyawan"
+                placeholder="Cari nama, NIK, atau kode..."
+                leftIcon={<Search className="w-4 h-4" />}
+                value={employeeSearch}
+                onChange={(e) => setEmployeeSearch(e.target.value)}
               />
-            </div>
-
-            {(() => {
-              const selectedEmp = employees.find((e) => e.id === selectedScheduleEmployeeId);
-              if (!selectedEmp) return null;
-              return (
-                <div className="flex items-center gap-2.5 sm:pl-3 sm:border-l sm:border-border min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-brand-yn-blue/10 text-brand-yn-blue border border-brand-yn-blue/20 flex items-center justify-center font-label text-label-sm shrink-0">
-                    {getInitials(selectedEmp.full_name)}
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-label text-label-md text-on-surface-card truncate">
-                      {selectedEmp.full_name}
-                    </span>
-                    <span className="font-body text-[12px] text-outline truncate">
-                      {selectedEmp.satker?.name ?? selectedEmp.region?.name ?? 'Wilayah Aktif'} •{' '}
-                      <span className="font-mono">{formatEmployeeIdentityCode(selectedEmp, '-')}</span>
-                    </span>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-0">
-          {!selectedScheduleEmployeeId ? (
-            <div className="p-8 text-center font-body text-body-sm text-outline">
-              Pilih karyawan terlebih dahulu untuk melihat dan mengatur jadwal shift.
-            </div>
-          ) : isLoadingSchedules ? (
-            <div className="p-6 flex flex-col gap-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="h-14 rounded bg-surface-muted animate-pulse" />
-              ))}
-            </div>
-          ) : !employeeScheduleData ? (
-            <div className="p-8 text-center font-body text-body-sm text-outline">
-              Belum ada jadwal shift untuk karyawan ini.
-            </div>
-          ) : (
-            <div className="p-5 flex flex-col gap-6">
-              {/* Plain-language Priority Guide */}
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent/20 bg-accent/5 px-3.5 py-2.5 text-[12px] text-on-surface">
-                <span className="font-label text-on-surface-card mr-1">Prioritas Jadwal:</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-surface-card border border-border px-2.5 py-0.5 font-label text-outline">
-                  1. Default (Cadangan)
+              <div className="flex items-center justify-between gap-2 font-body text-[12px] text-outline">
+                <span className="tabular-nums">
+                  {filteredScheduleEmployees.length} karyawan
+                  {checkedEmployeeIds.size > 0 ? ` · ${checkedEmployeeIds.size} dipilih` : ''}
                 </span>
-                <span aria-hidden="true" className="text-outline">→</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-surface-card border border-border px-2.5 py-0.5 font-label text-on-surface">
-                  2. Mingguan (Rutin)
-                </span>
-                <span aria-hidden="true" className="text-outline">→</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-brand-yn-blue/10 border border-brand-yn-blue/30 px-2.5 py-0.5 font-label text-brand-yn-blue">
-                  3. Override (Paling Tinggi)
-                </span>
-                <InfoTooltip
-                  align="left"
-                  label="Penjelasan urutan prioritas"
-                  text="Jika ada Override pada tanggal tertentu, sistem memakai Override. Jika tidak ada, sistem memakai Jadwal Mingguan hari itu. Shift Default dipakai bila hari tersebut belum diatur di Jadwal Mingguan."
-                />
-              </div>
-
-              {/* Tier 1: Default Shift */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-surface-muted text-outline font-label text-[11px]">
-                      1
-                    </span>
-                    <span className="font-label text-label-md text-on-surface-card">
-                      Shift Default (Cadangan)
-                    </span>
-                    <InfoTooltip
-                      align="left"
-                      label="Info shift default"
-                      text="Jam kerja utama yang otomatis dipakai jika karyawan belum memiliki pengaturan pada Jadwal Mingguan."
+                {filteredScheduleEmployees.length > 0 && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      className="w-3.5 h-3.5 accent-[#0B63CE] cursor-pointer"
+                      checked={allVisibleChecked}
+                      onChange={toggleAllVisibleEmployees}
                     />
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Clock className="w-3.5 h-3.5" />}
-                    onClick={() => {
-                      const targetEmp = employees.find((e) => e.id === selectedScheduleEmployeeId) ?? employees[0];
-                      const matchingShifts = targetEmp ? getShiftsForEmployee(targetEmp.id) : shifts;
-                      const base = {
-                        employee_id: targetEmp?.id ?? '',
-                        shift_id: matchingShifts[0]?.id ?? '',
-                      };
-                      const restored = hasFormDraft('modal:shift-default')
-                        ? loadFormDraft('modal:shift-default', base)
-                        : base;
-                      setDefaultForm(restored);
-                      defaultHydratedRef.current = true;
-                      setDefaultModalOpen(true);
-                    }}
-                  >
-                    Atur Default
-                  </Button>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border border-l-4 border-l-accent bg-surface-card px-4 py-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-md bg-accent/10 text-accent flex items-center justify-center shrink-0">
-                      <Clock className="w-4 h-4" aria-hidden="true" />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="font-title text-title-sm text-on-surface-card truncate">
-                        {employeeScheduleData.default_shift
-                          ? employeeScheduleData.default_shift.name
-                          : 'Belum ditetapkan'}
-                      </span>
-                      <span className="font-body text-body-sm text-outline tabular-nums">
-                        {employeeScheduleData.default_shift
-                          ? `Jam kerja: ${formatShortShiftTime(employeeScheduleData.default_shift.start_time)} – ${formatShortShiftTime(employeeScheduleData.default_shift.end_time)}`
-                          : 'Atur shift default sebagai cadangan jadwal harian.'}
-                      </span>
-                    </div>
-                  </div>
-                  <Badge variant={employeeScheduleData.default_shift ? 'success' : 'muted'}>
-                    {employeeScheduleData.default_shift ? employeeScheduleData.default_shift.code : 'Kosong'}
-                  </Badge>
-                </div>
+                    Pilih semua
+                  </label>
+                )}
               </div>
+            </div>
 
-              {/* Tier 2: Weekly Schedule */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-surface-muted text-on-surface font-label text-[11px]">
-                      2
-                    </span>
-                    <span className="font-label text-label-md text-on-surface-card">
-                      Jadwal Mingguan (Rutin)
-                    </span>
-                    <InfoTooltip
-                      align="left"
-                      label="Info jadwal mingguan"
-                      text="Pola hari masuk (Senin–Minggu) yang berulang setiap minggu. Pilih OFF / Libur untuk hari istirahat rutin karyawan."
-                    />
-                    {(employeeScheduleData.weekly_schedules ?? []).length > 0 && (() => {
-                      const list = employeeScheduleData.weekly_schedules ?? [];
-                      const workDays = list.filter((ws) => Boolean(ws.shift_id)).length;
-                      const offDays = list.length - workDays;
-                      return (
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="accent" size="sm">{workDays} Hari Kerja</Badge>
-                          <Badge variant="muted" size="sm">{offDays} Hari Libur</Badge>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<CalendarClock className="w-3.5 h-3.5" />}
-                    onClick={() => {
-                      const targetEmp = employees.find((e) => e.id === selectedScheduleEmployeeId) ?? employees[0];
-                      const defaultId = employeeScheduleData?.default_shift?.id ?? '';
-                      const dayMap: Record<number, string> = { 1: defaultId, 2: defaultId, 3: defaultId, 4: defaultId, 5: defaultId, 6: '', 7: '' };
-                      if (employeeScheduleData?.weekly_schedules?.length) {
-                        for (const ws of employeeScheduleData.weekly_schedules) {
-                          dayMap[ws.day_of_week] = ws.shift_id ?? '';
-                        }
-                      }
-                      const empId = targetEmp?.id ?? '';
-                      const key = empId ? `modal:shift-weekly:${empId}` : '';
-                      const base = { employee_id: empId, days: dayMap };
-                      weeklyBaselineRef.current = JSON.stringify(base);
-                      setWeeklyForm(key && hasFormDraft(key) ? loadFormDraft(key, base) : base);
-                      weeklyHydratedRef.current = key || null;
-                      setWeeklyModalOpen(true);
-                    }}
-                  >
-                    Jadwal Mingguan
-                  </Button>
-                </div>
-
-                {(employeeScheduleData.weekly_schedules ?? []).length === 0 ? (
-                  <div className="rounded-md border border-dashed border-border bg-surface px-4 py-5 text-center font-body text-body-sm text-outline">
-                    Belum ada pola mingguan khusus. Saat ini karyawan mengikuti <strong>Shift Default</strong> setiap hari kerja.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-                    {(employeeScheduleData.weekly_schedules ?? []).map((ws) => {
-                      const sh = ws.shift_id ? shiftsMap.get(ws.shift_id) : null;
-                      const dayLabel = DAY_LABELS[ws.day_of_week] ?? `Hari ${ws.day_of_week}`;
-                      const isWorkDay = Boolean(ws.shift_id);
-                      const timeRange = sh
-                        ? `${formatShortShiftTime(sh.start_time)}–${formatShortShiftTime(sh.end_time)}`
-                        : null;
-                      const tooltipTitle = isWorkDay
-                        ? `${dayLabel}: ${sh?.name ?? 'Shift'}${timeRange ? ` (${timeRange})` : ''}`
-                        : `${dayLabel}: Hari libur rutin mingguan (OFF)`;
-
-                      return (
+            {filteredScheduleEmployees.length === 0 ? (
+              <p className="p-4 font-body text-body-sm text-outline text-center">
+                {employees.length === 0
+                  ? 'Belum ada karyawan pada wilayah ini.'
+                  : 'Tidak ada karyawan yang cocok dengan pencarian.'}
+              </p>
+            ) : (
+              <ul
+                role="listbox"
+                aria-label="Daftar karyawan"
+                className="overflow-y-auto max-h-64 lg:max-h-[560px] divide-y divide-border"
+              >
+                {filteredScheduleEmployees.map((emp) => {
+                  const isSelected = emp.id === selectedScheduleEmployeeId;
+                  const isChecked = checkedEmployeeIds.has(emp.id);
+                  return (
+                    <li
+                      key={emp.id}
+                      role="option"
+                      aria-selected={isSelected}
+                      className={cn(
+                        'flex items-center gap-2 px-3 py-2 transition-colors',
+                        isSelected
+                          ? 'bg-accent-bg border-l-[3px] border-l-accent pl-[9px]'
+                          : 'hover:bg-surface-muted',
+                      )}
+                    >
+                      <label
+                        title={`Pilih ${emp.full_name} untuk penetapan massal`}
+                        className="flex items-center justify-center p-1 -ml-1 rounded cursor-pointer shrink-0 hover:bg-accent/10"
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih ${emp.full_name} untuk penetapan massal`}
+                          className="w-4 h-4 accent-[#0B63CE] cursor-pointer"
+                          checked={isChecked}
+                          onChange={() => toggleCheckedEmployee(emp.id)}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setScheduleEmployeeFilter(emp.id)}
+                        className="min-w-0 flex-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded py-0.5"
+                      >
                         <div
-                          key={ws.day_of_week}
-                          title={tooltipTitle}
-                          className={
-                            isWorkDay
-                              ? 'rounded-md border border-border border-t-2 border-t-accent bg-surface-card p-3 flex flex-col gap-1.5 transition-colors hover:border-accent/50'
-                              : 'rounded-md border border-dashed border-border bg-surface-muted/70 p-3 flex flex-col gap-1.5'
-                          }
+                          className={cn(
+                            'font-label text-label-md truncate',
+                            isSelected ? 'text-on-accent-bg font-semibold' : 'text-on-surface-card',
+                          )}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className={`font-label text-label-sm ${
-                                isWorkDay ? 'text-on-surface-card' : 'text-outline'
-                              }`}
-                            >
-                              {dayLabel}
-                            </span>
-                            {!isWorkDay && (
-                              <CalendarOff className="w-3.5 h-3.5 text-outline shrink-0" aria-hidden="true" />
-                            )}
-                          </div>
-
-                          {isWorkDay ? (
+                          {emp.full_name}
+                        </div>
+                        <div className="font-body text-[12px] text-outline truncate">
+                          {emp.default_shift ? (
                             <>
-                              <span className="font-label text-[13px] leading-snug text-on-surface line-clamp-2 min-h-[2.2em]">
-                                {sh?.name ?? 'Shift'}
-                              </span>
-                              {timeRange && (
-                                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-accent tabular-nums mt-auto">
-                                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                  {timeRange}
+                              {emp.default_shift.name}
+                              {emp.default_shift.start_time && emp.default_shift.end_time && (
+                                <span className="font-mono tabular-nums">
+                                  {' '}
+                                  · {formatShortShiftTime(emp.default_shift.start_time)}–
+                                  {formatShortShiftTime(emp.default_shift.end_time)}
                                 </span>
                               )}
                             </>
                           ) : (
-                            <div className="mt-1">
-                              <Badge variant="muted" size="sm">OFF / Libur</Badge>
-                            </div>
+                            <span className="text-on-warning-bg">Belum ada shift default</span>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </aside>
 
-              {/* Tier 3: Date Overrides */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-brand-yn-blue text-on-primary font-label text-[11px]">
-                      3
-                    </span>
-                    <span className="font-label text-label-md text-on-surface-card">
-                      Override Tanggal Khusus
-                    </span>
-                    <InfoTooltip
-                      align="left"
-                      label="Info override tanggal khusus"
-                      text="Gunakan untuk menukar shift atau meliburkan karyawan pada 1 tanggal tertentu saja (mis. tugas lapangan mendadak). Menghapus override akan mengembalikan karyawan ke jadwal mingguannya."
+          {/* Right: selected employee schedule */}
+          <section className="min-w-0 p-4 flex flex-col gap-4" aria-label="Jadwal karyawan terpilih">
+            {!selectedScheduleEmployee ? (
+              <div className="py-10 text-center font-body text-body-sm text-outline">
+                Pilih karyawan di daftar untuk melihat dan mengatur jadwalnya.
+              </div>
+            ) : (
+              <>
+                {/* Employee identity + actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <UserAvatar
+                      src={selectedScheduleEmployee.avatar_url}
+                      name={selectedScheduleEmployee.full_name}
+                      size="md"
+                      variant="brand"
                     />
-                    <Badge variant={(employeeScheduleData.date_overrides ?? []).length > 0 ? 'warning' : 'muted'} size="sm">
-                      {(employeeScheduleData.date_overrides ?? []).length} Aktif
-                    </Badge>
+                    <div className="min-w-0">
+                      <div className="font-title text-title-md text-on-surface-card truncate">
+                        {selectedScheduleEmployee.full_name}
+                      </div>
+                      <div className="font-body text-[12px] text-outline truncate">
+                        {selectedScheduleEmployee.satker?.name ??
+                          selectedScheduleEmployee.region?.name ??
+                          'Wilayah Aktif'}{' '}
+                        ·{' '}
+                        <span className="font-mono">
+                          {formatEmployeeIdentityCode(selectedScheduleEmployee, '-')}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Plus className="w-3.5 h-3.5" />}
-                    onClick={() => {
-                      const targetEmp = employees.find((e) => e.id === selectedScheduleEmployeeId) ?? employees[0];
-                      const matchingShifts = targetEmp ? getShiftsForEmployee(targetEmp.id) : shifts;
-                      const base = {
-                        employee_id: targetEmp?.id ?? '',
-                        specific_date: localToday,
-                        shift_id: matchingShifts[0]?.id ?? '',
-                        is_off_day: false,
-                        note: '',
-                      };
-                      const restored = hasFormDraft('modal:shift-override')
-                        ? loadFormDraft('modal:shift-override', base)
-                        : base;
-                      setOverrideForm(restored);
-                      overrideHydratedRef.current = true;
-                      setOverrideModalOpen(true);
-                    }}
-                  >
-                    Override / Hari Off
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Clock className="w-3.5 h-3.5" />}
+                      onClick={openDefaultModal}
+                    >
+                      Shift Default
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<CalendarClock className="w-3.5 h-3.5" />}
+                      disabled={!employeeScheduleData}
+                      onClick={openWeeklyModal}
+                    >
+                      Jadwal Rutin
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Plus className="w-3.5 h-3.5" />}
+                      onClick={openOverrideModal}
+                    >
+                      Pengecualian
+                    </Button>
+                  </div>
                 </div>
 
-                {(employeeScheduleData.date_overrides ?? []).length === 0 ? (
-                  <div className="rounded-md border border-dashed border-border bg-surface px-4 py-5 text-center font-body text-body-sm text-outline">
-                    Belum ada pengecualian tanggal khusus. Karyawan mengikuti jadwal mingguan normal.
+                {isLoadingSchedules ? (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="h-20 rounded bg-surface-muted animate-pulse" />
+                    <div className="h-12 rounded bg-surface-muted animate-pulse" />
+                  </div>
+                ) : !employeeScheduleData ? (
+                  <div className="py-8 text-center font-body text-body-sm text-outline">
+                    Jadwal karyawan ini belum dapat dimuat.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto border border-border rounded-md">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-surface-muted border-b border-border">
-                        <tr>
-                          <th className="px-4 py-2.5 font-label text-label-md text-on-surface-muted whitespace-nowrap">Tanggal</th>
-                          <th className="px-4 py-2.5 font-label text-label-md text-on-surface-muted whitespace-nowrap">Perubahan Shift</th>
-                          <th className="px-4 py-2.5 font-label text-label-md text-on-surface-muted">Catatan</th>
-                          <th className="px-4 py-2.5 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">Aksi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border bg-surface-card">
-                        {employeeScheduleData.date_overrides.map((ov) => {
-                          const sh = ov.shift_id ? shiftsMap.get(ov.shift_id) : null;
-                          return (
-                            <tr key={ov.schedule_date} className="hover:bg-surface/70 transition-colors">
-                              <td className="px-4 py-3 font-mono text-mono-sm text-on-surface tabular-nums whitespace-nowrap">
-                                {formatDateShort(ov.schedule_date)}
-                              </td>
-                              <td className="px-4 py-3 font-body text-body-sm whitespace-nowrap">
-                                {ov.shift_id ? (
-                                  <Badge variant="accent">
-                                    {sh ? `${sh.name} (${formatShortShiftTime(sh.start_time)}–${formatShortShiftTime(sh.end_time)})` : ov.shift_id}
-                                  </Badge>
-                                ) : (
-                                  <Badge variant="warning">OFF / Libur</Badge>
+                  <>
+                    {/* Effective weekly schedule (default + routine merged) */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-label text-label-md text-on-surface-card">
+                          Jadwal Efektif per Minggu
+                        </h3>
+                        <div className="flex items-center gap-3 font-body text-[12px] text-outline">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
+                            Rutin
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-outline/50" aria-hidden="true" />
+                            Ikut Default
+                          </span>
+                        </div>
+                      </div>
+                      <ul className="divide-y divide-border rounded border border-border bg-surface-card overflow-hidden">
+                        {effectiveWeek.map((day) => (
+                          <li
+                            key={day.dayOfWeek}
+                            title={day.tooltip}
+                            className={cn(
+                              'flex items-center justify-between gap-3 px-3 py-2 text-body-sm',
+                              day.isOff && 'bg-surface-muted/50',
+                            )}
+                          >
+                            <div className="flex items-center gap-2 w-20 sm:w-24 shrink-0">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'w-2 h-2 rounded-full shrink-0',
+                                  day.source === 'weekly' ? 'bg-accent' : 'bg-outline/50',
                                 )}
-                              </td>
-                              <td className="px-4 py-3 font-body text-body-sm text-on-surface-muted">
-                                {ov.note ?? '—'}
-                              </td>
-                              <td className="px-4 py-3 text-right whitespace-nowrap">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="text-error hover:bg-error-bg"
-                                  disabled={deleteOverrideMutation.isPending}
-                                  leftIcon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                                  title="Hapus override dan kembalikan ke jadwal mingguan"
-                                  aria-label={`Hapus override ${ov.schedule_date}`}
-                                  onClick={() =>
-                                    setDeleteOverrideTarget({
-                                      employeeId: selectedScheduleEmployeeId,
-                                      scheduleDate: ov.schedule_date,
-                                      shiftLabel: ov.shift_id ? (sh?.name ?? ov.shift_id) : 'OFF / Libur',
-                                    })
-                                  }
+                              />
+                              <span
+                                className={cn(
+                                  'font-label text-label-md',
+                                  day.isOff ? 'text-outline' : 'text-on-surface-card',
+                                )}
+                              >
+                                {day.dayLabel}
+                              </span>
+                            </div>
+
+                            <div className="flex-1 min-w-0 truncate">
+                              {day.isOff ? (
+                                <Badge variant="muted" size="sm">
+                                  Libur
+                                </Badge>
+                              ) : day.shiftName ? (
+                                <span className="font-label text-label-md text-on-surface truncate">
+                                  {day.shiftName}
+                                </span>
+                              ) : (
+                                <span className="font-label text-label-sm text-on-warning-bg">
+                                  Belum diatur
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="shrink-0 text-right">
+                              {!day.isOff && day.timeRange ? (
+                                <span className="font-mono text-[12px] text-accent tabular-nums">
+                                  {day.timeRange}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-[12px] text-outline">—</span>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="font-body text-[12px] text-outline">
+                        Shift default:{' '}
+                        {employeeScheduleData.default_shift ? (
+                          <span className="text-on-surface">
+                            {employeeScheduleData.default_shift.name}{' '}
+                            <span className="font-mono tabular-nums">
+                              ({formatShortShiftTime(employeeScheduleData.default_shift.start_time)}–
+                              {formatShortShiftTime(employeeScheduleData.default_shift.end_time)})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-on-warning-bg">belum ditetapkan</span>
+                        )}
+                        {' · '}
+                        {weeklyWorkDays} hari kerja, {7 - weeklyWorkDays} hari libur
+                      </p>
+                    </div>
+
+                    {/* Date overrides */}
+                    <div className="flex flex-col gap-2 pt-3 border-t border-border">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-label text-label-md text-on-surface-card">
+                          Pengecualian Tanggal
+                        </h3>
+                        <Badge
+                          variant={(employeeScheduleData.date_overrides ?? []).length > 0 ? 'warning' : 'muted'}
+                          size="sm"
+                        >
+                          {(employeeScheduleData.date_overrides ?? []).length}
+                        </Badge>
+                        <InfoTooltip
+                          align="left"
+                          label="Info pengecualian tanggal"
+                          text="Menukar shift atau meliburkan karyawan pada 1 tanggal tertentu saja. Menghapusnya mengembalikan karyawan ke jadwal rutin."
+                        />
+                      </div>
+
+                      {(employeeScheduleData.date_overrides ?? []).length === 0 ? (
+                        <p className="font-body text-body-sm text-outline">
+                          Tidak ada pengecualian. Karyawan mengikuti jadwal efektif di atas.
+                        </p>
+                      ) : (
+                        <ul className="divide-y divide-border border border-border rounded">
+                          {[...employeeScheduleData.date_overrides]
+                            .sort((a, b) => a.schedule_date.localeCompare(b.schedule_date))
+                            .map((ov) => {
+                              const sh = ov.shift_id ? shiftsMap.get(ov.shift_id) : null;
+                              const isPast = ov.schedule_date < localToday;
+                              return (
+                                <li
+                                  key={ov.schedule_date}
+                                  className={cn(
+                                    'flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 py-2',
+                                    isPast && 'opacity-60',
+                                  )}
                                 >
-                                  Hapus
-                                </Button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                                  <span className="font-mono text-mono-sm text-on-surface tabular-nums whitespace-nowrap w-24 shrink-0">
+                                    {formatDateShort(ov.schedule_date)}
+                                  </span>
+                                  {ov.shift_id ? (
+                                    <Badge variant="accent" size="sm" className="shrink-0">
+                                      {sh
+                                        ? `${sh.name} ${formatShortShiftTime(sh.start_time)}–${formatShortShiftTime(sh.end_time)}`
+                                        : 'Shift khusus'}
+                                    </Badge>
+                                  ) : (
+                                    <Badge variant="warning" size="sm" className="shrink-0">
+                                      Libur
+                                    </Badge>
+                                  )}
+                                  <span className="flex-1 min-w-0 font-body text-body-sm text-on-surface-muted truncate">
+                                    {ov.note || '—'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={deleteOverrideMutation.isPending}
+                                    title="Hapus pengecualian dan kembalikan ke jadwal rutin"
+                                    aria-label={`Hapus pengecualian ${ov.schedule_date}`}
+                                    onClick={() =>
+                                      setDeleteOverrideTarget({
+                                        employeeId: selectedScheduleEmployeeId,
+                                        scheduleDate: ov.schedule_date,
+                                        shiftLabel: ov.shift_id ? (sh?.name ?? 'Shift khusus') : 'OFF / Libur',
+                                      })
+                                    }
+                                    className="p-1.5 rounded text-error hover:bg-error-bg disabled:opacity-40 shrink-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </li>
+                              );
+                            })}
+                        </ul>
+                      )}
+                    </div>
+                  </>
                 )}
-              </div>
-            </div>
-          )}
-        </CardContent>
+              </>
+            )}
+          </section>
+        </div>
       </Card>
 
       {/* Master Shift Create/Edit Modal */}
@@ -1467,6 +1610,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         preventClose={assignDefaultMutation.isPending}
         size="sm"
         title="Atur Shift Default Karyawan"
+        description="Shift cadangan yang otomatis dipakai jika hari kerja belum diatur di Jadwal Rutin mingguan dan tidak ada Pengecualian Tanggal."
         footer={
           <>
             <Button

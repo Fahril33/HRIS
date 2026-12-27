@@ -21,8 +21,12 @@ import {
   daysUntil,
   type Region,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, StatCard } from '@/components/ui';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, StatCard, UserAvatar } from '@/components/ui';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import {
+  formatRiskFlagDescription,
+  formatRiskFlagLabel,
+} from '@/features/admin-ops/attendanceAdapter';
 import {
   formatAttendanceStatusLabel,
   formatDateShort,
@@ -30,7 +34,6 @@ import {
   formatPositionLabel,
   formatShortShiftTime,
   formatTimeOnly,
-  getInitials,
   getLocalTodayIso,
 } from '@/features/admin-ops/format';
 import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModal';
@@ -98,6 +101,7 @@ export function DashboardPage() {
     notYetCount,
     livePresentPct,
     outsideRadiusRows,
+    summaryQueues,
     expiringEmployees,
     expiringTotal,
     handleRefreshAll,
@@ -242,6 +246,47 @@ export function DashboardPage() {
           </Link>
         </div>
       )}
+
+      {summaryQueues &&
+        (summaryQueues.needs_review_count > 0 ||
+          summaryQueues.pending_leave_requests > 0 ||
+          summaryQueues.daily_reports_submitted_today > 0) && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {summaryQueues.needs_review_count > 0 && (
+              <Link
+                to={`/admin/rekap?needs_review=true${regionId ? `&region_id=${encodeURIComponent(regionId)}` : ''}`}
+                className="inline-flex items-center gap-2 rounded-md border border-warning/40 bg-warning-bg px-3 py-2 font-label text-label-sm text-on-warning-bg hover:opacity-90 transition-opacity"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="tabular-nums">
+                  {summaryQueues.needs_review_count} Absensi Perlu Tinjauan
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            )}
+            {summaryQueues.pending_leave_requests > 0 && (
+              <Link
+                to={buildScopedLink('/admin/ess')}
+                className="inline-flex items-center gap-2 rounded-md border border-accent/30 bg-accent-bg px-3 py-2 font-label text-label-sm text-on-accent-bg hover:opacity-90 transition-opacity"
+              >
+                <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="tabular-nums">
+                  {summaryQueues.pending_leave_requests} Pengajuan ESS Menunggu
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            )}
+            <Link
+              to={`/admin/laporan?date_from=${encodeURIComponent(selectedDate)}&date_to=${encodeURIComponent(selectedDate)}${regionId ? `&region_id=${encodeURIComponent(regionId)}` : ''}`}
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-surface-card px-3 py-2 font-label text-label-sm text-on-surface hover:bg-surface-muted transition-colors"
+            >
+              <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+              <span className="tabular-nums">
+                {summaryQueues.daily_reports_submitted_today} Laporan Terkirim ({formatDateShort(selectedDate)})
+              </span>
+            </Link>
+          </div>
+        )}
 
       {/* Daily KPI Cards (5 balanced live metrics) */}
       <section aria-label="Indikator Kehadiran" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
@@ -389,9 +434,12 @@ export function DashboardPage() {
                       <tr key={row.id} className="hover:bg-surface transition-colors">
                         <td className="px-3 py-3">
                           <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-full bg-surface-muted text-on-surface-muted border border-border flex items-center justify-center font-label text-label-sm shrink-0">
-                              {getInitials(empName)}
-                            </div>
+                            <UserAvatar
+                              src={row.employee?.avatar_url}
+                              name={empName}
+                              size="sm"
+                              variant="muted"
+                            />
                             <div className="flex flex-col min-w-0">
                               <span className="font-label text-label-md text-on-surface-card truncate">
                                 {empName}
@@ -430,6 +478,31 @@ export function DashboardPage() {
                             <Badge variant={ATTENDANCE_STATUS_BADGE_VARIANT[row.status]}>
                               {formatAttendanceStatusLabel(row.status, row.late_minutes)}
                             </Badge>
+                            {row.needs_review && (
+                              <Badge
+                                variant="warning"
+                                icon={<ShieldAlert className="w-3 h-3" />}
+                                title={
+                                  (row.risk_flags ?? []).length > 0
+                                    ? (row.risk_flags ?? []).map(formatRiskFlagDescription).join(' ')
+                                    : 'Absensi ditandai perlu tinjauan HRD.'
+                                }
+                              >
+                                Perlu Tinjauan
+                              </Badge>
+                            )}
+                            {(row.risk_flags ?? [])
+                              .filter((f) => f.trim().toUpperCase() === 'IMPOSSIBLE_TRAVEL')
+                              .map((flag) => (
+                                <Badge
+                                  key={flag}
+                                  variant="error"
+                                  icon={<ShieldAlert className="w-3 h-3" />}
+                                  title={formatRiskFlagDescription(flag)}
+                                >
+                                  {formatRiskFlagLabel(flag)}
+                                </Badge>
+                              ))}
                             {row.is_outside_radius && (
                               <Badge variant="error" title="Absen di luar radius geofence">
                                 Luar Radius

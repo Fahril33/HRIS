@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { APP_CONSTANTS, SatkerConfigSchema } from '@hris/shared';
+import {
+  formatAttendanceReviewSummary,
+  normalizeAttendanceRecord,
+} from '@/features/admin-ops/attendanceAdapter';
 import {
   GPS_STALE_MS,
   analyzeGpsIntegrity,
+  computeBlobSha256Hex,
   computeVerificationSeal,
   detectVirtualCamera,
   evaluateRoiPixels,
@@ -167,6 +173,51 @@ describe('attendanceSecurity', () => {
       expect(sealA).toMatch(/^[0-9A-F]{8}$/);
       expect(sealA).toBe(sealB);
       expect(sealA).not.toBe(sealC);
+    });
+  });
+
+  describe('Wave 6A attendance security & HRD review integration', () => {
+    it('enforces MAX_GPS_ACCURACY_M = 150 and defaults Satker allow_business_trip to true', () => {
+      expect(APP_CONSTANTS.MAX_GPS_ACCURACY_M).toBe(150);
+      const parsedDefault = SatkerConfigSchema.parse({});
+      expect(parsedDefault.allow_business_trip).toBe(true);
+      expect(parsedDefault.allow_wfh).toBe(false);
+
+      const parsedDisabled = SatkerConfigSchema.parse({ allow_business_trip: false });
+      expect(parsedDisabled.allow_business_trip).toBe(false);
+    });
+
+    it('computes deterministic SHA-256 hex digest for selfie anti-replay guard', async () => {
+      const blob1 = new Blob(['selfie-frame-bytes-1'], { type: 'image/webp' });
+      const blob1Copy = new Blob(['selfie-frame-bytes-1'], { type: 'image/webp' });
+      const blob2 = new Blob(['selfie-frame-bytes-2'], { type: 'image/webp' });
+
+      const hash1 = await computeBlobSha256Hex(blob1);
+      const hash1Copy = await computeBlobSha256Hex(blob1Copy);
+      const hash2 = await computeBlobSha256Hex(blob2);
+
+      expect(hash1).toMatch(/^[0-9a-f]{64}$/);
+      expect(hash1).toBe(hash1Copy);
+      expect(hash1).not.toBe(hash2);
+    });
+
+    it('normalizes needs_review and risk_flags from backend attendance DTOs', () => {
+      const normalized = normalizeAttendanceRecord({
+        id: 'att-w6a',
+        user_id: 'emp-1',
+        satker_id: 'sat-1',
+        attendance_date: '2026-12-27',
+        status: 'PRESENT',
+        work_mode: 'BUSINESS_TRIP',
+        needs_review: true,
+        risk_flags: ['BUSINESS_TRIP', 'IMPOSSIBLE_TRAVEL'],
+      });
+
+      expect(normalized.needs_review).toBe(true);
+      expect(normalized.risk_flags).toEqual(['BUSINESS_TRIP', 'IMPOSSIBLE_TRAVEL']);
+      expect(formatAttendanceReviewSummary(normalized.needs_review, normalized.risk_flags)).toBe(
+        'Perlu Tinjauan (Dinas Luar, Impossible Travel)',
+      );
     });
   });
 });

@@ -15,6 +15,11 @@ import {
   stampPdfFooters,
 } from '@/features/documents/pdfLayout';
 import {
+  formatAttendanceRadiusStatus,
+  formatAttendanceReviewSummary,
+  formatWorkModeLabel,
+} from '@/features/admin-ops/attendanceAdapter';
+import {
   formatAttendanceStatusLabel,
   formatDateShort,
   formatEmployeeIdentityCode,
@@ -71,13 +76,24 @@ export async function exportDailyAttendanceToExcel(
       { header: 'Jam Pulang', width: 12, align: 'center', format: 'text' },
       { header: 'Telat (Menit)', width: 14, format: 'integer' },
       { header: 'Pulang Cepat (Menit)', width: 18, format: 'integer' },
-      { header: 'Luar Radius', width: 13, align: 'center' },
+      { header: 'Mode Kerja', width: 14, align: 'center' },
+      { header: 'Status Radius', width: 22, align: 'center' },
       { header: 'Status', width: 18 },
       { header: 'Catatan', width: 32, wrapText: true },
+      { header: 'Tinjauan / Risiko', width: 28, wrapText: true },
     ],
     rows: rows.map((row) => {
       const region = meta.regionsMap.get(row.region_id);
       const tz = region?.timezone ?? DEFAULT_TIMEZONE;
+      const reviewLabel =
+        formatAttendanceReviewSummary(
+          row.needs_review,
+          row.risk_flags,
+          row.reviewed_at,
+          row.review_note,
+        ) || '-';
+      const hasClock = Boolean(row.clock_in_at || row.clock_out_at);
+      const modeLabel = formatWorkModeLabel(row.work_mode) || (hasClock ? 'WFO' : '-');
       return [
         formatEmployeeIdentityCode(row.employee, '-'),
         row.employee?.full_name ?? '-',
@@ -90,9 +106,11 @@ export async function exportDailyAttendanceToExcel(
         formatTimeOnly(row.clock_out_at, tz),
         row.late_minutes ?? 0,
         row.early_leave_minutes ?? 0,
-        row.is_outside_radius ? 'Ya' : 'Tidak',
+        modeLabel,
+        formatAttendanceRadiusStatus(row, false),
         ATTENDANCE_STATUS_LABELS[row.status] ?? row.status,
         row.notes ?? '',
+        reviewLabel,
       ];
     }),
     emptyMessage: 'Tidak ada data absensi pada filter dan periode yang dipilih.',
@@ -124,6 +142,13 @@ export function exportDailyAttendanceToPdf(
         ? rows.map((row) => {
             const region = meta.regionsMap.get(row.region_id);
             const tz = region?.timezone ?? DEFAULT_TIMEZONE;
+            const statusText = formatAttendanceStatusLabel(row.status, row.late_minutes);
+            const reviewText = formatAttendanceReviewSummary(
+              row.needs_review,
+              row.risk_flags,
+              row.reviewed_at,
+              row.review_note,
+            );
             return [
               formatEmployeeIdentityCode(row.employee, '-'),
               row.employee?.full_name ?? '-',
@@ -133,8 +158,8 @@ export function exportDailyAttendanceToPdf(
               formatTimeOnly(row.clock_in_at, tz),
               formatTimeOnly(row.clock_out_at, tz),
               row.late_minutes > 0 ? `${row.late_minutes}m` : '-',
-              row.is_outside_radius ? 'Luar' : 'Dalam',
-              formatAttendanceStatusLabel(row.status, row.late_minutes),
+              formatAttendanceRadiusStatus(row, true),
+              reviewText ? `${statusText} [${reviewText}]` : statusText,
             ];
           })
         : [['', 'Tidak ada data absensi pada filter dan periode yang dipilih.', '', '', '', '', '', '', '', '']],

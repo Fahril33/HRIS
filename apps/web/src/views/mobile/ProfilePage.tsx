@@ -2,17 +2,16 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Award,
-  Banknote,
+  Camera,
   ChevronRight,
   Edit3,
   Eye,
   EyeOff,
-  FileText,
   Headphones,
   KeyRound,
   LayoutDashboard,
   LogOut,
+  MessageCircle,
   Phone,
 } from 'lucide-react';
 import {
@@ -22,7 +21,7 @@ import {
   SelfProfileUpdateSchema,
   USER_ROLE_LABELS,
 } from '@hris/shared';
-import { Badge, Button, Card, CardContent, Input, Modal, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Input, Modal, UserAvatar, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { formatEmployeeIdentityCode, formatPositionLabel } from '@/features/admin-ops/format';
@@ -34,10 +33,15 @@ import {
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
 import { formatMediumDateId } from '@/features/mobile/formatters';
+import { AvatarUploadModal } from '@/features/profile/AvatarUploadModal';
 import type { AuthMeProfile } from '@/features/mobile/types';
+
+const ADMIN_WILAYAH_WA_DISPLAY = '+62 822-9922-8847';
+const ADMIN_WILAYAH_WA_NUMBER = '6282299228847';
 
 interface BackendMeProfile extends AuthMeProfile {
   nik?: string | null;
+  avatar_url?: string | null;
   account_status?: string;
   is_location_locked?: boolean;
   is_shift_locked?: boolean;
@@ -55,15 +59,6 @@ interface BackendMeProfile extends AuthMeProfile {
     start_time: string;
     end_time: string;
   } | null;
-}
-
-function getInitials(name: string): string {
-  return name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
-    .join('');
 }
 
 export function ProfilePage() {
@@ -90,6 +85,7 @@ export function ProfilePage() {
 
   const [helpOpen, setHelpOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
 
   const { data: profile } = useQuery({
     queryKey: ['auth', 'me'],
@@ -144,6 +140,7 @@ export function ProfilePage() {
     ? profile.account_status === 'ACTIVE'
     : profile?.is_active !== false;
   const displayName = profile?.full_name ?? user?.full_name ?? 'Karyawan';
+  const avatarUrl = profile?.avatar_url ?? user?.avatar_url ?? null;
 
   const handleSavePhone = async (e: FormEvent) => {
     e.preventDefault();
@@ -263,12 +260,32 @@ export function ProfilePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Employee Identity Card (Object Case: Worker Avatar on #F9F8F6/#FFFFFF with #0022B8 subtle accent) */}
+      {/* Employee Identity Card */}
       <Card className="border-t-2 border-t-brand-yn-blue">
         <CardContent className="p-4 flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-full bg-surface-user text-brand-yn-blue font-title text-title-lg flex items-center justify-center border-2 border-brand-yn-blue/25 shrink-0">
-            {getInitials(displayName)}
-          </div>
+          <button
+            type="button"
+            data-testid="mobile-profil-avatar-btn"
+            onClick={() => setAvatarModalOpen(true)}
+            aria-label="Ubah foto profil"
+            title="Ubah foto profil"
+            className="relative group rounded-full shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <UserAvatar
+              src={avatarUrl}
+              name={displayName}
+              size="lg"
+              variant="brand"
+              previewable={false}
+              className="border-2 border-brand-yn-blue/25"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-surface-card border border-border shadow-sm flex items-center justify-center text-brand-yn-blue group-hover:bg-accent group-hover:text-on-accent transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+            </span>
+          </button>
           <div className="flex-1 min-w-0 flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-title text-title-md text-on-surface-card truncate">
@@ -360,75 +377,9 @@ export function ProfilePage() {
 
       {/* Menu List */}
       <section
-        aria-label="Menu Akun & Penggajian"
+        aria-label="Pengaturan & Bantuan Akun"
         className="bg-surface-card border border-border rounded-md shadow-sm divide-y divide-border overflow-hidden"
       >
-        <Link
-          to="/m/ess"
-          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded bg-accent-bg text-on-accent-bg flex items-center justify-center shrink-0">
-              <FileText className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label text-label-lg text-on-surface-card">
-                Pengajuan Cuti &amp; Sakit (ESS)
-              </span>
-              <span className="font-body text-body-sm text-outline truncate">
-                Ajukan cuti, izin, sakit &amp; pantau sisa kuota
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
-          </div>
-        </Link>
-
-        <Link
-          to="/m/slip"
-          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded bg-accent-bg text-on-accent-bg flex items-center justify-center shrink-0">
-              <Banknote className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label text-label-lg text-on-surface-card">
-                Slip Gaji &amp; Rincian Potongan
-              </span>
-              <span className="font-body text-body-sm text-outline truncate">
-                Lihat rincian pendapatan &amp; potongan bulanan
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
-          </div>
-        </Link>
-
-        <Link
-          to="/m/leaderboard"
-          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-surface transition-colors duration-state-change ease-state-change"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded bg-warning-bg text-on-warning-bg flex items-center justify-center shrink-0">
-              <Award className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label text-label-lg text-on-surface-card">
-                Peringkat Kepatuhan
-              </span>
-              <span className="font-body text-body-sm text-outline truncate">
-                Lihat skor kehadiran &amp; laporan harian bulanan
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <ChevronRight className="w-4 h-4 text-outline" aria-hidden="true" />
-          </div>
-        </Link>
-
         <button
           type="button"
           disabled={isOffline}
@@ -528,8 +479,22 @@ export function ProfilePage() {
         preventClose={savingPhone}
         title="Ubah Nomor Telepon"
         size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={savingPhone}
+              onClick={() => setPhoneModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button type="submit" form="mobile-profile-phone-form" variant="primary" loading={savingPhone}>
+              Simpan
+            </Button>
+          </>
+        }
       >
-        <form noValidate onSubmit={(e) => void handleSavePhone(e)} className="flex flex-col gap-4">
+        <form id="mobile-profile-phone-form" noValidate onSubmit={(e) => void handleSavePhone(e)} className="flex flex-col gap-4">
           <Input
             label="Nomor Telepon / WhatsApp"
             type="tel"
@@ -543,18 +508,6 @@ export function ProfilePage() {
             hint="Gunakan format angka (08... atau +62...). Kosongkan untuk menghapus nomor."
             error={phoneError ?? undefined}
           />
-          <div className="flex items-center justify-end gap-2.5">
-            <Button
-              variant="secondary"
-              disabled={savingPhone}
-              onClick={() => setPhoneModalOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button type="submit" variant="primary" loading={savingPhone}>
-              Simpan
-            </Button>
-          </div>
         </form>
       </Modal>
 
@@ -568,8 +521,22 @@ export function ProfilePage() {
         title="Ubah Kata Sandi"
         description="Gunakan 8–72 karakter. Setelah berhasil, semua sesi aktif akan keluar dan Anda perlu masuk ulang."
         size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={savingPassword}
+              onClick={() => setPasswordModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button type="submit" form="mobile-profile-password-form" variant="primary" loading={savingPassword}>
+              Simpan Sandi
+            </Button>
+          </>
+        }
       >
-        <form noValidate onSubmit={(e) => void handleChangePassword(e)} className="flex flex-col gap-4">
+        <form id="mobile-profile-password-form" noValidate onSubmit={(e) => void handleChangePassword(e)} className="flex flex-col gap-4">
           <Input
             label="Kata Sandi Saat Ini"
             type={showCurrentPassword ? 'text' : 'password'}
@@ -627,18 +594,6 @@ export function ProfilePage() {
               {passwordError}
             </div>
           )}
-          <div className="flex items-center justify-end gap-2.5">
-            <Button
-              variant="secondary"
-              disabled={savingPassword}
-              onClick={() => setPasswordModalOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button type="submit" variant="primary" loading={savingPassword}>
-              Simpan Sandi
-            </Button>
-          </div>
         </form>
       </Modal>
 
@@ -649,27 +604,66 @@ export function ProfilePage() {
         title="Hubungi Admin Wilayah"
         size="sm"
         footer={
-          <Button variant="primary" size="sm" onClick={() => setHelpOpen(false)}>
-            Tutup
-          </Button>
+          <div className="flex items-center justify-end gap-2 w-full">
+            <Button variant="secondary" size="sm" onClick={() => setHelpOpen(false)}>
+              Tutup
+            </Button>
+            <a
+              href={`https://wa.me/${ADMIN_WILAYAH_WA_NUMBER}?text=${encodeURIComponent(
+                [
+                  `Halo Admin Wilayah ${profile?.region?.name ?? satkerName ?? ''},`.trim(),
+                  '',
+                  'Saya membutuhkan bantuan terkait akun/kehadiran HRIS:',
+                  `• Nama: ${displayName}`,
+                  `• NIK / Kode: ${formatEmployeeIdentityCode(profile ?? user, '-')}`,
+                  `• Satker: ${satkerName ?? profile?.region?.name ?? '-'}`,
+                  '• Keperluan: ',
+                  '',
+                  'Terima kasih.',
+                ].join('\n'),
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded bg-success px-3.5 py-2 font-label text-label-sm text-white hover:opacity-90 transition-opacity"
+            >
+              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+              Chat WhatsApp
+            </a>
+          </div>
         }
       >
-        <div className="flex flex-col gap-2.5 font-body text-body-md text-on-surface-muted">
-          <p>
-            Wilayah Operasional:{' '}
-            <span className="font-label text-on-surface">
-              {profile?.region?.name ?? 'Indonesia'}
-            </span>
-          </p>
-          <p>
-            Untuk kendala koreksi absensi, perubahan titik site penempatan, atau pembaruan kontrak, silakan hubungi koordinator lapangan atau Admin HR wilayah Anda dengan menyertakan{' '}
+        <div className="flex flex-col gap-3 font-body text-body-md text-on-surface-muted">
+          <div className="rounded border border-border bg-surface p-3 flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-body-sm text-outline">Wilayah Operasional</span>
+              <span className="font-label text-body-sm text-on-surface">
+                {profile?.region?.name ?? satkerName ?? 'Indonesia'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-body-sm text-outline">WhatsApp Admin</span>
+              <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                {ADMIN_WILAYAH_WA_DISPLAY}
+              </span>
+            </div>
+          </div>
+          <p className="text-body-sm">
+            Untuk kendala koreksi absensi, perubahan titik site penempatan, atau pembaruan kontrak, klik{' '}
+            <span className="font-label text-on-surface">Chat WhatsApp</span> agar format identitas Anda (Nama, NIK/Kode{' '}
             <span className="font-mono text-mono-sm text-on-surface">
-              NIK {profile?.employee_code ?? user?.employee_code ?? '-'}
+              {formatEmployeeIdentityCode(profile ?? user, '-')}
             </span>
-            .
+            , dan Satker) otomatis terisi di kotak pesan.
           </p>
         </div>
       </Modal>
+      {/* Avatar Upload / Delete Modal */}
+      <AvatarUploadModal
+        open={avatarModalOpen}
+        onClose={() => setAvatarModalOpen(false)}
+        currentAvatarUrl={avatarUrl}
+        displayName={displayName}
+      />
     </div>
   );
 }

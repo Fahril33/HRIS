@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { DEFAULT_TIMEZONE, type Region, type RegionTimezone } from '@hris/shared';
+import { DEFAULT_TIMEZONE, REGION_TIMEZONES, type Region, type RegionTimezone } from '@hris/shared';
 import { useAuth } from '../auth/AuthContext';
 import { apiClient, configureApiClient } from '../connection/apiClient';
 
@@ -75,10 +75,26 @@ export function RegionFilterProvider({ children }: { children: ReactNode }) {
     [regionId, regions],
   );
 
-  const activeTimezone: RegionTimezone = activeRegion?.timezone ?? DEFAULT_TIMEZONE;
+  const browserRegionTimezone = useMemo<RegionTimezone | null>(() => {
+    if (typeof Intl === 'undefined') return null;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return (REGION_TIMEZONES as readonly string[]).includes(tz) ? (tz as RegionTimezone) : null;
+  }, []);
 
-  // Only override X-Request-Timezone when an admin has an explicit Satker timezone selected;
-  // otherwise let apiClient detect the employee/user's local browser timezone.
+  const commonSatkerTimezone = useMemo<RegionTimezone | null>(() => {
+    const distinct = new Set(regions.map((r) => r.timezone).filter(Boolean));
+    return distinct.size === 1 ? (Array.from(distinct)[0] as RegionTimezone) : null;
+  }, [regions]);
+
+  // Priority when viewing "Semua Wilayah":
+  // 1. Selected Satker timezone
+  // 2. Admin's local browser timezone (if WIB/WITA/WIT)
+  // 3. Common timezone shared by all Satkers (e.g. all WITA)
+  // 4. DEFAULT_TIMEZONE fallback
+  const activeTimezone: RegionTimezone =
+    activeRegion?.timezone ?? browserRegionTimezone ?? commonSatkerTimezone ?? DEFAULT_TIMEZONE;
+
+  // Keep X-Request-Timezone header consistent with activeTimezone / browser timezone.
   useEffect(() => {
     const browserTz =
       typeof Intl !== 'undefined'

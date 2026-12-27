@@ -28,6 +28,7 @@ export interface EmployeeRef {
   employee_code: string;
   full_name: string;
   position: string | null;
+  avatar_url?: string | null;
   region_id?: string | null;
 }
 
@@ -82,9 +83,13 @@ export interface EmployeeShiftWithRelations extends EmployeeShift {
 }
 
 export interface AttendanceWithRelations extends Attendance {
+  work_mode?: string;
   employee?: EmployeeRef | null;
   work_location?: WorkLocationRef | null;
   shift?: ShiftRef | null;
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  review_note?: string | null;
 }
 
 export interface EssRequestWithEmployee extends EssRequest {

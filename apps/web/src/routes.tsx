@@ -1,4 +1,4 @@
-import { Suspense, type ReactNode } from 'react';
+import { Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ADMIN_ROLES, isAdminRole } from '@hris/shared';
 import { OfflineSessionGate, RequireAuth, RequireRole, useAuth } from '@/core/auth/AuthContext';
@@ -14,7 +14,7 @@ const RegisterPage = retryableLazy(routeImporters['/register']);
 const AttendanceHomePage = retryableLazy(routeImporters['/m/absen']);
 const AttendanceHistoryPage = retryableLazy(routeImporters['/m/riwayat']);
 const DailyReportsPage = retryableLazy(routeImporters['/m/laporan']);
-const LeaderboardPage = retryableLazy(routeImporters['/m/leaderboard']);
+const LeaderboardPage = retryableLazy(routeImporters['/admin/leaderboard']);
 const EssRequestPage = retryableLazy(routeImporters['/m/ess']);
 const PayslipLoansPage = retryableLazy(routeImporters['/m/slip']);
 const ProfilePage = retryableLazy(routeImporters['/m/profil']);
@@ -74,9 +74,49 @@ function RootRedirect() {
   return <Navigate to={isAdminRole(user.role) ? '/admin/dashboard' : '/m/absen'} replace />;
 }
 
+function HashAutoScroll() {
+  const { pathname, hash, key } = useLocation();
+
+  useEffect(() => {
+    if (!hash || hash.length <= 1) return;
+    const targetId = decodeURIComponent(hash.slice(1));
+    let cancelled = false;
+    let rafId = 0;
+    const deadline = performance.now() + 2500;
+
+    const tryScroll = () => {
+      if (cancelled) return;
+      const el = document.getElementById(targetId);
+      if (el) {
+        // Wait one extra frame so layout & sticky headers settle before scrolling.
+        rafId = window.requestAnimationFrame(() => {
+          if (!cancelled) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+        return;
+      }
+      if (performance.now() < deadline) {
+        rafId = window.requestAnimationFrame(tryScroll);
+      }
+    };
+
+    tryScroll();
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [pathname, hash, key]);
+
+  return null;
+}
+
 export function AppRoutes() {
   return (
-    <Routes>
+    <>
+      <HashAutoScroll />
+      <Routes>
       <Route path="/" element={<RootRedirect />} />
       <Route
         path="/login"
@@ -113,7 +153,7 @@ export function AppRoutes() {
         <Route path="absen" element={<AttendanceHomePage />} />
         <Route path="riwayat" element={<AttendanceHistoryPage />} />
         <Route path="laporan" element={<DailyReportsPage />} />
-        <Route path="leaderboard" element={<LeaderboardPage />} />
+        <Route path="leaderboard" element={<Navigate to="/m/riwayat" replace />} />
         <Route path="ess" element={<EssRequestPage />} />
         <Route path="slip" element={<PayslipLoansPage />} />
         <Route path="profil" element={<ProfilePage />} />
@@ -152,6 +192,7 @@ export function AppRoutes() {
       </Route>
 
       <Route path="*" element={<RootRedirect />} />
-    </Routes>
+      </Routes>
+    </>
   );
 }

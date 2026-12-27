@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Eye, FileDown, FileText, RefreshCw, Search } from 'lucide-react';
-import { Badge, Button, Card, CardContent, DataTable, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, DataTable, InfoTooltip, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
@@ -12,12 +13,13 @@ import type { DailyReportDTO, DailyReportSettingsData } from '@/features/daily-r
 export function DailyReportsAdminPage() {
   const { hasRole } = useAuth();
   const { regionId } = useRegionFilter();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const isSuperAdmin = hasRole('super_admin');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [dateFrom, setDateFrom] = useState(() => searchParams.get('date_from') ?? '');
+  const [dateTo, setDateTo] = useState(() => searchParams.get('date_to') ?? '');
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -216,14 +218,25 @@ export function DailyReportsAdminPage() {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {isSuperAdmin && settings && (
-              <Button
-                variant={settings.backdate_enabled ? 'dark' : 'secondary'}
-                size="md"
-                loading={toggleBackdateMutation.isPending}
-                onClick={() => setBackdateConfirmNext(!settings.backdate_enabled)}
-              >
-                {settings.backdate_enabled ? 'Backdate: Aktif' : 'Backdate: Nonaktif'}
-              </Button>
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  variant={settings.backdate_enabled ? 'dark' : 'secondary'}
+                  size="md"
+                  loading={toggleBackdateMutation.isPending}
+                  onClick={() => setBackdateConfirmNext(!settings.backdate_enabled)}
+                >
+                  {settings.backdate_enabled ? 'Backdate: Aktif' : 'Backdate: Nonaktif'}
+                </Button>
+                <InfoTooltip
+                  align="right"
+                  label="Info toggle backdate laporan harian"
+                  text={
+                    settings.backdate_enabled
+                      ? `Mode Backdate aktif: seluruh karyawan dapat membuat laporan untuk tanggal sebelumnya (${formatDateShort(settings.min_allowed_date)} s.d. ${formatDateShort(settings.max_allowed_date)}).`
+                      : 'Mode Backdate nonaktif: karyawan hanya dapat membuat laporan untuk tanggal berjalan. Aktifkan untuk mengizinkan laporan tanggal sebelumnya sesuai batas server.'
+                  }
+                />
+              </div>
             )}
             <Button
               variant="secondary"

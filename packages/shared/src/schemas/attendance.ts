@@ -34,6 +34,8 @@ export const AttendanceSchema = z
     early_leave_minutes: z.number().int(),
     status: z.enum(ATTENDANCE_STATUSES),
     is_outside_radius: z.boolean(),
+    needs_review: z.boolean().optional(),
+    risk_flags: z.array(z.string()).optional(),
     notes: z.string().nullable(),
     ess_request_id: UuidSchema.nullable(),
     corrected_by: UuidSchema.nullable(),
@@ -50,7 +52,7 @@ const ClockBaseSchema = z.object({
     .min(0)
     .max(APP_CONSTANTS.MAX_GPS_ACCURACY_M, 'Akurasi GPS terlalu rendah'),
   photo_path: z.string().min(1, 'Foto selfie wajib'),
-  notes: z.string().trim().max(500).optional(),
+  notes: z.string().trim().max(255, 'Catatan maksimal 255 karakter').optional(),
 });
 
 /** Client-side payload; `is_outside_radius` & `is_flexible_location` are computed client-side for UX. */

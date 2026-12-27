@@ -334,8 +334,8 @@ export function GeofenceMap({
                   radius={radius}
                   interactive={false}
                   pathOptions={{
-                    color: isSelected ? '#0022B8' : loc.is_active ? '#0022B8' : '#5B677A',
-                    fillColor: isSelected ? '#0022B8' : loc.is_active ? '#0022B8' : '#5B677A',
+                    color: isSelected ? '#0B63CE' : loc.is_active ? '#0B63CE' : '#5B677A',
+                    fillColor: isSelected ? '#0B63CE' : loc.is_active ? '#0B63CE' : '#5B677A',
                     fillOpacity: isSelected ? 0.16 : 0.08,
                     weight: isSelected ? 2 : 1.5,
                   }}

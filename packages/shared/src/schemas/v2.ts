@@ -48,6 +48,7 @@ export type LateFineTier = z.infer<typeof LateFineTierSchema>;
 export const SatkerConfigSchema = z.object({
   require_selfie: z.boolean().default(true),
   allow_wfh: z.boolean().default(false),
+  allow_business_trip: z.boolean().default(true),
   allow_early_clock_out: z.boolean().default(false),
   default_late_tolerance_minutes: z.coerce.number().int().min(0).max(120).default(5),
   cutoff_day: z.coerce.number().int().min(1).max(31).default(31),

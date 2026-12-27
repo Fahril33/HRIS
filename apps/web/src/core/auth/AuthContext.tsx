@@ -111,6 +111,7 @@ interface RawV2User {
   employee_code?: string | null;
   full_name: string;
   email?: string | null;
+  avatar_url?: string | null;
   role: string;
   satker?: { id: string } | null;
 }
@@ -138,6 +139,7 @@ function normalizeUserIdentity(raw: AuthUser | RawV2User): AuthUser {
       employee_code: v2.employee_code ?? v2.nik ?? '-',
       full_name: v2.full_name,
       email: v2.email ?? null,
+      avatar_url: v2.avatar_url ?? null,
       role: mapV2Role(v2.role),
       region_id: v2.satker?.id ?? null,
       work_location_id: v2.satker?.id ?? null,

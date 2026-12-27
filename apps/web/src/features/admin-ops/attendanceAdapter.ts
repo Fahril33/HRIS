@@ -7,6 +7,7 @@ export interface BackendAttendanceDTO {
   employee_id?: string;
   employee_name?: string | null;
   employee_code?: string | null;
+  employee_avatar_url?: string | null;
   position_name?: string | null;
   satker_id?: string;
   region_id?: string;
@@ -43,6 +44,11 @@ export interface BackendAttendanceDTO {
   fine_amount_idr?: number;
   leave_request_id?: string | null;
   is_outside_radius?: boolean;
+  needs_review?: boolean;
+  risk_flags?: string[] | null;
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  review_note?: string | null;
   is_corrected?: boolean;
   corrected_by?: string | null;
   corrected_at?: string | null;
@@ -98,6 +104,111 @@ export interface NormalizedAttendance extends AttendanceWithRelations {
   work_mode?: string;
   work_duration_minutes?: number | null;
   fine_amount_idr?: number;
+  needs_review?: boolean;
+  risk_flags?: string[];
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  review_note?: string | null;
+}
+
+export const RISK_FLAG_LABELS: Record<string, string> = {
+  BUSINESS_TRIP: 'Dinas Luar',
+  IMPOSSIBLE_TRAVEL: 'Impossible Travel',
+  OUTSIDE_RADIUS: 'Luar Radius',
+};
+
+const NON_CLOCK_STATUSES = new Set<AttendanceStatus>([
+  'leave',
+  'sick',
+  'permit',
+  'unpaid_leave',
+  'alpha',
+  'holiday',
+  'off',
+]);
+
+export function isGeofenceExemptMode(workMode?: string | null): boolean {
+  if (!workMode) return false;
+  const upper = workMode.trim().toUpperCase();
+  return upper === 'WFH' || upper === 'BUSINESS_TRIP';
+}
+
+export function formatWorkModeLabel(workMode?: string | null): string {
+  if (!workMode) return '';
+  switch (workMode.trim().toUpperCase()) {
+    case 'WFO':
+      return 'WFO';
+    case 'WFH':
+      return 'WFH';
+    case 'BUSINESS_TRIP':
+      return 'Dinas Luar';
+    default:
+      return workMode;
+  }
+}
+
+export function formatAttendanceRadiusStatus(
+  row: {
+    status?: AttendanceStatus | string;
+    work_mode?: string | null;
+    is_outside_radius?: boolean;
+    clock_in_at?: string | null;
+    clock_out_at?: string | null;
+  },
+  compact = false,
+): string {
+  const hasClock = Boolean(row.clock_in_at || row.clock_out_at);
+  if (!hasClock && row.status && NON_CLOCK_STATUSES.has(row.status as AttendanceStatus)) {
+    return '—';
+  }
+  const upperMode = row.work_mode?.trim().toUpperCase();
+  if (upperMode === 'WFH') {
+    return compact ? 'WFH' : 'WFH (Bebas Radius)';
+  }
+  if (upperMode === 'BUSINESS_TRIP') {
+    return compact ? 'Dinas Luar' : 'Dinas Luar (Bebas Radius)';
+  }
+  if (row.is_outside_radius) {
+    return compact ? 'Luar' : 'Luar Radius';
+  }
+  if (!hasClock) {
+    return '—';
+  }
+  return compact ? 'Dalam' : 'Dalam Radius';
+}
+
+export function formatRiskFlagLabel(flag: string): string {
+  const key = flag.trim().toUpperCase();
+  return RISK_FLAG_LABELS[key] ?? flag;
+}
+
+export function formatRiskFlagDescription(flag: string): string {
+  switch (flag.trim().toUpperCase()) {
+    case 'BUSINESS_TRIP':
+      return 'Absensi mode Dinas Luar di luar kantor — perlu tinjauan penugasan HRD.';
+    case 'IMPOSSIBLE_TRAVEL':
+      return 'Anomali perpindahan titik masuk ke pulang (>5 km dengan kecepatan rata-rata >150 km/jam).';
+    default:
+      return `Penanda tinjauan: ${flag}`;
+  }
+}
+
+export function formatAttendanceReviewSummary(
+  needsReview?: boolean,
+  riskFlags?: readonly string[] | null,
+  reviewedAt?: string | null,
+  reviewNote?: string | null,
+): string {
+  const flags = (riskFlags ?? []).filter((f) => typeof f === 'string' && f.trim().length > 0);
+  const labels = flags.map(formatRiskFlagLabel).join(', ');
+  if (needsReview) {
+    return labels ? `Perlu Tinjauan (${labels})` : 'Perlu Tinjauan';
+  }
+  if (reviewedAt) {
+    const base = labels ? `Sudah Ditinjau (${labels})` : 'Sudah Ditinjau';
+    return reviewNote?.trim() ? `${base} — ${reviewNote.trim()}` : base;
+  }
+  return labels;
 }
 
 export function normalizeAttendanceRecord(
@@ -112,11 +223,25 @@ export function normalizeAttendanceRecord(
   const clockInDist = raw.clock_in_distance_m ?? raw.clock_in_distance_meters ?? null;
   const clockOutDist = raw.clock_out_distance_m ?? raw.clock_out_distance_meters ?? null;
   const radiusLimit = satker?.radius_meters;
+  const normalizedWorkMode = raw.work_mode ? raw.work_mode.trim().toUpperCase() : undefined;
+  const geofenceExempt = isGeofenceExemptMode(normalizedWorkMode);
+  const hasClockActivity = Boolean(raw.clock_in_at || raw.clock_out_at);
+  const hasOutsideRiskFlag =
+    Array.isArray(raw.risk_flags) &&
+    raw.risk_flags.some((f) => typeof f === 'string' && f.trim().toUpperCase() === 'OUTSIDE_RADIUS');
   const computedOutside =
-    typeof radiusLimit === 'number' && radiusLimit > 0
+    !geofenceExempt &&
+    hasClockActivity &&
+    typeof radiusLimit === 'number' &&
+    radiusLimit > 0
       ? (clockInDist !== null && clockInDist > radiusLimit) ||
         (clockOutDist !== null && clockOutDist > radiusLimit)
       : false;
+  const resolvedOutsideRadius = geofenceExempt
+    ? false
+    : raw.is_outside_radius !== undefined
+      ? Boolean(raw.is_outside_radius)
+      : hasOutsideRiskFlag || computedOutside;
 
   return {
     id: raw.id,
@@ -140,10 +265,17 @@ export function normalizeAttendanceRecord(
     clock_out_photo_path: raw.clock_out_photo_path ?? raw.clock_out_selfie_url ?? null,
     late_minutes: raw.late_minutes ?? 0,
     early_leave_minutes: raw.early_leave_minutes ?? 0,
-    work_mode: raw.work_mode,
+    work_mode: normalizedWorkMode,
     work_duration_minutes: raw.work_duration_minutes ?? null,
     fine_amount_idr: raw.fine_amount_idr ?? 0,
-    is_outside_radius: raw.is_outside_radius ?? computedOutside,
+    is_outside_radius: resolvedOutsideRadius,
+    needs_review: Boolean(raw.needs_review),
+    risk_flags: Array.isArray(raw.risk_flags)
+      ? raw.risk_flags.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+      : [],
+    reviewed_at: raw.reviewed_at ?? null,
+    reviewed_by: raw.reviewed_by ?? null,
+    review_note: raw.review_note ?? null,
     ess_request_id: raw.leave_request_id ?? null,
     notes: raw.notes ?? raw.correction_reason ?? raw.clock_in_notes ?? raw.clock_out_notes ?? null,
     corrected_by: raw.corrected_by ?? null,
@@ -154,6 +286,7 @@ export function normalizeAttendanceRecord(
       id: employeeId,
       employee_code: matchedEmp?.nik || matchedEmp?.employee_code || raw.employee_code || '-',
       full_name: raw.employee_name ?? matchedEmp?.full_name ?? 'Karyawan',
+      avatar_url: raw.employee_avatar_url ?? matchedEmp?.avatar_url ?? null,
       position:
         raw.position_name ??
         (typeof matchedEmp?.position === 'string'

@@ -231,8 +231,24 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
     expect(clockInBodyText).toContain('name="selfie"');
   });
 
-  test('Mobile /m/riwayat opens attendance detail modal and loads signed selfie', async ({ page }) => {
+  test('Mobile /m/absen daily history section opens attendance detail modal and loads signed selfie', async ({ page }) => {
     await mockAuthSession(page);
+
+    await page.route('**/api/v1/attendances/today', (route) =>
+      jsonOk(route, {
+        server_time: '2026-12-18T10:00:00Z',
+        satker,
+        active_shift: shiftPagi,
+        available_shifts: [shiftPagi],
+        is_location_locked: true,
+        is_shift_locked: true,
+        is_holiday: false,
+        holiday_name: null,
+        attendance: null,
+        can_clock_in: true,
+        can_clock_out: false,
+      }),
+    );
 
     await page.route('**/api/v1/attendances?*', (route) =>
       jsonOk(route, [
@@ -257,7 +273,7 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
       ]),
     );
 
-    await page.goto('/m/riwayat');
+    await page.goto('/m/absen');
     const item = page.getByTestId('mobile-riwayat-item').first();
     await expect(item).toBeVisible();
     await item.click();

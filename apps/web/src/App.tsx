@@ -9,9 +9,15 @@ import { RegionFilterProvider } from '@/core/region/RegionFilterContext';
 import { LayoutPreferenceProvider } from '@/core/ui/LayoutPreferenceContext';
 import { registerServiceWorker } from '@/core/pwa/registerServiceWorker';
 import { subscribeCrossTabQuerySync } from '@/core/query/realtimeSync';
+import { useSyncVersionsPolling } from '@/core/query/useSyncVersionsPolling';
 import { RouteErrorBoundary, ToastProvider } from '@/components/ui';
 import { DownloadNotice } from '@/features/documents/DownloadNotice';
 import { AppRoutes } from './routes';
+
+function SyncVersionsPoller() {
+  useSyncVersionsPolling();
+  return null;
+}
 
 function RootRouteBoundary() {
   const location = useLocation();
@@ -56,6 +62,7 @@ export function App() {
       <BrowserRouter>
         <ConnectionProvider>
           <AuthProvider>
+            <SyncVersionsPoller />
             <RegionFilterProvider>
               <LayoutPreferenceProvider>
                 <ToastProvider>
