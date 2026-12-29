@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import {
   ATTENDANCE_STATUSES,
@@ -25,7 +26,7 @@ import {
 import { Badge, Button, Card, DataTable, Input, QueryErrorState, RefreshButton, Select, UserAvatar, useToast } from '@/components/ui';
 import { ApiClientError } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
-import { AttendanceCorrectionModal } from '@/features/admin-ops/AttendanceCorrectionModal';
+import { AttendanceCorrectionPanel } from '@/features/admin-ops/AttendanceCorrectionPanel';
 import {
   formatAttendanceReviewSummary,
   formatRiskFlagDescription,
@@ -473,9 +474,12 @@ export function AttendanceRecapPage() {
             role="tab"
             data-testid="admin-recap-tab-daily"
             aria-selected={viewMode === 'daily'}
-            onClick={() => setViewMode('daily')}
+            onClick={() => {
+              setViewMode('daily');
+              setCorrectionOpen(false);
+            }}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
-              viewMode === 'daily'
+              viewMode === 'daily' && !correctionOpen
                 ? 'bg-surface-card text-on-surface-card shadow-sm'
                 : 'text-on-surface-muted hover:text-on-surface'
             }`}
@@ -488,9 +492,12 @@ export function AttendanceRecapPage() {
             role="tab"
             data-testid="admin-recap-tab-monthly"
             aria-selected={viewMode === 'monthly'}
-            onClick={() => setViewMode('monthly')}
+            onClick={() => {
+              setViewMode('monthly');
+              setCorrectionOpen(false);
+            }}
             className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
-              viewMode === 'monthly'
+              viewMode === 'monthly' && !correctionOpen
                 ? 'bg-surface-card text-on-surface-card shadow-sm'
                 : 'text-on-surface-muted hover:text-on-surface'
             }`}
@@ -503,11 +510,17 @@ export function AttendanceRecapPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <RefreshButton group="attendance" data-testid="admin-recap-refresh-btn" />
           <Button
-            variant="outline"
+            variant={correctionOpen ? 'primary' : 'outline'}
             size="md"
+            aria-pressed={correctionOpen}
             data-testid="admin-recap-correction-btn"
-            leftIcon={<Plus className="w-4 h-4" />}
+            leftIcon={correctionOpen ? undefined : <Plus className="w-4 h-4" />}
+            rightIcon={correctionOpen ? <X className="w-4 h-4" /> : undefined}
             onClick={() => {
+              if (correctionOpen) {
+                setCorrectionOpen(false);
+                return;
+              }
               setCorrectionTarget(null);
               setCorrectionPresetDate(viewMode === 'daily' ? dateTo : monthRange.dateFrom);
               setCorrectionPresetEmpId(employees[0]?.id);
@@ -541,7 +554,18 @@ export function AttendanceRecapPage() {
         </div>
       </div>
 
-      {viewMode === 'monthly' && monthlyExportError && (
+      {correctionOpen ? (
+        <AttendanceCorrectionPanel
+          attendance={correctionTarget}
+          defaultDate={correctionPresetDate}
+          defaultEmployeeId={correctionPresetEmpId}
+          employees={employees}
+          regionsMap={regionsMap}
+          onClose={() => setCorrectionOpen(false)}
+        />
+      ) : (
+        <>
+          {viewMode === 'monthly' && monthlyExportError && (
         <QueryErrorState
           variant="banner"
           title="Gagal memuat rekap bulanan"
@@ -891,23 +915,14 @@ export function AttendanceRecapPage() {
           )}
         </Card>
       )}
+        </>
+      )}
 
       {/* Selfie Photo Inspection Modal */}
       <SelfieInspectionModal
         attendance={inspectTarget}
         regionsMap={regionsMap}
         onClose={() => setInspectTarget(null)}
-      />
-
-      {/* Manual Attendance Correction Modal */}
-      <AttendanceCorrectionModal
-        open={correctionOpen}
-        attendance={correctionTarget}
-        defaultDate={correctionPresetDate}
-        defaultEmployeeId={correctionPresetEmpId}
-        employees={employees}
-        regionsMap={regionsMap}
-        onClose={() => setCorrectionOpen(false)}
       />
     </div>
   );

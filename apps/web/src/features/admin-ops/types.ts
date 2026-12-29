@@ -84,6 +84,9 @@ export interface EmployeeShiftWithRelations extends EmployeeShift {
 
 export interface AttendanceWithRelations extends Attendance {
   work_mode?: string;
+  clock_in_notes?: string | null;
+  clock_out_notes?: string | null;
+  correction_reason?: string | null;
   employee?: EmployeeRef | null;
   work_location?: WorkLocationRef | null;
   shift?: ShiftRef | null;

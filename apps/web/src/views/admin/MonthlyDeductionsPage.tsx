@@ -1,19 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertCircle,
-  CheckCircle2,
-  Download,
-  FileSpreadsheet,
   Pencil,
   Search,
-  Upload,
   Wallet,
 } from 'lucide-react';
 import {
   UpsertCompensationRequestSchema,
-  type CompensationImportResult,
   type EmployeeCompensation,
 } from '@hris/shared';
 import { cn } from '@/lib/cn';
@@ -44,7 +39,7 @@ import {
   getLocalTodayIso,
 } from '@/features/admin-ops/format';
 import type { EmployeeWithRelations } from '@/features/admin-ops/types';
-import { downloadCompensationTemplateXlsx } from '@/features/payroll/payrollHelpers';
+import { CompensationImportPanel } from '@/features/payroll/CompensationImportPanel';
 
 type CompTab = 'employees' | 'import';
 
@@ -57,8 +52,6 @@ interface CompFormState {
   bpjs_tk_company_idr: string;
   effective_from: string;
 }
-
-const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
 function buildEmptyForm(todayIso: string): CompFormState {
   return {
@@ -98,28 +91,6 @@ export function MonthlyDeductionsPage() {
   const [loadingComp, setLoadingComp] = useState(false);
   const [existingComp, setExistingComp] = useState<EmployeeCompensation | null>(null);
   const compLoadSeqRef = useRef(0);
-
-  // Import Excel state
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importResult, setImportResult] = useState<CompensationImportResult | null>(null);
-  const [importConfirmOpen, setImportConfirmOpen] = useState(false);
-  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
-
-  const handleDownloadCompTemplate = async () => {
-    if (downloadingTemplate) return;
-    setDownloadingTemplate(true);
-    try {
-      await downloadCompensationTemplateXlsx();
-      toast.success('Template berhasil diunduh', 'template-import-kompensasi.xlsx');
-    } catch (err) {
-      toast.error(
-        'Gagal mengunduh template',
-        err instanceof Error ? err.message : 'Coba ulangi kembali.',
-      );
-    } finally {
-      setDownloadingTemplate(false);
-    }
-  };
 
   const employeesQuery = useQuery({
     queryKey: ['compensation', 'employees', { regionId, search, compStatusFilter, page, pageSize }],
@@ -231,33 +202,6 @@ export function MonthlyDeductionsPage() {
     },
   });
 
-  const importMutation = useMutation({
-    mutationFn: (file: File) => {
-      const fd = new FormData();
-      fd.append('file', file);
-      return apiClient.post<CompensationImportResult>('/compensations/import', fd, {
-        criticalOperation: 'mutation',
-        timeoutMs: 30_000,
-      });
-    },
-    onSuccess: (res) => {
-      setImportResult(res);
-      setImportFile(null);
-      if (res.failed_count === 0) {
-        toast.success('Import kompensasi berhasil', `${res.success_count} baris disimpan.`);
-      } else {
-        toast.warning(
-          'Import selesai dengan catatan',
-          `${res.success_count} berhasil, ${res.failed_count} baris ditolak.`,
-        );
-      }
-      void queryClient.invalidateQueries({ queryKey: ['compensation'] });
-    },
-    onError: (err) => {
-      toast.error('Import kompensasi gagal', getErrorMessage(err));
-    },
-  });
-
   const handleSaveSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedEmp || upsertMutation.isPending) return;
@@ -278,25 +222,6 @@ export function MonthlyDeductionsPage() {
 
     setFormError(null);
     upsertMutation.mutate({ userId: selectedEmp.id, data: form });
-  };
-
-  const handleImportFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    if (!file) {
-      setImportFile(null);
-      return;
-    }
-    if (!file.name.toLowerCase().endsWith('.xlsx')) {
-      toast.error('Format berkas tidak valid', 'Gunakan file Excel berformat .xlsx.');
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_IMPORT_BYTES) {
-      toast.error('Ukuran berkas terlalu besar', 'Ukuran maksimal file import adalah 5 MB.');
-      e.target.value = '';
-      return;
-    }
-    setImportFile(file);
   };
 
   const columns = useMemo<ColumnDef<EmployeeWithRelations, unknown>[]>(
@@ -371,7 +296,7 @@ export function MonthlyDeductionsPage() {
                 disabled={forbiddenForHrd}
                 title={
                   forbiddenForHrd
-                    ? 'HRD tidak diizinkan mengubah kompensasi akun Super Admin'
+                    ? 'HRD tidak diizinkan mengubah kompensasi akun Admin'
                     : 'Lihat & atur kompensasi karyawan'
                 }
                 leftIcon={<Pencil className="w-3.5 h-3.5" />}
@@ -496,121 +421,7 @@ export function MonthlyDeductionsPage() {
           </Card>
         </>
       ) : (
-        <div className="flex flex-col gap-4">
-          <Card>
-            <CardContent className="p-5 flex flex-col gap-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-title text-title-md text-on-surface">
-                    Import Kompensasi Massal (.xlsx)
-                  </h2>
-                  <p className="font-body text-body-sm text-outline mt-0.5">
-                    Unggah workbook Excel dengan nama sheet <span className="font-mono">COMPENSATION</span> (maks. 5 MB). Pemetaan karyawan berurutan: NIK → Kode Karyawan → Email.
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-testid="admin-comp-download-template-btn"
-                  loading={downloadingTemplate}
-                  leftIcon={<Download className="w-4 h-4" />}
-                  onClick={() => void handleDownloadCompTemplate()}
-                >
-                  Unduh Template .xlsx
-                </Button>
-              </div>
-
-              <label className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-surface px-4 py-4 cursor-pointer hover:border-accent transition-colors">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileSpreadsheet className="w-5 h-5 text-accent shrink-0" aria-hidden="true" />
-                  <span className="font-body text-body-sm text-on-surface truncate">
-                    {importFile ? importFile.name : 'Pilih file Excel kompensasi (.xlsx)...'}
-                  </span>
-                </div>
-                <input
-                  type="file"
-                  disabled={importMutation.isPending}
-                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  data-testid="admin-comp-import-input"
-                  onChange={handleImportFileChange}
-                  className="sr-only"
-                />
-                {importFile && (
-                  <span className="font-mono text-mono-sm text-outline shrink-0">
-                    {Math.round(importFile.size / 1024)} KB
-                  </span>
-                )}
-              </label>
-
-              <div className="flex justify-end">
-                <Button
-                  variant="primary"
-                  data-testid="admin-comp-import-submit-btn"
-                  disabled={!importFile}
-                  loading={importMutation.isPending}
-                  leftIcon={<Upload className="w-4 h-4" />}
-                  onClick={() => importFile && setImportConfirmOpen(true)}
-                >
-                  Unggah &amp; Import
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
-          {importResult && (
-            <Card>
-              <CardContent className="p-5 flex flex-col gap-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="rounded border border-border bg-surface p-3">
-                    <span className="font-body text-body-sm text-outline">Total Baris Data</span>
-                    <p className="font-title text-title-lg text-on-surface tabular-nums">
-                      {importResult.total_rows}
-                    </p>
-                  </div>
-                  <div className="rounded border border-success/30 bg-success-bg/40 p-3">
-                    <span className="inline-flex items-center gap-1 font-body text-body-sm text-on-success-bg">
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" /> Berhasil Disimpan
-                    </span>
-                    <p className="font-title text-title-lg text-on-success-bg tabular-nums">
-                      {importResult.success_count}
-                    </p>
-                  </div>
-                  <div className="rounded border border-error/30 bg-error-bg/40 p-3">
-                    <span className="inline-flex items-center gap-1 font-body text-body-sm text-on-error-bg">
-                      <AlertCircle className="w-4 h-4" aria-hidden="true" /> Ditolak
-                    </span>
-                    <p className="font-title text-title-lg text-on-error-bg tabular-nums">
-                      {importResult.failed_count}
-                    </p>
-                  </div>
-                </div>
-
-                {importResult.errors.length > 0 && (
-                  <div className="overflow-x-auto border border-border rounded">
-                    <table className="w-full text-left border-collapse text-body-sm">
-                      <thead>
-                        <tr className="bg-surface border-b border-border font-label text-label-sm text-outline">
-                          <th className="py-2.5 px-3">Baris Excel</th>
-                          <th className="py-2.5 px-3">Identifier</th>
-                          <th className="py-2.5 px-3">Keterangan Error</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border">
-                        {importResult.errors.map((err, idx) => (
-                          <tr key={`${err.row}-${idx}`}>
-                            <td className="py-2 px-3 font-mono tabular-nums">{err.row}</td>
-                            <td className="py-2 px-3 font-mono">{err.identifier ?? '—'}</td>
-                            <td className="py-2 px-3 text-on-error-bg">{err.message}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-        </div>
+        <CompensationImportPanel />
       )}
 
       {/* Upsert Compensation Modal */}
@@ -772,45 +583,6 @@ export function MonthlyDeductionsPage() {
             )}
           </form>
         )}
-      </Modal>
-
-      {/* Mass Compensation Import Confirmation Modal */}
-      <Modal
-        open={importConfirmOpen}
-        onClose={() => !importMutation.isPending && setImportConfirmOpen(false)}
-        preventClose={importMutation.isPending}
-        title="Mulai Import Kompensasi Massal?"
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              disabled={importMutation.isPending}
-              onClick={() => setImportConfirmOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button
-              variant="primary"
-              data-testid="modal-comp-import-confirm-btn"
-              loading={importMutation.isPending}
-              onClick={() => {
-                if (importMutation.isPending || !importFile) return;
-                importMutation.mutate(importFile, {
-                  onSettled: () => setImportConfirmOpen(false),
-                });
-              }}
-            >
-              Ya, Mulai Import
-            </Button>
-          </>
-        }
-      >
-        <p className="font-body text-body-sm text-on-surface-muted">
-          Data gaji pokok, tunjangan, dan BPJS karyawan yang cocok pada berkas{' '}
-          <strong>{importFile?.name}</strong> akan diperbarui secara massal. Pastikan nominal pada sheet{' '}
-          <span className="font-mono">COMPENSATION</span> sudah diperiksa.
-        </p>
       </Modal>
     </div>
   );

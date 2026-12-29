@@ -1,5 +1,6 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ShieldAlert } from 'lucide-react';
 import { ADMIN_ROLES, isAdminRole } from '@hris/shared';
 import { OfflineSessionGate, RequireAuth, RequireRole, useAuth } from '@/core/auth/AuthContext';
 import { routeImporters } from '@/core/navigation/routePreload';
@@ -39,6 +40,48 @@ function FeatureDisabled({ title }: { title: string }) {
         </p>
       </div>
     </div>
+  );
+}
+
+function UnauthorizedUrlPage() {
+  const { isAuthenticated, user } = useAuth();
+  const location = useLocation();
+  const homePath =
+    isAuthenticated && user
+      ? isAdminRole(user.role)
+        ? '/admin/dashboard'
+        : '/m/absen'
+      : '/login';
+  const homeLabel = isAuthenticated ? 'Kembali ke Beranda Resmi' : 'Kembali ke Halaman Login';
+
+  return (
+    <main className="min-h-[100dvh] bg-surface flex items-center justify-center p-6">
+      <div
+        role="alert"
+        data-testid="unauthorized-url-gate"
+        className="w-full max-w-md rounded-md border border-border bg-surface-card p-6 text-center shadow-sm flex flex-col items-center gap-3"
+      >
+        <div className="w-12 h-12 rounded-md bg-error-bg border border-error/30 text-on-error-bg flex items-center justify-center">
+          <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+        </div>
+        <span className="font-mono text-mono-sm text-error uppercase tracking-wider">
+          403 / 404 · Akses Ditolak
+        </span>
+        <h1 className="font-title text-title-lg text-on-surface-card">
+          URL Tidak Diizinkan atau Tidak Ditemukan
+        </h1>
+        <p className="font-body text-body-sm text-outline">
+          Alamat <code className="font-mono text-[12px] text-on-surface">{location.pathname}</code> tidak tersedia atau tidak dapat diakses secara langsung.
+        </p>
+        <Link
+          to={homePath}
+          replace
+          className="mt-1 inline-flex items-center justify-center rounded px-4 py-2 bg-accent text-on-accent font-label text-label-md hover:bg-accent-hover transition-colors"
+        >
+          {homeLabel}
+        </Link>
+      </div>
+    </main>
   );
 }
 
@@ -137,6 +180,7 @@ export function AppRoutes() {
       <Route path="/karir" element={<Navigate to="/login" replace />} />
       <Route path="/karir/:jobId" element={<Navigate to="/login" replace />} />
       <Route path="/audit" element={<Navigate to="/admin/audit" replace />} />
+      <Route path="/logs" element={<Navigate to="/admin/audit" replace />} />
 
       {/* Employee Mobile AppShell (M2..M6) — accessible to employees and admins (Mode Absensi Mobile) */}
       <Route
@@ -157,6 +201,7 @@ export function AppRoutes() {
         <Route path="ess" element={<EssRequestPage />} />
         <Route path="slip" element={<PayslipLoansPage />} />
         <Route path="profil" element={<ProfilePage />} />
+        <Route path="*" element={<UnauthorizedUrlPage />} />
       </Route>
 
       {/* Admin Desktop AppShell (D1..D9) */}
@@ -181,6 +226,7 @@ export function AppRoutes() {
         <Route path="potongan" element={<MonthlyDeductionsPage />} />
         <Route path="kasbon-slip" element={<LoansPayslipsPage />} />
         <Route path="rekrutmen" element={<FeatureDisabled title="Rekrutmen (Dinonaktifkan)" />} />
+        <Route path="logs" element={<Navigate to="/admin/audit" replace />} />
         <Route
           path="audit"
           element={
@@ -189,9 +235,10 @@ export function AppRoutes() {
             </RequireRole>
           }
         />
+        <Route path="*" element={<UnauthorizedUrlPage />} />
       </Route>
 
-      <Route path="*" element={<RootRedirect />} />
+      <Route path="*" element={<UnauthorizedUrlPage />} />
       </Routes>
     </>
   );

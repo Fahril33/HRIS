@@ -1,8 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, Info, WifiOff } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Info, ShieldAlert, WifiOff } from 'lucide-react';
+import { isAdminRole } from '@hris/shared';
 import { Button, Card, CardContent, Input, QueryErrorState, Select, YnLogo, useToast } from '@/components/ui';
+import { useAuth } from '@/core/auth/AuthContext';
+import {
+  clearAuthFailures,
+  evaluatePasswordStrength,
+  getAuthLockoutRemainingSeconds,
+  recordAuthFailure,
+  stripInvisibleControlChars,
+} from '@/core/auth/authSecurity';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useConnection } from '@/core/connection/ConnectionProvider';
 import { clearFormDraft, loadFormDraft, saveFormDraft } from '@/core/storage/formDraftCache';
@@ -23,6 +32,7 @@ interface RegistrationOptions {
 }
 
 export function RegisterPage() {
+  const { isAuthenticated, user } = useAuth();
   const { isOffline } = useConnection();
   const toast = useToast();
   const navigate = useNavigate();
@@ -43,12 +53,39 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(() =>
+    getAuthLockoutRemainingSeconds('register'),
+  );
   const submittingRef = useRef(false);
   const [satkerId, setSatkerId] = useState(initialDraft.satkerId);
   const [positionId, setPositionId] = useState(initialDraft.positionId);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setLockoutSeconds(getAuthLockoutRemainingSeconds('register'));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') setShowPassword(false);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const passwordStrength = useMemo(
+    () => (password ? evaluatePasswordStrength(password, { email, nik }) : null),
+    [password, email, nik],
+  );
 
   useEffect(() => {
     if (submitted) return;
@@ -63,31 +100,43 @@ export function RegisterPage() {
   }, [nik, fullName, email, phone, satkerId, positionId, submitted]);
 
   const validateSingleField = (field: string, value: string): string | undefined => {
-    const trimmed = value.trim();
+    const sanitized = stripInvisibleControlChars(value);
+    const trimmed = sanitized.trim();
     switch (field) {
-      case 'nik':
-        if (trimmed.length < 8 || trimmed.length > 30) {
-          return 'NIK wajib diisi (8–30 karakter).';
+      case 'nik': {
+        const cleanNik = sanitized.replace(/\s+/g, '');
+        if (cleanNik.length < 8 || cleanNik.length > 30) {
+          return 'NIK wajib diisi (8–30 karakter tanpa spasi).';
         }
         return undefined;
-      case 'full_name':
-        if (!trimmed || trimmed.length > 120) {
-          return 'Nama lengkap wajib diisi (maksimal 120 karakter).';
+      }
+      case 'full_name': {
+        const collapsed = trimmed.replace(/\s+/g, ' ');
+        if (collapsed.length < 2 || collapsed.length > 120) {
+          return 'Nama lengkap wajib diisi (2–120 karakter, tidak hanya spasi).';
         }
         return undefined;
-      case 'email':
-        if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      }
+      case 'email': {
+        const cleanEmail = trimmed.toLowerCase();
+        if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           return 'Format email tidak valid (contoh: nama@email.com).';
         }
         return undefined;
-      case 'phone':
+      }
+      case 'phone': {
         if (!trimmed || trimmed.length > 25) {
           return 'Nomor HP wajib diisi (maksimal 25 karakter).';
         }
-        if (!/^[0-9+\-\s()]{8,25}$/.test(trimmed)) {
-          return 'Format nomor HP tidak valid (8–25 digit, contoh: 081234567890).';
+        if (!/^[0-9+\-\s()]+$/.test(trimmed)) {
+          return 'Nomor HP hanya boleh berisi angka dan simbol +, -, (, ).';
+        }
+        const digitCount = trimmed.replace(/\D/g, '').length;
+        if (digitCount < 8 || digitCount > 16) {
+          return 'Nomor HP harus berisi 8–16 digit angka (spasi/simbol tidak dihitung).';
         }
         return undefined;
+      }
       case 'satker_id':
         if (!value) {
           return 'Pilih Satker / lokasi penempatan.';
@@ -98,13 +147,15 @@ export function RegisterPage() {
           return 'Pilih jabatan.';
         }
         return undefined;
-      case 'password':
-        if (value.length < 8 || value.length > 72) {
-          return 'Kata sandi wajib diisi (8–72 karakter).';
+      case 'password': {
+        const check = evaluatePasswordStrength(value, { email, nik });
+        if (!check.isAcceptable) {
+          return check.reason ?? 'Kata sandi belum memenuhi syarat keamanan.';
         }
         return undefined;
+      }
       case 'confirm_password':
-        if (value !== password) {
+        if (value.trim() !== password.trim()) {
           return 'Konfirmasi kata sandi tidak cocok.';
         }
         return undefined;
@@ -162,9 +213,22 @@ export function RegisterPage() {
     return errors;
   };
 
+  if (isAuthenticated && user) {
+    return <Navigate to={isAdminRole(user.role) ? '/admin/dashboard' : '/m/absen'} replace />;
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || submitting) return;
+    if (honeypot.trim().length > 0) {
+      return;
+    }
+    const activeLock = getAuthLockoutRemainingSeconds('register');
+    if (activeLock > 0) {
+      setLockoutSeconds(activeLock);
+      toast.error('Pendaftaran dibatasi sementara', `Coba lagi dalam ${activeLock} detik.`);
+      return;
+    }
     if (isOffline) {
       toast.error('Perangkat Offline', 'Pendaftaran tidak dapat dikirim saat offline.');
       return;
@@ -183,21 +247,31 @@ export function RegisterPage() {
       await apiClient.post(
         '/auth/register',
         {
-          nik: nik.trim(),
-          full_name: fullName.trim(),
-          email: email.trim(),
-          phone: phone.trim(),
-          password,
+          nik: stripInvisibleControlChars(nik).replace(/\s+/g, ''),
+          full_name: stripInvisibleControlChars(fullName).trim().replace(/\s+/g, ' '),
+          email: stripInvisibleControlChars(email).trim().toLowerCase(),
+          phone: stripInvisibleControlChars(phone).trim().replace(/\s+/g, ' '),
+          password: password.trim(),
           satker_id: satkerId,
           position_id: positionId,
         },
         { skipAuth: true, lockKey: 'auth:register', criticalOperation: 'mutation' },
       );
+      clearAuthFailures('register');
+      setLockoutSeconds(0);
       clearFormDraft(REGISTER_DRAFT_KEY);
+      setPassword('');
+      setConfirmPassword('');
       setSubmitted(true);
       toast.success('Pendaftaran berhasil', 'Akun Anda menunggu verifikasi HRD.');
     } catch (err) {
       if (err instanceof ApiClientError) {
+        if (err.status === 429 || err.status === 400 || err.status === 409) {
+          const nextLock = recordAuthFailure('register', {
+            serverRetryAfterSeconds: err.status === 429 ? 90 : undefined,
+          });
+          if (nextLock > 0) setLockoutSeconds(nextLock);
+        }
         const nextErrors: Record<string, string> = {};
         if (err.details) {
           for (const [key, val] of Object.entries(err.details)) {
@@ -271,6 +345,30 @@ export function RegisterPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5">
+              {/* Invisible honeypot field for bot deterrence */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="reg-company-website">Website</label>
+                <input
+                  id="reg-company-website"
+                  name="company_website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
+              {lockoutSeconds > 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded border border-warning/40 bg-warning-bg px-3 py-2 text-on-warning-bg text-body-sm"
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    Terlalu banyak percobaan pendaftaran. Silakan tunggu <strong>{lockoutSeconds} detik</strong>.
+                  </span>
+                </div>
+              )}
               <div className="rounded border border-info/30 bg-info-bg px-3 py-2 flex items-start gap-2 text-body-sm text-on-info-bg">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
@@ -282,14 +380,15 @@ export function RegisterPage() {
                 inputMode="numeric"
                 value={nik}
                 onChange={(e) => {
-                  setNik(e.target.value);
-                  handleFieldChange('nik', e.target.value);
+                  const noSpaces = e.target.value.replace(/\s+/g, '');
+                  setNik(noSpaces);
+                  handleFieldChange('nik', noSpaces);
                 }}
                 onBlur={(e) => handleFieldBlur('nik', e.target.value)}
                 required
                 minLength={8}
                 maxLength={30}
-                hint="8–30 karakter"
+                hint="8–30 karakter (tanpa spasi)"
                 error={fieldErrors.nik}
                 placeholder="7271010101950001"
               />
@@ -311,6 +410,9 @@ export function RegisterPage() {
                 label="Email"
                 type="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -389,33 +491,66 @@ export function RegisterPage() {
                   ...(options?.positions ?? []).map((p) => ({ value: p.id, label: p.name })),
                 ]}
               />
-              <Input
-                label="Kata Sandi"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  handleFieldChange('password', e.target.value);
-                }}
-                onBlur={(e) => handleFieldBlur('password', e.target.value)}
-                required
-                minLength={8}
-                maxLength={72}
-                hint="Minimal 8 karakter (maks. 72 karakter)"
-                error={fieldErrors.password}
-                placeholder="Minimal 8 karakter"
-                rightElement={
-                  <button
-                    type="button"
-                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="p-1 text-outline hover:text-on-surface rounded"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
-              />
+              <div className="flex flex-col gap-1.5">
+                <Input
+                  label="Kata Sandi"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    handleFieldChange('password', e.target.value);
+                  }}
+                  onBlur={(e) => handleFieldBlur('password', e.target.value)}
+                  required
+                  minLength={8}
+                  maxLength={72}
+                  hint="Minimal 8 karakter, kombinasi huruf & angka (maks. 72 byte)"
+                  error={fieldErrors.password}
+                  placeholder="Contoh: Kerja2026!"
+                  rightElement={
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="p-1 text-outline hover:text-on-surface rounded"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  }
+                />
+                {passwordStrength && (
+                  <div className="flex items-center gap-2" aria-live="polite">
+                    <div className="flex-1 grid grid-cols-4 gap-1">
+                      {[1, 2, 3, 4].map((bar) => (
+                        <span
+                          key={bar}
+                          className={`h-1.5 rounded-full ${
+                            passwordStrength.score >= bar
+                              ? passwordStrength.score >= 4
+                                ? 'bg-success'
+                                : passwordStrength.score >= 2
+                                  ? 'bg-accent'
+                                  : 'bg-error'
+                              : 'bg-surface-muted'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      className={`font-label text-[12px] shrink-0 ${
+                        passwordStrength.score >= 4
+                          ? 'text-on-success-bg'
+                          : passwordStrength.score >= 2
+                            ? 'text-accent'
+                            : 'text-error'
+                      }`}
+                    >
+                      {passwordStrength.label}
+                    </span>
+                  </div>
+                )}
+              </div>
               <Input
                 label="Konfirmasi Kata Sandi"
                 type={showPassword ? 'text' : 'password'}
@@ -432,8 +567,16 @@ export function RegisterPage() {
                 error={fieldErrors.confirm_password}
                 placeholder="Ulangi kata sandi"
               />
-              <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting} disabled={isOffline} className="mt-1">
-                Kirim Pendaftaran
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                loading={submitting}
+                disabled={isOffline || lockoutSeconds > 0}
+                className="mt-1"
+              >
+                {lockoutSeconds > 0 ? `Tunggu ${lockoutSeconds}d` : 'Kirim Pendaftaran'}
               </Button>
             </form>
           )}

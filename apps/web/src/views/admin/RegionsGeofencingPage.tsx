@@ -580,7 +580,7 @@ export function RegionsGeofencingPage() {
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3.5">
                 {!isSuperAdmin && (
                   <div className="rounded border border-info/30 bg-info-bg px-3 py-2 text-body-sm text-on-info-bg">
-                    Mode <strong>Hanya Baca (Read Only)</strong> — perubahan data Satker, koordinat geofence, dan aturan kontrak hanya dapat dilakukan oleh Super Admin.
+                    Mode <strong>Hanya Baca (Read Only)</strong> — perubahan data Satker, koordinat geofence, dan aturan kontrak hanya dapat dilakukan oleh Admin.
                   </div>
                 )}
                 <div className="flex flex-col gap-2.5">

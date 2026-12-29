@@ -5,6 +5,7 @@ import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, useToa
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
+import { getLocalTodayIso } from './format';
 
 interface RegistrationWindow {
   is_open: boolean;
@@ -29,7 +30,8 @@ export function RegistrationVerifyTabPanel() {
   const isSuperAdmin = hasRole('super_admin');
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { regionId } = useRegionFilter();
+  const { regionId, activeTimezone } = useRegionFilter();
+  const [joinDate, setJoinDate] = useState<string>(() => getLocalTodayIso(activeTimezone));
 
   const { data: regWindow } = useQuery({
     queryKey: ['settings', 'registration'],
@@ -101,11 +103,20 @@ export function RegistrationVerifyTabPanel() {
   const pendingList = pendingRes?.data ?? [];
 
   const verifyMutation = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'APPROVE' | 'REJECT' }) =>
+    mutationFn: ({
+      id,
+      action,
+      join_date,
+    }: {
+      id: string;
+      action: 'APPROVE' | 'REJECT';
+      join_date?: string | null;
+    }) =>
       apiClient.patch(`/employees/${id}/verify`, {
         action,
         is_location_locked: true,
         is_shift_locked: true,
+        ...(action === 'APPROVE' ? { join_date: join_date || null } : {}),
       }),
     onSuccess: (_data, vars) => {
       toast.success(vars.action === 'APPROVE' ? 'Pendaftar disetujui' : 'Pendaftar ditolak');
@@ -228,7 +239,10 @@ export function RegistrationVerifyTabPanel() {
                       size="sm"
                       leftIcon={<CheckCircle2 className="w-4 h-4" />}
                       disabled={verifyMutation.isPending}
-                      onClick={() => setVerifyTarget({ emp, action: 'APPROVE' })}
+                      onClick={() => {
+                        setJoinDate(getLocalTodayIso(activeTimezone));
+                        setVerifyTarget({ emp, action: 'APPROVE' });
+                      }}
                     >
                       Setujui
                     </Button>
@@ -271,7 +285,11 @@ export function RegistrationVerifyTabPanel() {
               loading={verifyMutation.isPending}
               onClick={() => {
                 if (verifyMutation.isPending || !verifyTarget) return;
-                verifyMutation.mutate({ id: verifyTarget.emp.id, action: verifyTarget.action });
+                verifyMutation.mutate({
+                  id: verifyTarget.emp.id,
+                  action: verifyTarget.action,
+                  join_date: verifyTarget.action === 'APPROVE' ? joinDate : undefined,
+                });
               }}
             >
               {verifyTarget?.action === 'APPROVE' ? 'Ya, Setujui' : 'Ya, Tolak'}
@@ -279,11 +297,22 @@ export function RegistrationVerifyTabPanel() {
           </>
         }
       >
-        <p className="font-body text-body-sm text-on-surface-muted">
-          {verifyTarget?.action === 'APPROVE'
-            ? `Akun ${verifyTarget.emp.full_name} (${verifyTarget.emp.nik ?? verifyTarget.emp.email}) akan diaktifkan dan dapat langsung melakukan login serta absensi.`
-            : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak secara permanen. Jika diperlukan di kemudian hari, karyawan perlu didaftarkan ulang oleh HRD.`}
-        </p>
+        <div className="flex flex-col gap-3">
+          <p className="font-body text-body-sm text-on-surface-muted">
+            {verifyTarget?.action === 'APPROVE'
+              ? `Akun ${verifyTarget.emp.full_name} (${verifyTarget.emp.nik ?? verifyTarget.emp.email}) akan diaktifkan dan dapat langsung melakukan login serta absensi.`
+              : `Pendaftaran ${verifyTarget?.emp.full_name ?? ''} (${verifyTarget?.emp.nik ?? verifyTarget?.emp.email ?? ''}) akan ditolak secara permanen. Jika diperlukan di kemudian hari, karyawan perlu didaftarkan ulang oleh HRD.`}
+          </p>
+          {verifyTarget?.action === 'APPROVE' && (
+            <Input
+              label="Tanggal Bergabung"
+              type="date"
+              value={joinDate}
+              onChange={(e) => setJoinDate(e.target.value)}
+              hint="Otomatis terisi tanggal hari ini. Ubah bila tanggal masuk berbeda."
+            />
+          )}
+        </div>
       </Modal>
 
       <Modal

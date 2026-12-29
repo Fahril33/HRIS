@@ -36,6 +36,8 @@ import {
   formatTimeOnly,
   getLocalTodayIso,
 } from '@/features/admin-ops/format';
+import { DashboardChartsPanel } from '@/features/admin-ops/DashboardChartsPanel';
+import { DashboardLeaderboardCard } from '@/features/admin-ops/DashboardLeaderboardCard';
 import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModal';
 import {
   ATTENDANCE_STATUS_BADGE_VARIANT,
@@ -95,12 +97,14 @@ export function DashboardPage() {
     pendingRegistrationsList,
     pendingRegistrationsCount,
     liveAttendances,
+    allTodayAttendances,
     totalAttendanceToday,
     presentCount,
     lateCount,
     notYetCount,
     livePresentPct,
     outsideRadiusRows,
+    summaryAttendance,
     summaryQueues,
     expiringEmployees,
     expiringTotal,
@@ -118,7 +122,7 @@ export function DashboardPage() {
     regionId ? `${path}?region_id=${encodeURIComponent(regionId)}` : path;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       {/* Toolbar Header matching Stitch D1 */}
       <div className="bg-surface-card border border-border rounded-md p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col">
@@ -230,23 +234,6 @@ export function DashboardPage() {
         </div>
       )}
 
-      {!isLoadingPendingKpi && pendingRegistrationsCount > 0 && (
-        <div className="rounded-md border border-accent/30 bg-accent/5 px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-body-sm text-on-surface">
-            <UserCheck className="w-4 h-4 text-accent shrink-0" />
-            <span>
-              Terdapat <strong>{pendingRegistrationsCount}</strong> pendaftar karyawan baru menunggu verifikasi HRD.
-            </span>
-          </div>
-          <Link
-            to={`/admin/karyawan?tab=verification${regionId ? `&region_id=${encodeURIComponent(regionId)}` : ''}`}
-            className="font-label text-label-md text-accent hover:underline shrink-0"
-          >
-            Verifikasi Sekarang →
-          </Link>
-        </div>
-      )}
-
       {summaryQueues &&
         (summaryQueues.needs_review_count > 0 ||
           summaryQueues.pending_leave_requests > 0 ||
@@ -327,8 +314,24 @@ export function DashboardPage() {
         />
       </section>
 
+      {/* Live Attendance & Work Mode Charts */}
+      <DashboardChartsPanel
+        regionId={regionId}
+        selectedDate={selectedDate}
+        summaryAttendance={summaryAttendance}
+        fallbackTotalActive={totalActiveEmployees}
+        fallbackPresent={presentCount}
+        fallbackLate={lateCount}
+        fallbackNotYet={notYetCount}
+        dailyAttendances={allTodayAttendances}
+        totalAttendanceToday={totalAttendanceToday}
+        isLoadingDaily={isLoadingAttendanceKpi}
+        isDailyError={isAttendanceKpiError}
+        onRetryDaily={handleRefreshAll}
+      />
+
       {/* Asymmetric 2-Column Content (65% / 35%) matching Stitch D1 */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left (8 cols): Live Attendance Feed */}
         <Card className="lg:col-span-8 overflow-hidden">
           <CardHeader>
@@ -533,8 +536,11 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        {/* Right (4 cols): Quick Alerts */}
-        <div className="lg:col-span-4 flex flex-col gap-5">
+        {/* Right (4 cols): Top 3 Leaderboard & Operational Alerts */}
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          {/* Top 3 Leaderboard Kepatuhan */}
+          <DashboardLeaderboardCard regionId={regionId} selectedDate={selectedDate} />
+
           {/* Outside Radius Alerts */}
           <Card>
             <CardContent className="flex flex-col gap-3">
@@ -708,34 +714,11 @@ export function DashboardPage() {
               )}
 
               <Link
-                to={buildScopedLink('/admin/karyawan')}
+                to={`/admin/karyawan?tab=verification${regionId ? `&region_id=${encodeURIComponent(regionId)}` : ''}`}
                 className="font-label text-label-sm text-accent hover:underline self-end inline-flex items-center gap-1"
               >
                 Kelola Verifikasi Karyawan <ArrowRight className="w-3.5 h-3.5" />
               </Link>
-            </CardContent>
-          </Card>
-
-          {/* Aksi Cepat */}
-          <Card>
-            <CardContent className="flex flex-col gap-3">
-              <h3 className="font-title text-title-md text-on-surface-card">Aksi Cepat</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <Link
-                  to={buildScopedLink('/admin/wilayah')}
-                  className="rounded border border-border bg-surface px-3 py-2.5 font-label text-label-md text-on-surface hover:border-accent/40 hover:bg-[#EDF2F8]/60 transition-colors flex items-center justify-between"
-                >
-                  <span>Kelola Satker & Map</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-outline" />
-                </Link>
-                <Link
-                  to={buildScopedLink('/admin/rekap')}
-                  className="rounded border border-border bg-surface px-3 py-2.5 font-label text-label-md text-on-surface hover:border-accent/40 hover:bg-[#EDF2F8]/60 transition-colors flex items-center justify-between"
-                >
-                  <span>Rekap Kehadiran</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-outline" />
-                </Link>
-              </div>
             </CardContent>
           </Card>
         </div>

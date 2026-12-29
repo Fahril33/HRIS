@@ -243,6 +243,15 @@ export function normalizeAttendanceRecord(
       ? Boolean(raw.is_outside_radius)
       : hasOutsideRiskFlag || computedOutside;
 
+  const cleanInNote = raw.clock_in_notes?.trim() || null;
+  const cleanOutNote = raw.clock_out_notes?.trim() || null;
+  const cleanCorrectionNote = raw.correction_reason?.trim() || null;
+  const noteParts: string[] = [];
+  if (cleanInNote) noteParts.push(`Masuk: ${cleanInNote}`);
+  if (cleanOutNote) noteParts.push(`Pulang: ${cleanOutNote}`);
+  if (cleanCorrectionNote) noteParts.push(`Koreksi: ${cleanCorrectionNote}`);
+  const combinedNotes = noteParts.length > 0 ? noteParts.join(' | ') : (raw.notes?.trim() || null);
+
   return {
     id: raw.id,
     employee_id: employeeId,
@@ -257,12 +266,15 @@ export function normalizeAttendanceRecord(
     clock_in_accuracy_m: raw.clock_in_accuracy_m ?? raw.clock_in_accuracy_meters ?? null,
     clock_in_distance_m: clockInDist,
     clock_in_photo_path: raw.clock_in_photo_path ?? raw.clock_in_selfie_url ?? null,
+    clock_in_notes: cleanInNote,
     clock_out_at: raw.clock_out_at ?? null,
     clock_out_lat: raw.clock_out_lat ?? null,
     clock_out_lng: raw.clock_out_lng ?? null,
     clock_out_accuracy_m: raw.clock_out_accuracy_m ?? raw.clock_out_accuracy_meters ?? null,
     clock_out_distance_m: clockOutDist,
     clock_out_photo_path: raw.clock_out_photo_path ?? raw.clock_out_selfie_url ?? null,
+    clock_out_notes: cleanOutNote,
+    correction_reason: cleanCorrectionNote,
     late_minutes: raw.late_minutes ?? 0,
     early_leave_minutes: raw.early_leave_minutes ?? 0,
     work_mode: normalizedWorkMode,
@@ -277,7 +289,7 @@ export function normalizeAttendanceRecord(
     reviewed_by: raw.reviewed_by ?? null,
     review_note: raw.review_note ?? null,
     ess_request_id: raw.leave_request_id ?? null,
-    notes: raw.notes ?? raw.correction_reason ?? raw.clock_in_notes ?? raw.clock_out_notes ?? null,
+    notes: combinedNotes,
     corrected_by: raw.corrected_by ?? null,
     corrected_at: raw.corrected_at ?? null,
     created_at: raw.created_at ?? raw.attendance_date,

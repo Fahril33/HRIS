@@ -188,9 +188,9 @@ export function ProfilePage() {
     setPasswordError(null);
 
     const parsed = ChangePasswordSchema.safeParse({
-      current_password: currentPassword,
-      new_password: newPassword,
-      confirm_password: confirmPassword,
+      current_password: currentPassword.trim(),
+      new_password: newPassword.trim(),
+      confirm_password: confirmPassword.trim(),
     });
     if (!parsed.success) {
       setPasswordError(parsed.error.issues[0]?.message ?? 'Periksa kembali kata sandi Anda');

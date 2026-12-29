@@ -1,6 +1,6 @@
 import { fetchAllPages } from './pagination';
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { daysUntil, type Region } from '@hris/shared';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useToast } from '@/components/ui';
@@ -62,6 +62,7 @@ export function useDashboardData({
   todayDefault,
 }: UseDashboardDataParams) {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [exportingType, setExportingType] = useState<'excel' | 'pdf' | null>(null);
 
   // Wave 6C: Consolidated server-side KPI & queue summary (falls back to client counts on 404).
@@ -249,6 +250,7 @@ export function useDashboardData({
     [allTodayAttendances],
   );
   const outsideRadiusCount = outsideRadiusRows.length;
+  const summaryAttendance = summaryData?.attendance ?? null;
   const summaryQueues = summaryData?.queues ?? null;
 
   const fallbackExpiringEmployees = useMemo(() => {
@@ -310,6 +312,8 @@ export function useDashboardData({
       refetchPendingRegistrations(),
       refetchExpiring(),
       refetchAttendance(),
+      queryClient.invalidateQueries({ queryKey: ['attendances', 'dashboard-trend-7d'] }),
+      queryClient.invalidateQueries({ queryKey: ['leaderboard'] }),
     ]);
     toast.info('Memuat ulang data dashboard...');
   };
@@ -368,6 +372,7 @@ export function useDashboardData({
     pendingRegistrationsList,
     pendingRegistrationsCount,
     liveAttendances,
+    allTodayAttendances,
     totalAttendanceToday,
     presentCount,
     lateCount,
@@ -375,6 +380,7 @@ export function useDashboardData({
     livePresentPct,
     outsideRadiusRows,
     outsideRadiusCount,
+    summaryAttendance,
     summaryQueues,
     expiringEmployees,
     expiringTotal,

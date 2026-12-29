@@ -245,7 +245,7 @@ export function LeaveTypesTabPanel() {
               <div className="flex items-center gap-2">
                 <Badge variant="muted">Read Only</Badge>
                 <span className="font-body text-body-sm text-outline hidden sm:inline">
-                  Dikelola khusus Super Admin
+                  Dikelola khusus Admin
                 </span>
               </div>
             )}
@@ -297,7 +297,7 @@ export function LeaveTypesTabPanel() {
                           {item.is_paid ? 'Berbayar' : 'Tidak Dibayar'}
                         </Badge>
                         {item.requires_superadmin && (
-                          <Badge variant="accent">Perlu Super Admin</Badge>
+                          <Badge variant="accent">Perlu Admin</Badge>
                         )}
                       </div>
                     </td>
@@ -421,7 +421,7 @@ export function LeaveTypesTabPanel() {
                 checked={form.requires_superadmin}
                 onChange={(e) => setForm((f) => ({ ...f, requires_superadmin: e.target.checked }))}
               />
-              <span>Persetujuan berjenjang hingga Super Admin</span>
+              <span>Persetujuan berjenjang hingga Admin</span>
             </label>
             {form.id && (
               <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface cursor-pointer">

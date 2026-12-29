@@ -315,6 +315,12 @@ export function SelfieInspectionModal({
                     {attendance.clock_in_lat.toFixed(6)}, {attendance.clock_in_lng.toFixed(6)}
                   </span>
                 )}
+                {attendance.clock_in_notes && (
+                  <div className="mt-1.5 pt-1.5 border-t border-border">
+                    <span className="font-label text-label-sm text-outline block">Catatan Masuk</span>
+                    <p className="text-on-surface mt-0.5">{attendance.clock_in_notes}</p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -370,16 +376,29 @@ export function SelfieInspectionModal({
                     {attendance.clock_out_lat.toFixed(6)}, {attendance.clock_out_lng.toFixed(6)}
                   </span>
                 )}
+                {attendance.clock_out_notes && (
+                  <div className="mt-1.5 pt-1.5 border-t border-border">
+                    <span className="font-label text-label-sm text-outline block">Catatan Pulang</span>
+                    <p className="text-on-surface mt-0.5">{attendance.clock_out_notes}</p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {attendance.notes && (
+          {attendance.correction_reason ? (
+            <div className="p-3 rounded border border-accent/30 bg-accent-bg/40 text-body-sm">
+              <span className="font-label text-label-md text-on-accent-bg block mb-1">
+                Alasan Koreksi Admin
+              </span>
+              <p className="text-on-surface">{attendance.correction_reason}</p>
+            </div>
+          ) : !attendance.clock_in_notes && !attendance.clock_out_notes && attendance.notes ? (
             <div className="p-3 rounded border border-border bg-surface text-body-sm">
               <span className="font-label text-label-md text-on-surface block mb-1">Catatan</span>
               <p className="text-on-surface-muted">{attendance.notes}</p>
             </div>
-          )}
+          ) : null}
 
           {photoState.expiresIn && (
             <p className="font-body text-body-sm text-outline">

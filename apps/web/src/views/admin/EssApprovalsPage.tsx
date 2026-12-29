@@ -192,7 +192,7 @@ export function EssApprovalsPage() {
       toast.success(
         vars.action === 'APPROVE'
           ? updated.status === 'PENDING_SUPERADMIN'
-            ? 'Diteruskan ke Super Admin'
+            ? 'Diteruskan ke Admin'
             : 'Pengajuan disetujui'
           : 'Pengajuan ditolak',
         `${updated.employee_name} • ${updated.request_number}`,
@@ -393,7 +393,7 @@ export function EssApprovalsPage() {
                 </span>
               )}
               {item.superadmin_note && (
-                <span className="font-body text-[12px] text-outline bg-surface-muted px-2 py-0.5 rounded border border-border truncate" title={`Catatan Super Admin: ${item.superadmin_note}`}>
+                <span className="font-body text-[12px] text-outline bg-surface-muted px-2 py-0.5 rounded border border-border truncate" title={`Catatan Admin: ${item.superadmin_note}`}>
                   Admin: {item.superadmin_note}
                 </span>
               )}
@@ -488,7 +488,7 @@ export function EssApprovalsPage() {
               <div className="text-right font-body text-body-sm text-outline">
                 {item.status === 'PENDING_HRD'
                   ? 'Tahap HRD Satker'
-                  : 'Tahap Super Admin'}
+                  : 'Tahap Admin'}
               </div>
             );
           }
@@ -573,8 +573,8 @@ export function EssApprovalsPage() {
                       value: 'PENDING_SUPERADMIN',
                       label:
                         pendingSuperAdminCount !== undefined
-                          ? `Menunggu Super Admin (${pendingSuperAdminCount})`
-                          : 'Menunggu Super Admin',
+                          ? `Menunggu Admin (${pendingSuperAdminCount})`
+                          : 'Menunggu Admin',
                     },
                     { value: 'APPROVED', label: 'Disetujui' },
                     { value: 'REJECTED', label: 'Ditolak' },

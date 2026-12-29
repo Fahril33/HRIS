@@ -11,7 +11,11 @@ export const LoginSchema = z.object({
     .min(3, 'Masukkan Email atau NIK')
     .max(160)
     .refine((v) => (v.includes('@') ? isEmail(v) : isNik(v)), 'Format Email atau NIK tidak valid'),
-  password: z.string().min(1, 'Password wajib diisi').max(72),
+  password: z
+    .string()
+    .min(1, 'Kata sandi wajib diisi')
+    .refine((v) => v.trim().length > 0, 'Kata sandi tidak boleh hanya berisi spasi')
+    .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi maksimal 72 byte'),
 });
 export type LoginInput = z.infer<typeof LoginSchema>;
 
@@ -59,10 +63,15 @@ export const ChangePasswordSchema = z
     current_password: z
       .string()
       .min(1, 'Kata sandi saat ini wajib diisi')
+      .refine((v) => v.trim().length > 0, 'Kata sandi saat ini tidak boleh hanya berisi spasi')
       .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi saat ini maksimal 72 byte'),
     new_password: z
       .string()
       .min(8, 'Kata sandi baru minimal 8 karakter')
+      .refine(
+        (v) => v.trim().length >= 8,
+        'Kata sandi baru minimal 8 karakter (spasi di awal/akhir tidak dihitung)',
+      )
       .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi baru maksimal 72 byte'),
     confirm_password: z.string().min(1, 'Konfirmasi kata sandi baru wajib diisi'),
   })
@@ -77,7 +86,14 @@ export const ChangePasswordSchema = z
 export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;
 
 export const AdminResetPasswordSchema = z.object({
-  new_password: z.string().min(8).max(72),
+  new_password: z
+    .string()
+    .min(8, 'Kata sandi minimal 8 karakter')
+    .refine(
+      (v) => v.trim().length >= 8,
+      'Kata sandi minimal 8 karakter (spasi di awal/akhir tidak dihitung)',
+    )
+    .refine((v) => utf8ByteLength(v) <= 72, 'Kata sandi maksimal 72 byte'),
 });
 export type AdminResetPassword = z.infer<typeof AdminResetPasswordSchema>;
 

@@ -512,7 +512,7 @@ export function EmployeesShiftsPage() {
                   { value: 'all', label: 'Semua Peran' },
                   { value: 'EMPLOYEE', label: 'Karyawan' },
                   { value: 'HRD', label: 'Admin HRD' },
-                  { value: 'SUPER_ADMIN', label: 'Super Admin' },
+                  { value: 'SUPER_ADMIN', label: 'Admin' },
                 ]}
               />
             </div>

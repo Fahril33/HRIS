@@ -9,7 +9,7 @@ export const ADMIN_ROLES = ['super_admin', 'branch_admin'] as const satisfies re
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
-  super_admin: 'Super Admin',
+  super_admin: 'Admin',
   branch_admin: 'Admin HRD',
   employee: 'Karyawan',
 };
@@ -27,7 +27,7 @@ export const V2_ADMIN_ROLES = ['SUPER_ADMIN', 'HRD'] as const satisfies readonly
 export type V2AdminRole = (typeof V2_ADMIN_ROLES)[number];
 
 export const V2_USER_ROLE_LABELS: Record<V2UserRole, string> = {
-  SUPER_ADMIN: 'Super Admin',
+  SUPER_ADMIN: 'Admin',
   HRD: 'HRD',
   EMPLOYEE: 'Karyawan',
 };

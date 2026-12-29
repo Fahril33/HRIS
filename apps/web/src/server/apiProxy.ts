@@ -12,6 +12,41 @@ const cookieOptions = {
   path: '/',
 };
 const noStore = { 'Cache-Control': 'no-store, private', Pragma: 'no-cache' };
+const allowedMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+
+// Lightweight sliding-window BFF rate limiter for public auth endpoints.
+// Complements backend rate limiting and blocks brute-force floods at the Next.js edge.
+const AUTH_RATE_LIMITS: Record<string, { max: number; windowMs: number }> = {
+  'auth/login': { max: 15, windowMs: 5 * 60 * 1000 },
+  'auth/register': { max: 8, windowMs: 10 * 60 * 1000 },
+};
+const authRateBuckets = new Map<string, number[]>();
+
+function checkBffAuthRateLimit(endpoint: string, clientKey: string): number {
+  const rule = AUTH_RATE_LIMITS[endpoint];
+  if (!rule) return 0;
+  const now = Date.now();
+  const bucketKey = `${endpoint}:${clientKey}`;
+  const prev = authRateBuckets.get(bucketKey) ?? [];
+  const active = prev.filter((ts) => now - ts < rule.windowMs);
+  if (active.length >= rule.max) {
+    authRateBuckets.set(bucketKey, active);
+    const oldest = active[0] ?? now;
+    return Math.max(1, Math.ceil((rule.windowMs - (now - oldest)) / 1000));
+  }
+  active.push(now);
+  authRateBuckets.set(bucketKey, active);
+  // Periodic pruning to prevent unbounded memory growth
+  if (authRateBuckets.size > 2000) {
+    for (const [k, stamps] of authRateBuckets) {
+      if (stamps.every((ts) => now - ts >= 10 * 60 * 1000)) {
+        authRateBuckets.delete(k);
+      }
+    }
+  }
+  return 0;
+}
+
 const modules = new Set([
   'auth',
   'settings',
@@ -70,14 +105,19 @@ async function readBody(request: NextRequest): Promise<ArrayBuffer | undefined> 
 }
 
 export async function proxyApi(request: NextRequest, path: string[]) {
-  const method = request.method;
+  const method = request.method.toUpperCase();
+  if (!allowedMethods.has(method)) {
+    return error(405, 'Metode HTTP tidak diizinkan.', 'METHOD_NOT_ALLOWED');
+  }
   if (
     !path[0] ||
     !modules.has(path[0]) ||
     path.some(
       (part, idx) =>
-        !/^[a-zA-Z0-9_-]+$/.test(part) &&
-        !(path[0] === 'leave-requests' && idx === 2 && part === 'letter.pdf'),
+        part === '.' ||
+        part === '..' ||
+        (!/^[a-zA-Z0-9_-]+$/.test(part) &&
+          !(path[0] === 'leave-requests' && idx === 2 && part === 'letter.pdf')),
     )
   ) {
     return error(404, 'Endpoint tidak ditemukan.', 'NOT_FOUND');
@@ -104,6 +144,28 @@ export async function proxyApi(request: NextRequest, path: string[]) {
   const tokenEndpoint = ['auth/login', 'auth/refresh', 'auth/logout'].includes(endpoint);
   if (tokenEndpoint && method !== 'POST')
     return error(405, 'Metode tidak diizinkan.', 'METHOD_NOT_ALLOWED');
+  if (method === 'POST' && endpoint in AUTH_RATE_LIMITS && process.env.NODE_ENV !== 'test') {
+    const trustedHeader = process.env.TRUSTED_CLIENT_IP_HEADER;
+    const rawIp =
+      (trustedHeader ? request.headers.get(trustedHeader) : null) ??
+      request.headers.get('x-real-ip') ??
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
+      'local';
+    const retryAfterSec = checkBffAuthRateLimit(endpoint, rawIp);
+    if (retryAfterSec > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Terlalu banyak percobaan. Coba lagi dalam ${retryAfterSec} detik.`,
+          error_code: 'TOO_MANY_REQUESTS',
+        },
+        {
+          status: 429,
+          headers: { ...noStore, 'Retry-After': String(retryAfterSec) },
+        },
+      );
+    }
+  }
   const isRefresh = endpoint === 'auth/refresh';
   const isLogout = endpoint === 'auth/logout';
   const publicEndpoint = [

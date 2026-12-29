@@ -102,7 +102,7 @@ export function LeaderboardView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="w-32">
+            <div className="w-36">
               <Select
                 aria-label="Bulan periode"
                 value={String(selectedMonth)}
@@ -110,7 +110,7 @@ export function LeaderboardView() {
                 options={MONTH_OPTIONS}
               />
             </div>
-            <div className="w-20">
+            <div className="w-24">
               <Select
                 aria-label="Tahun periode"
                 value={String(selectedYear)}
@@ -119,7 +119,7 @@ export function LeaderboardView() {
               />
             </div>
             {canViewAllSatkers && !regionId && (
-              <div className="w-32">
+              <div className="w-40">
                 <Select
                   aria-label="Cakupan peringkat"
                   value={scope}

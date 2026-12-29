@@ -177,7 +177,7 @@ export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
 export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
   PENDING_HRD: 'Menunggu HRD',
-  PENDING_SUPERADMIN: 'Menunggu Super Admin',
+  PENDING_SUPERADMIN: 'Menunggu Admin',
   APPROVED: 'Disetujui',
   REJECTED: 'Ditolak',
   CANCELLED: 'Dibatalkan',

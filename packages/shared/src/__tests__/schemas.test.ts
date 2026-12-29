@@ -186,6 +186,11 @@ describe('Shared Zod Schemas across all HRIS features', () => {
     );
 
     assert.equal(LoginSchema.safeParse({ identifier: 'JKT001', password: 'Password123!' }).success, true);
+    assert.equal(LoginSchema.safeParse({ identifier: 'JKT001', password: '   ' }).success, false);
+    assert.equal(
+      LoginSchema.safeParse({ identifier: '  user@example.com  ', password: 'Password123!' }).success,
+      true,
+    );
     assert.equal(
       ApplicantPublicCreateSchema.safeParse({
         job_posting_id: UID_A,

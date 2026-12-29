@@ -581,7 +581,7 @@ export function EssRequestPage() {
                           {item.superadmin_note && (
                             <p>
                               <span className="font-label text-on-surface">
-                                Catatan Super Admin:{' '}
+                                Catatan Admin:{' '}
                               </span>
                               {item.superadmin_note}
                             </p>

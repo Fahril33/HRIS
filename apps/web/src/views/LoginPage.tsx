@@ -3,10 +3,17 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Eye, EyeOff, HelpCircle, Lock, User, UserPlus, WifiOff } from 'lucide-react';
-import { LoginSchema, isAdminRole, type LoginInput } from '@hris/shared';
+import { Eye, EyeOff, HelpCircle, Lock, ShieldAlert, User, UserPlus, WifiOff } from 'lucide-react';
+import { LoginSchema, type LoginInput } from '@hris/shared';
 import { Button, Card, CardContent, Input, Modal, YnLogo, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
+import {
+  clearAuthFailures,
+  getAuthLockoutRemainingSeconds,
+  recordAuthFailure,
+  resolveSafePostLoginPath,
+  stripInvisibleControlChars,
+} from '@/core/auth/authSecurity';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { ConnectionStatusPill } from '@/core/connection/ConnectionBanner';
 import { useConnection } from '@/core/connection/ConnectionProvider';
@@ -26,7 +33,32 @@ export function LoginPage() {
   const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(() =>
+    getAuthLockoutRemainingSeconds('login'),
+  );
   const submittingRef = useRef(false);
+
+  // Countdown timer for progressive brute-force cooldown
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      const rem = getAuthLockoutRemainingSeconds('login');
+      setLockoutSeconds(rem);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
+
+  // Hide plaintext password automatically if user switches away from this tab
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        setShowPassword(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
 
   const { data: regOptions } = useQuery({
     queryKey: ['auth', 'registration-options'],
@@ -56,22 +88,9 @@ export function LoginPage() {
     saveFormDraft(LOGIN_DRAFT_KEY, { identifier: watchedIdentifier ?? '' });
   }, [watchedIdentifier]);
 
-  const resolvePostLoginTarget = (role: Parameters<typeof isAdminRole>[0]): string => {
+  const resolvePostLoginTarget = (role: Parameters<typeof resolveSafePostLoginPath>[0]): string => {
     const fromState = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
-    const fromPath = fromState?.pathname;
-    const fromSearch = typeof fromState?.search === 'string' && fromState.search.startsWith('?') ? fromState.search : '';
-    const isSafeInternalPath =
-      typeof fromPath === 'string' &&
-      fromPath.startsWith('/') &&
-      !fromPath.startsWith('//') &&
-      fromPath !== '/login' &&
-      fromPath !== '/register';
-    const defaultTarget = isAdminRole(role) ? '/admin/dashboard' : '/m/absen';
-    if (!isSafeInternalPath) return defaultTarget;
-    const isAllowedForRole = isAdminRole(role)
-      ? fromPath.startsWith('/admin')
-      : fromPath.startsWith('/m');
-    return isAllowedForRole ? `${fromPath}${fromSearch}` : defaultTarget;
+    return resolveSafePostLoginPath(role, fromState);
   };
 
   if (isAuthenticated && user) {
@@ -80,17 +99,42 @@ export function LoginPage() {
 
   const onSubmit = async (values: LoginInput) => {
     if (submittingRef.current || isSubmitting) return;
+    // Honeypot trap: silently reject automated bots without hitting the API
+    if (honeypot.trim().length > 0) {
+      return;
+    }
+    const activeLock = getAuthLockoutRemainingSeconds('login');
+    if (activeLock > 0) {
+      setLockoutSeconds(activeLock);
+      toast.error('Akses dibatasi sementara', `Coba lagi dalam ${activeLock} detik.`);
+      return;
+    }
     if (isOffline) {
       toast.error('Perangkat Offline', 'Hubungkan internet untuk masuk ke akun Anda.');
       return;
     }
     submittingRef.current = true;
     try {
-      const loggedIn = await login(values);
+      const sanitizedEmail = stripInvisibleControlChars(values.identifier).trim().toLowerCase();
+      const loggedIn = await login({
+        identifier: sanitizedEmail,
+        password: values.password.trim(),
+      });
+      clearAuthFailures('login');
+      setLockoutSeconds(0);
       clearFormDraft(LOGIN_DRAFT_KEY);
       toast.success('Berhasil masuk', `Selamat datang, ${loggedIn.full_name}`);
       navigate(resolvePostLoginTarget(loggedIn.role), { replace: true });
     } catch (err) {
+      const isRateLimited = err instanceof ApiClientError && err.status === 429;
+      const isAuthFailure =
+        err instanceof ApiClientError && (err.status === 401 || err.status === 403 || err.status === 429);
+      if (isAuthFailure) {
+        const nextLock = recordAuthFailure('login', {
+          serverRetryAfterSeconds: isRateLimited ? 60 : undefined,
+        });
+        if (nextLock > 0) setLockoutSeconds(nextLock);
+      }
       const msg =
         err instanceof ApiClientError
           ? err.message
@@ -140,12 +184,43 @@ export function LoginPage() {
               </div>
             )}
 
+            {lockoutSeconds > 0 && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded border border-warning/40 bg-warning-bg px-3.5 py-2.5 text-on-warning-bg"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="text-body-sm">
+                  <p className="font-label text-label-md">Akses Login Dibatasi Sementara</p>
+                  <p className="tabular-nums">
+                    Terlalu banyak percobaan gagal. Silakan tunggu <strong>{lockoutSeconds} detik</strong> sebelum mencoba kembali.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+              {/* Invisible honeypot field for bot deterrence */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="login-company-website">Website</label>
+                <input
+                  id="login-company-website"
+                  name="company_website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
               <Input
                 label="Email"
                 type="email"
                 placeholder="nama@perusahaan.id"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 data-testid="auth-login-identifier-input"
                 leftIcon={<User className="w-4 h-4" />}
                 error={errors.identifier?.message}
@@ -187,10 +262,10 @@ export function LoginPage() {
                 fullWidth
                 data-testid="auth-login-submit-btn"
                 loading={isSubmitting}
-                disabled={isOffline}
+                disabled={isOffline || lockoutSeconds > 0}
                 className="mt-1"
               >
-                Masuk
+                {lockoutSeconds > 0 ? `Tunggu ${lockoutSeconds}d` : 'Masuk'}
               </Button>
             </form>
 
@@ -239,7 +314,7 @@ export function LoginPage() {
           <p>
             Untuk keamanan data kepegawaian, reset kata sandi hanya dapat dilakukan oleh{' '}
             <span className="font-label text-on-surface">Admin Wilayah</span> atau{' '}
-            <span className="font-label text-on-surface">Super Admin</span>.
+            <span className="font-label text-on-surface">Admin</span>.
           </p>
           <p>
             Siapkan <span className="font-label text-on-surface">NIK Karyawan</span> dan nama

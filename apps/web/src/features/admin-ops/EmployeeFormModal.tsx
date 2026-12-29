@@ -220,7 +220,7 @@ export function EmployeeFormModal({
         full_name: form.full_name.trim(),
         email: form.email.trim(),
         phone: form.phone.trim() || undefined,
-        password: form.password,
+        password: form.password.trim(),
         role: form.role,
         satker_id: form.satker_id || undefined,
         position_id: form.position_id || undefined,
@@ -263,12 +263,12 @@ export function EmployeeFormModal({
       toast.error('Validasi gagal', 'Format email wajib diisi dengan benar.');
       return;
     }
-    if (!employee && form.password.length < 8) {
-      toast.error('Validasi gagal', 'Password awal wajib diisi minimal 8 karakter.');
+    if (!employee && form.password.trim().length < 8) {
+      toast.error('Validasi gagal', 'Password awal wajib diisi minimal 8 karakter (spasi awal/akhir tidak dihitung).');
       return;
     }
     if (employee && form.password.trim() && form.password.trim().length < 8) {
-      toast.error('Validasi gagal', 'Password baru minimal 8 karakter.');
+      toast.error('Validasi gagal', 'Password baru minimal 8 karakter (spasi awal/akhir tidak dihitung).');
       return;
     }
     if (form.contract_start && form.contract_end && form.contract_end < form.contract_start) {
@@ -283,7 +283,7 @@ export function EmployeeFormModal({
     ? [
         { value: 'EMPLOYEE', label: 'Karyawan' },
         { value: 'HRD', label: 'Admin HRD' },
-        { value: 'SUPER_ADMIN', label: 'Super Admin' },
+        { value: 'SUPER_ADMIN', label: 'Admin' },
       ]
     : [
         { value: 'EMPLOYEE', label: 'Karyawan' },

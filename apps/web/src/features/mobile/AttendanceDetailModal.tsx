@@ -173,12 +173,33 @@ export function AttendanceDetailModal({
             </div>
           )}
 
-          {record.notes && (
+          {record.clock_in_notes || record.clock_out_notes || record.correction_reason ? (
+            <div className="flex flex-col gap-2">
+              {record.clock_in_notes && (
+                <div className="rounded border border-border bg-surface px-3 py-2 text-body-sm">
+                  <span className="font-label text-label-sm text-outline block">Catatan Absen Masuk</span>
+                  <p className="text-on-surface mt-0.5">{record.clock_in_notes}</p>
+                </div>
+              )}
+              {record.clock_out_notes && (
+                <div className="rounded border border-border bg-surface px-3 py-2 text-body-sm">
+                  <span className="font-label text-label-sm text-outline block">Catatan Absen Pulang</span>
+                  <p className="text-on-surface mt-0.5">{record.clock_out_notes}</p>
+                </div>
+              )}
+              {record.correction_reason && (
+                <div className="rounded border border-accent/30 bg-accent-bg/40 px-3 py-2 text-body-sm">
+                  <span className="font-label text-label-sm text-on-accent-bg block">Alasan Koreksi Admin</span>
+                  <p className="text-on-surface mt-0.5">{record.correction_reason}</p>
+                </div>
+              )}
+            </div>
+          ) : record.notes ? (
             <div className="rounded border border-border px-3 py-2 text-body-sm">
               <span className="font-label text-label-sm text-outline block">Catatan</span>
               <p className="text-on-surface mt-0.5">{record.notes}</p>
             </div>
-          )}
+          ) : null}
 
           <p className="font-body text-body-sm text-outline border-t border-border pt-2">
             Data riwayat kehadiran bersifat hanya-baca. Jika ada ketidaksesuaian jam atau status, ajukan koreksi ke Admin HRD.
