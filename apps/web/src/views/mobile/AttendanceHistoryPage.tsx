@@ -10,7 +10,7 @@ import {
   Flame,
   Trophy,
 } from 'lucide-react';
-import { DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR, type LeaveQuotaItem } from '@hris/shared';
+import { DEFAULT_TIMEZONE, REGION_TIMEZONE_ABBR } from '@hris/shared';
 import {
   Badge,
   Card,
@@ -149,16 +149,6 @@ export function AttendanceHistoryPage() {
     retry: false,
   });
 
-  const { data: leaveQuotas = [] } = useQuery({
-    queryKey: ['leave-requests', 'quota', period.year],
-    queryFn: () =>
-      apiClient.get<LeaveQuotaItem[]>('/leave-requests/quota', {
-        query: { year: period.year },
-      }),
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  });
-
   const { data: recentReports = [] } = useQuery({
     queryKey: ['daily-reports', 'my-dashboard-check'],
     queryFn: () =>
@@ -184,11 +174,6 @@ export function AttendanceHistoryPage() {
   );
 
   const insights = useMemo(() => computeMonthlyInsights(attendances), [attendances]);
-
-  const totalRemainingLeave = useMemo(
-    () => leaveQuotas.reduce((acc, q) => acc + Math.max(0, q.remaining_days), 0),
-    [leaveQuotas],
-  );
 
   const todayReport = useMemo(
     () => recentReports.find((r) => r.report_date.slice(0, 10) === todayIso) ?? null,
@@ -352,8 +337,8 @@ export function AttendanceHistoryPage() {
               </div>
             </div>
 
-            {/* Key Metrics (tonal separation, no nested card borders) */}
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pt-3 border-t border-border">
+            {/* Key Metrics (tonal separation, no nested card borders; leave & holiday counts hidden for employees) */}
+            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-3 pt-3 border-t border-border">
               <div className="flex flex-col gap-0.5">
                 <dt className="font-body text-body-sm text-outline">Hadir &amp; Jam Kerja</dt>
                 <dd className="font-title text-title-md text-on-surface-card tabular-nums">
@@ -371,21 +356,6 @@ export function AttendanceHistoryPage() {
                   <span className="font-body text-body-sm text-outline font-normal">
                     ({insights.lateMinutesTotal}m)
                   </span>
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-0.5">
-                <dt className="font-body text-body-sm text-outline">Izin / Cuti</dt>
-                <dd className="font-title text-title-md text-on-surface-card tabular-nums">
-                  {insights.leaveOrPermitCount} hari{' '}
-                  {leaveQuotas.length > 0 && (
-                    <Link
-                      to="/m/ess"
-                      className="font-body text-body-sm text-accent hover:underline font-normal"
-                    >
-                      · Sisa {totalRemainingLeave} hr
-                    </Link>
-                  )}
                 </dd>
               </div>
 

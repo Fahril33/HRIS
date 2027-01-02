@@ -70,6 +70,7 @@ export function EmployeesShiftsPage() {
     'all' | 'ACTIVE' | 'PENDING_APPROVAL' | 'INACTIVE' | 'REJECTED'
   >('all');
   const [roleFilter, setRoleFilter] = useState<'all' | 'EMPLOYEE' | 'HRD' | 'SUPER_ADMIN'>('all');
+  const [incompleteOnly, setIncompleteOnly] = useState(false);
 
   // Modals
   const [empModalOpen, setEmpModalOpen] = useState(false);
@@ -124,6 +125,7 @@ export function EmployeesShiftsPage() {
       siteFilter,
       statusFilter,
       roleFilter,
+      incompleteOnly,
       search,
       page,
     ],
@@ -133,6 +135,7 @@ export function EmployeesShiftsPage() {
           satker_id: regionId || siteFilter || undefined,
           account_status: statusFilter === 'all' ? undefined : statusFilter,
           role: roleFilter === 'all' ? undefined : roleFilter,
+          incomplete_only: incompleteOnly ? true : undefined,
           search: search.trim() || undefined,
           page,
           limit: APP_CONSTANTS.DEFAULT_PAGE_SIZE,
@@ -168,6 +171,32 @@ export function EmployeesShiftsPage() {
     },
     onError: (err) => {
       toast.error('Gagal menonaktifkan', err instanceof ApiClientError ? err.message : 'Terjadi kesalahan');
+    },
+  });
+
+  const reactivateMutation = useMutation({
+    mutationFn: (emp: EmployeeWithRelations) =>
+      apiClient.put(
+        `/employees/${emp.id}`,
+        {
+          nik: emp.nik ?? undefined,
+          employee_code: emp.employee_code ?? undefined,
+          full_name: emp.full_name,
+          email: emp.email ?? undefined,
+          phone: emp.phone ?? undefined,
+          account_status: 'ACTIVE',
+        },
+        { criticalOperation: 'mutation' },
+      ),
+    onSuccess: () => {
+      toast.success('Akun karyawan diaktifkan kembali');
+      void queryClient.invalidateQueries({ queryKey: ['employees'] });
+    },
+    onError: (err) => {
+      toast.error(
+        'Gagal mengaktifkan kembali',
+        err instanceof ApiClientError ? err.message : 'Terjadi kesalahan',
+      );
     },
   });
 
@@ -294,6 +323,62 @@ export function EmployeesShiftsPage() {
         },
       },
       {
+        id: 'completeness',
+        header: 'Kelengkapan',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const emp = row.original;
+          // Prefer server-computed Wave 7B completeness when available; fallback to client check.
+          if (typeof emp.profile_completeness_pct === 'number' && Array.isArray(emp.missing_fields)) {
+            if (emp.missing_fields.length === 0 || emp.profile_completeness_pct >= 100) {
+              return (
+                <Badge variant="success" size="sm" className="whitespace-nowrap">
+                  Lengkap (100%)
+                </Badge>
+              );
+            }
+            return (
+              <Badge
+                variant={emp.missing_fields.length >= 3 ? 'warning' : 'muted'}
+                size="sm"
+                title={`Belum lengkap (${emp.profile_completeness_pct}%): ${emp.missing_fields.join(', ')}`}
+                className="whitespace-nowrap cursor-help"
+              >
+                {emp.profile_completeness_pct}% · Kurang {emp.missing_fields.length}
+              </Badge>
+            );
+          }
+
+          const isAdminAccount = String(emp.role ?? '').toUpperCase() === 'SUPER_ADMIN';
+          const missing: string[] = [];
+          if (!emp.nik) missing.push('NIK');
+          if (!emp.employee_code) missing.push('Kode Karyawan');
+          if (!emp.phone) missing.push('Telepon');
+          if (!isAdminAccount && !emp.satker && !emp.work_location && !emp.region) missing.push('Satker');
+          if (!emp.position) missing.push('Jabatan');
+          if (!isAdminAccount && !emp.default_shift) missing.push('Shift');
+          if (!emp.join_date) missing.push('Tgl Masuk');
+
+          if (missing.length === 0) {
+            return (
+              <Badge variant="success" size="sm" className="whitespace-nowrap">
+                Lengkap
+              </Badge>
+            );
+          }
+          return (
+            <Badge
+              variant={missing.length >= 3 ? 'warning' : 'muted'}
+              size="sm"
+              title={`Belum lengkap: ${missing.join(', ')}`}
+              className="whitespace-nowrap cursor-help"
+            >
+              Kurang {missing.length}
+            </Badge>
+          );
+        },
+      },
+      {
         id: 'status',
         header: 'Status',
         accessorFn: (row) => row.account_status ?? (row.is_active ? 'ACTIVE' : 'INACTIVE'),
@@ -358,6 +443,17 @@ export function EmployeesShiftsPage() {
                   onClick={() => setDeactivateTarget(emp)}
                 >
                   <UserX className="w-3.5 h-3.5" />
+                </Button>
+              )}
+              {!isActiveAccount && emp.account_status === 'INACTIVE' && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  title="Aktifkan kembali akun ini"
+                  loading={reactivateMutation.isPending && reactivateMutation.variables?.id === emp.id}
+                  onClick={() => reactivateMutation.mutate(emp)}
+                >
+                  Aktifkan
                 </Button>
               )}
             </div>
@@ -515,6 +611,20 @@ export function EmployeesShiftsPage() {
                   { value: 'SUPER_ADMIN', label: 'Admin' },
                 ]}
               />
+
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded border border-border bg-surface text-body-sm text-on-surface cursor-pointer select-none whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  data-testid="admin-employees-incomplete-only"
+                  checked={incompleteOnly}
+                  onChange={(e) => {
+                    setIncompleteOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="rounded border-border text-accent focus:ring-accent"
+                />
+                <span>Hanya Belum Lengkap</span>
+              </label>
             </div>
           </Card>
 

@@ -164,7 +164,7 @@ export function DailyAttendanceLogSection({
               { value: 'all', label: `Semua (${attendances.length})` },
               { value: 'on_time', label: `Tepat (${insights.onTimeCount})` },
               { value: 'late', label: `Telat (${insights.lateCount})` },
-              { value: 'leave', label: `Izin/Cuti (${insights.leaveOrPermitCount})` },
+              { value: 'leave', label: 'Izin/Cuti' },
             ]}
           />
         </div>
@@ -180,7 +180,7 @@ export function DailyAttendanceLogSection({
               { id: 'all', label: `Semua (${attendances.length})` },
               { id: 'on_time', label: `Tepat Waktu (${insights.onTimeCount})` },
               { id: 'late', label: `Terlambat (${insights.lateCount})` },
-              { id: 'leave', label: `Izin/Cuti (${insights.leaveOrPermitCount})` },
+              { id: 'leave', label: 'Izin/Cuti' },
             ] as const
           ).map((chip) => {
             const active = logFilter === chip.id;

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { createValidEmployeeXlsxBuffer } from './helpers';
 
 const SATKER_ID = 'bc771738-fa97-4c8d-b945-cf708d84a071';
 const POS_ID = '67cc7476-0edf-4640-b7e1-759dc81d685d';
@@ -226,7 +227,7 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     await importDialog.getByTestId('employee-import-file-input').setInputFiles({
       name: 'karyawan.xlsx',
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: Buffer.from('PK\x03\x04dummy-xlsx'),
+      buffer: await createValidEmployeeXlsxBuffer(),
     });
     await importDialog.getByTestId('employee-import-submit-btn').click();
     await expect(importDialog.getByTestId('employee-import-result')).toBeVisible();
@@ -251,12 +252,15 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     const verifyDialog = page.getByRole('dialog', { name: 'Setujui Pendaftar?' });
     await expect(verifyDialog).toBeVisible();
     await verifyDialog.getByRole('button', { name: 'Ya, Setujui' }).click();
-    expect(verifyPayload).toEqual({
+    expect(verifyPayload).toMatchObject({
       action: 'APPROVE',
       is_location_locked: true,
       is_shift_locked: true,
     });
-    await expect(page.getByText('Tidak ada pendaftar yang menunggu verifikasi.')).toBeVisible();
+    expect(
+      String((verifyPayload as Record<string, unknown> | null)?.join_date ?? ''),
+    ).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(page.getByText('Tidak ada pendaftar yang menunggu verifikasi')).toBeVisible();
   });
 
   test('Wilayah (/admin/wilayah): create Satker, create Holiday, and create Position', async ({ page }) => {
@@ -338,7 +342,7 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     await holidayDialog.locator('input[type="date"]').fill('2026-12-25');
     await holidayDialog.getByPlaceholder('Hari Raya Idul Fitri').fill('Hari Natal');
     await holidayDialog.getByRole('button', { name: 'Simpan' }).click();
-    await expect(page.getByText('Hari Natal')).toBeVisible();
+    await expect(page.getByText('Hari Natal').first()).toBeVisible();
 
     // 3. Positions tab -> create position
     await page.getByTestId('admin-wilayah-tab-positions').click();
@@ -442,11 +446,11 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
     await page.getByTestId('admin-recap-review-filter').selectOption('needs_review');
     await expect.poll(() => needsReviewQueryParamSeen).toBe(true);
     await page.getByTestId('admin-recap-correction-btn').click();
-    const corrDialog = page.getByRole('dialog', { name: 'Tambah Koreksi Absensi Manual' });
-    await expect(corrDialog).toBeVisible();
-    await corrDialog.locator('select').first().selectOption(EMP_ID);
-    await corrDialog.locator('textarea').fill('Koreksi lupa absen pulang');
-    await corrDialog.getByTestId('modal-correction-submit-btn').click();
+    const corrPanel = page.getByTestId('inline-attendance-correction-panel');
+    await expect(corrPanel).toBeVisible();
+    await corrPanel.getByRole('option').filter({ hasText: 'Budi Santoso' }).click();
+    await corrPanel.locator('textarea').fill('Koreksi lupa absen pulang');
+    await corrPanel.getByTestId('inline-correction-submit-btn').click();
     await expect(page.getByText('Koreksi absensi disimpan')).toBeVisible();
     expect(correctionPayload).toMatchObject({
       user_id: EMP_ID,

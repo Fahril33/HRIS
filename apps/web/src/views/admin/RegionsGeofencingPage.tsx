@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, CalendarDays, MapPin, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarDays, Database, MapPin, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
   APP_CONSTANTS,
   INDONESIA_TIMEZONES,
@@ -21,14 +21,19 @@ import {
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
+import {
+  generateSatkerCode,
+  validateLateFineTiers,
+} from '@/features/admin-ops/codeGenerators';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
 import { formatDateShort } from '@/features/admin-ops/format';
+import { BackupStatusPanel } from '@/features/admin-ops/BackupStatusPanel';
 import { GeofenceMap } from '@/features/admin-ops/GeofenceMap';
 import { HolidayCalendarPanel } from '@/features/admin-ops/HolidayCalendarPanel';
 import { PositionsTabPanel } from '@/features/admin-ops/PositionsTabPanel';
 import type { WorkLocationWithRegion } from '@/features/admin-ops/types';
 
-type ActiveTab = 'geofencing' | 'holidays' | 'positions';
+type ActiveTab = 'geofencing' | 'holidays' | 'positions' | 'backups';
 
 interface SatkerFormState {
   id: string | null;
@@ -112,6 +117,7 @@ export function RegionsGeofencingPage() {
   });
 
   const [deleteTarget, setDeleteTarget] = useState<Satker | null>(null);
+  const [simLateMinutes, setSimLateMinutes] = useState<string>('15');
 
   // Holiday state
   const currentYear = new Date().getFullYear();
@@ -255,6 +261,14 @@ export function RegionsGeofencingPage() {
 
   const saveSatkerMutation = useMutation({
     mutationFn: async (state: SatkerFormState) => {
+      const sortedTiers = [...(state.config.late_fine_tiers ?? [])].sort(
+        (a, b) => a.min_minutes - b.min_minutes,
+      );
+      const tierCheck = validateLateFineTiers(sortedTiers);
+      if (!tierCheck.valid) {
+        throw new Error(tierCheck.error ?? 'Aturan tier denda terlambat tidak valid.');
+      }
+
       const payload = SatkerRequestSchema.parse({
         code: state.code,
         name: state.name,
@@ -268,6 +282,7 @@ export function RegionsGeofencingPage() {
           ...state.config,
           default_late_tolerance_minutes: Math.max(0, state.config.default_late_tolerance_minutes),
           cutoff_day: state.config.cutoff_day < 1 ? 31 : state.config.cutoff_day,
+          late_fine_tiers: sortedTiers,
         },
       });
 
@@ -423,6 +438,23 @@ export function RegionsGeofencingPage() {
             <Briefcase className="w-4 h-4" />
             <span>Master Jabatan</span>
           </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              role="tab"
+              data-testid="admin-wilayah-tab-backups"
+              aria-selected={activeTab === 'backups'}
+              onClick={() => setActiveTab('backups')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-sm font-label text-label-md transition-colors ${
+                activeTab === 'backups'
+                  ? 'bg-surface-card text-on-surface-card shadow-sm'
+                  : 'text-on-surface-muted hover:text-on-surface'
+              }`}
+            >
+              <Database className="w-4 h-4" />
+              <span>Backup Sistem</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -587,16 +619,43 @@ export function RegionsGeofencingPage() {
                   <span className="font-label text-label-sm uppercase tracking-wider text-[#5B677A]">
                     1. Identitas Satker
                   </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Input
-                      label="Kode"
-                      maxLength={20}
-                      value={form.code}
-                      disabled={!isSuperAdmin}
-                      onChange={(e) => setForm((p) => ({ ...p, code: e.target.value }))}
-                      placeholder="STK-PLW-01"
-                      required
-                    />
+                  <div className="grid grid-cols-3 gap-2 items-end">
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label
+                          htmlFor="satker-code-input"
+                          className="font-label text-label-md text-on-surface"
+                        >
+                          Kode <span className="text-error">*</span>
+                        </label>
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            title="Generate kode Satker otomatis"
+                            data-testid="admin-wilayah-autogen-code-btn"
+                            onClick={() =>
+                              setForm((p) => ({
+                                ...p,
+                                code: generateSatkerCode(p.name),
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 font-label text-[11px] text-accent hover:underline"
+                          >
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                      <Input
+                        id="satker-code-input"
+                        maxLength={20}
+                        value={form.code}
+                        disabled={!isSuperAdmin}
+                        onChange={(e) => setForm((p) => ({ ...p, code: e.target.value }))}
+                        placeholder="STK-PLW-01"
+                        required
+                      />
+                    </div>
                     <div className="col-span-2">
                       <Select
                         label="Zona Waktu"
@@ -847,6 +906,301 @@ export function RegionsGeofencingPage() {
                       Satker Aktif
                     </label>
                   </div>
+
+                  {/* 3b. Custom Hari Boleh WFH (Wave 7B Shell) */}
+                  {form.config.allow_wfh && (
+                    <div
+                      className="rounded border border-border bg-surface px-3 py-2.5 flex flex-col gap-2"
+                      data-testid="admin-wilayah-wfh-days"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-label text-[12px] text-on-surface-card">
+                          Hari Boleh WFH (Opsional)
+                        </span>
+                        <span className="font-body text-[11px] text-outline">
+                          {(form.config.wfh_allowed_days?.length ?? 0) === 0
+                            ? 'Semua hari diizinkan'
+                            : `${form.config.wfh_allowed_days?.length ?? 0} hari dipilih`}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            [1, 'Sen'],
+                            [2, 'Sel'],
+                            [3, 'Rab'],
+                            [4, 'Kam'],
+                            [5, 'Jum'],
+                            [6, 'Sab'],
+                            [7, 'Min'],
+                          ] as const
+                        ).map(([isoDay, label]) => {
+                          const current = form.config.wfh_allowed_days ?? [];
+                          const active = current.includes(isoDay);
+                          return (
+                            <button
+                              key={isoDay}
+                              type="button"
+                              disabled={!isSuperAdmin}
+                              aria-pressed={active}
+                              onClick={() => {
+                                setForm((p) => {
+                                  const prev = p.config.wfh_allowed_days ?? [];
+                                  const next = prev.includes(isoDay)
+                                    ? prev.filter((d) => d !== isoDay)
+                                    : [...prev, isoDay].sort((a, b) => a - b);
+                                  return {
+                                    ...p,
+                                    config: {
+                                      ...p.config,
+                                      wfh_allowed_days: next.length > 0 ? next : null,
+                                    },
+                                  };
+                                });
+                              }}
+                              className={`px-2.5 py-1 rounded text-[11px] font-label border transition-colors disabled:opacity-60 ${
+                                active
+                                  ? 'bg-accent text-white border-accent'
+                                  : 'bg-surface-card text-on-surface-muted border-border hover:text-on-surface'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="font-body text-[11px] text-outline">
+                        Kosongkan pilihan jika WFH berlaku setiap hari. Contoh: pilih <strong>Jum</strong> untuk WFH khusus hari Jumat.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* 4. Tier Denda Terlambat */}
+                  <div className="border-t border-border pt-3 mt-1 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-col">
+                        <span className="font-label text-label-sm uppercase tracking-wider text-[#5B677A]">
+                          4. Tier Denda Terlambat
+                        </span>
+                        <span className="font-body text-[11px] text-outline">
+                          Rentang durasi telat (menit) dan nominal denda (IDR).
+                        </span>
+                      </div>
+                      {isSuperAdmin && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          data-testid="admin-wilayah-add-tier-btn"
+                          leftIcon={<Plus className="w-3.5 h-3.5" />}
+                          onClick={() =>
+                            setForm((p) => {
+                              const tiers = p.config.late_fine_tiers ?? [];
+                              const finiteMaxes = tiers
+                                .map((t) => t.max_minutes)
+                                .filter((v): v is number => typeof v === 'number' && v > 0);
+                              const lastMax =
+                                finiteMaxes.length > 0 ? Math.max(...finiteMaxes) : 0;
+                              const nextMin = lastMax > 0 ? lastMax + 1 : 1;
+                              const nextMax = nextMin + 14;
+                              return {
+                                ...p,
+                                config: {
+                                  ...p.config,
+                                  late_fine_tiers: [
+                                    ...tiers,
+                                    { min_minutes: nextMin, max_minutes: nextMax, amount_idr: 15000 },
+                                  ],
+                                },
+                              };
+                            })
+                          }
+                        >
+                          Tambah Tier
+                        </Button>
+                      )}
+                    </div>
+
+                    {(() => {
+                      const tiers = form.config.late_fine_tiers ?? [];
+                      const tierCheck = validateLateFineTiers(tiers);
+                      return (
+                        <>
+                          {tiers.length === 0 ? (
+                            <p className="rounded border border-dashed border-border bg-surface px-3 py-2.5 font-body text-[12px] text-outline">
+                              Belum ada aturan denda keterlambatan (Rp 0). Klik <strong>Tambah Tier</strong> untuk menambahkan rentang.
+                            </p>
+                          ) : (
+                            <div className="flex flex-col gap-2" data-testid="admin-wilayah-fine-tiers">
+                              <div className="grid grid-cols-12 gap-1.5 px-1 text-[11px] font-label text-outline">
+                                <span className="col-span-3">Min (mnt)</span>
+                                <span className="col-span-3">Maks (mnt)</span>
+                                <span className="col-span-5">Nominal Denda (IDR)</span>
+                                <span className="col-span-1" />
+                              </div>
+                              {tiers.map((tier, idx) => (
+                                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    aria-label={`Menit minimum tier ${idx + 1}`}
+                                    disabled={!isSuperAdmin}
+                                    value={tier.min_minutes <= 0 ? '' : tier.min_minutes}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const val = raw === '' ? 0 : Math.round(Number(raw));
+                                      if (!Number.isFinite(val)) return;
+                                      setForm((p) => {
+                                        const next = [...(p.config.late_fine_tiers ?? [])];
+                                        next[idx] = { ...next[idx]!, min_minutes: val };
+                                        return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                      });
+                                    }}
+                                    onBlur={() => {
+                                      if (tier.min_minutes < 1) {
+                                        setForm((p) => {
+                                          const next = [...(p.config.late_fine_tiers ?? [])];
+                                          if (next[idx]) next[idx] = { ...next[idx]!, min_minutes: 1 };
+                                          return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                        });
+                                      }
+                                    }}
+                                    className="col-span-3 rounded border border-border bg-surface-card px-2 py-1.5 font-mono text-[12px] tabular-nums disabled:opacity-60"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    aria-label={`Menit maksimum tier ${idx + 1}`}
+                                    placeholder={idx === tiers.length - 1 ? '∞' : ''}
+                                    title={
+                                      idx === tiers.length - 1
+                                        ? 'Kosongkan untuk rentang terbuka (≥ menit minimum)'
+                                        : undefined
+                                    }
+                                    disabled={!isSuperAdmin}
+                                    value={tier.max_minutes === null || tier.max_minutes <= 0 ? '' : tier.max_minutes}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const val = raw === '' ? null : Math.round(Number(raw));
+                                      if (val !== null && !Number.isFinite(val)) return;
+                                      setForm((p) => {
+                                        const next = [...(p.config.late_fine_tiers ?? [])];
+                                        next[idx] = { ...next[idx]!, max_minutes: val };
+                                        return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                      });
+                                    }}
+                                    onBlur={() => {
+                                      if (tier.max_minutes !== null && tier.max_minutes < 1) {
+                                        setForm((p) => {
+                                          const next = [...(p.config.late_fine_tiers ?? [])];
+                                          if (next[idx]) {
+                                            next[idx] = {
+                                              ...next[idx]!,
+                                              max_minutes: Math.max(1, next[idx]!.min_minutes),
+                                            };
+                                          }
+                                          return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                        });
+                                      }
+                                    }}
+                                    className="col-span-3 rounded border border-border bg-surface-card px-2 py-1.5 font-mono text-[12px] tabular-nums disabled:opacity-60"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={1000}
+                                    aria-label={`Nominal denda IDR tier ${idx + 1}`}
+                                    disabled={!isSuperAdmin}
+                                    value={tier.amount_idr < 0 ? '' : tier.amount_idr}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const val = raw === '' ? -1 : Math.max(0, Math.round(Number(raw)));
+                                      if (!Number.isFinite(val)) return;
+                                      setForm((p) => {
+                                        const next = [...(p.config.late_fine_tiers ?? [])];
+                                        next[idx] = { ...next[idx]!, amount_idr: val };
+                                        return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                      });
+                                    }}
+                                    onBlur={() => {
+                                      if (tier.amount_idr < 0) {
+                                        setForm((p) => {
+                                          const next = [...(p.config.late_fine_tiers ?? [])];
+                                          if (next[idx]) next[idx] = { ...next[idx]!, amount_idr: 0 };
+                                          return { ...p, config: { ...p.config, late_fine_tiers: next } };
+                                        });
+                                      }
+                                    }}
+                                    className="col-span-5 rounded border border-border bg-surface-card px-2 py-1.5 font-mono text-[12px] text-right tabular-nums disabled:opacity-60"
+                                  />
+                                  <div className="col-span-1 flex justify-end">
+                                    {isSuperAdmin && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Hapus tier ${idx + 1}`}
+                                        onClick={() =>
+                                          setForm((p) => ({
+                                            ...p,
+                                            config: {
+                                              ...p.config,
+                                              late_fine_tiers: (p.config.late_fine_tiers ?? []).filter(
+                                                (_, i) => i !== idx,
+                                              ),
+                                            },
+                                          }))
+                                        }
+                                        className="p-1.5 rounded text-outline hover:text-error hover:bg-error-bg"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {!tierCheck.valid && tierCheck.error && (
+                            <p className="rounded border border-error/30 bg-error-bg px-2.5 py-1.5 font-body text-[12px] text-on-error-bg">
+                              {tierCheck.error}
+                            </p>
+                          )}
+                          {tiers.length > 0 && tierCheck.valid && (
+                            <div className="rounded border border-border bg-surface px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                              <div className="flex items-center gap-2">
+                                <span className="font-label text-outline">Simulasi Telat:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={600}
+                                  aria-label="Simulasi menit keterlambatan"
+                                  value={simLateMinutes}
+                                  onChange={(e) => setSimLateMinutes(e.target.value)}
+                                  className="w-16 rounded border border-border bg-surface-card px-2 py-0.5 font-mono text-[12px] tabular-nums"
+                                />
+                                <span className="font-body text-outline">menit</span>
+                              </div>
+                              <span className="font-label text-on-surface-card tabular-nums">
+                                {(() => {
+                                  const m = Math.max(0, Math.round(Number(simLateMinutes) || 0));
+                                  const tol = form.config.default_late_tolerance_minutes ?? 0;
+                                  if (m <= tol) return 'Estimasi: Rp 0 (dalam toleransi)';
+                                  const matched = tiers.find(
+                                    (t) =>
+                                      m >= t.min_minutes &&
+                                      (t.max_minutes === null || m <= t.max_minutes),
+                                  );
+                                  if (!matched) return 'Estimasi: Rp 0 (di luar rentang tier)';
+                                  return `Estimasi Denda: Rp ${matched.amount_idr.toLocaleString('id-ID')}`;
+                                })()}
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               </div>
 
@@ -901,6 +1255,8 @@ export function RegionsGeofencingPage() {
         </div>
       ) : activeTab === 'positions' ? (
         <PositionsTabPanel />
+      ) : activeTab === 'backups' && isSuperAdmin ? (
+        <BackupStatusPanel />
       ) : (
         <HolidayCalendarPanel
           holidayYear={holidayYear}

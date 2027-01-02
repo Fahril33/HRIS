@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  PenTool,
   Pencil,
   RefreshCw,
   Search,
@@ -49,6 +50,10 @@ import {
 } from '@/features/admin-hr/formatters';
 import { fetchAllPages } from '@/features/admin-ops/pagination';
 import { extractManualNote } from '@/features/payroll/payrollHelpers';
+import {
+  PayslipSignaturePanel,
+  loadLocalPayslipSignature,
+} from '@/features/payroll/PayslipSignaturePanel';
 
 type PublishedFilter = '' | 'draft' | 'published';
 
@@ -76,8 +81,12 @@ export function LoansPayslipsPage() {
   // Edit Draft modal
   const [editSlip, setEditSlip] = useState<Payslip | null>(null);
   const [otherDeductions, setOtherDeductions] = useState('0');
+  const [overrideLateDeduction, setOverrideLateDeduction] = useState('');
+  const [overrideAbsentDeduction, setOverrideAbsentDeduction] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
   const [manualNote, setManualNote] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const slipDraftKey = editSlip ? `modal:payslip-draft:${editSlip.id}` : null;
   const slipHydratedRef = useRef<string | null>(null);
   const slipBaselineRef = useRef<string>('');
@@ -208,9 +217,23 @@ export function LoansPayslipsPage() {
   });
 
   const patchDraftMutation = useMutation({
-    mutationFn: (payload: { id: string; other_deductions_idr: number; manual_note: string }) => {
+    mutationFn: (payload: {
+      id: string;
+      other_deductions_idr: number;
+      manual_note: string;
+      late_deduction_idr?: number;
+      absent_deduction_idr?: number;
+      override_reason?: string;
+    }) => {
       const body = UpdatePayslipRequestSchema.parse({
         other_deductions_idr: payload.other_deductions_idr,
+        ...(payload.late_deduction_idr !== undefined
+          ? { late_deduction_idr: payload.late_deduction_idr }
+          : {}),
+        ...(payload.absent_deduction_idr !== undefined
+          ? { absent_deduction_idr: payload.absent_deduction_idr }
+          : {}),
+        ...(payload.override_reason ? { override_reason: payload.override_reason } : {}),
         breakdown_detail: { manual_note: payload.manual_note },
       });
       return apiClient.patch<Payslip>(`/payslips/${payload.id}`, body, {
@@ -301,8 +324,22 @@ export function LoansPayslipsPage() {
   const handleDownloadPayslipPdf = async (slip: Payslip) => {
     setDownloadingPdfId(slip.id);
     try {
-      const { downloadPayslipPdfV2 } = await import('@/features/payroll/payrollHelpers');
-      downloadPayslipPdfV2(slip);
+      const { downloadPayslipPdfV2, resolvePayslipSignatureDataUrl } = await import(
+        '@/features/payroll/payrollHelpers'
+      );
+      const localSig = loadLocalPayslipSignature();
+      const candidateSlip: Payslip = {
+        ...slip,
+        signer_name: slip.signer_name ?? (localSig?.signer_name || undefined),
+        signer_title: slip.signer_title ?? (localSig?.signer_title || undefined),
+        signer_signature_url: slip.signer_signature_url ?? (localSig?.signature_url || undefined),
+      };
+      const resolvedSig = await resolvePayslipSignatureDataUrl(candidateSlip);
+      downloadPayslipPdfV2({
+        ...candidateSlip,
+        signature_url: resolvedSig ?? candidateSlip.signature_url,
+        signer_signature_url: resolvedSig ?? candidateSlip.signer_signature_url,
+      });
     } catch (err) {
       toast.error('Gagal membuat PDF slip gaji', getErrorMessage(err));
     } finally {
@@ -320,6 +357,9 @@ export function LoansPayslipsPage() {
     slipBaselineRef.current = JSON.stringify(base);
     setEditSlip(slip);
     setOtherDeductions(restored.otherDeductions);
+    setOverrideLateDeduction(String(slip.late_deduction_idr));
+    setOverrideAbsentDeduction(String(slip.absent_deduction_idr));
+    setOverrideReason('');
     setManualNote(restored.manualNote);
     slipHydratedRef.current = key;
     setEditError(null);
@@ -335,11 +375,34 @@ export function LoansPayslipsPage() {
       return;
     }
 
+    const lateVal = Number(overrideLateDeduction);
+    const absentVal = Number(overrideAbsentDeduction);
+    const hasSystemOverride =
+      lateVal !== editSlip.late_deduction_idr || absentVal !== editSlip.absent_deduction_idr;
+
+    if (hasSystemOverride) {
+      if (!Number.isInteger(lateVal) || lateVal < 0 || !Number.isInteger(absentVal) || absentVal < 0) {
+        setEditError('Potongan sistem harus berupa bilangan bulat ≥ 0.');
+        return;
+      }
+      if (overrideReason.trim().length < 5) {
+        setEditError('Alasan perubahan potongan sistem wajib diisi minimal 5 karakter.');
+        return;
+      }
+    }
+
     setEditError(null);
     patchDraftMutation.mutate({
       id: editSlip.id,
       other_deductions_idr: amount,
       manual_note: manualNote.trim(),
+      ...(hasSystemOverride
+        ? {
+            late_deduction_idr: lateVal,
+            absent_deduction_idr: absentVal,
+            override_reason: overrideReason.trim(),
+          }
+        : {}),
     });
   };
 
@@ -542,6 +605,15 @@ export function LoansPayslipsPage() {
             <Button
               variant="secondary"
               size="sm"
+              data-testid="admin-payslip-signature-btn"
+              leftIcon={<PenTool className="w-4 h-4 text-accent" />}
+              onClick={() => setSignatureModalOpen(true)}
+            >
+              TTD Digital
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               data-testid="admin-payslip-export-btn"
               loading={isExportingExcel}
               leftIcon={<FileSpreadsheet className="w-4 h-4 text-on-success-bg" />}
@@ -642,7 +714,11 @@ export function LoansPayslipsPage() {
         title={detailSlip ? `Slip Gaji — ${detailSlip.employee_name}` : 'Detail Slip Gaji'}
         description={
           detailSlip
-            ? `${formatPeriodLabel(detailSlip.period_month, detailSlip.period_year)} (${detailSlip.period_start_date} s.d. ${detailSlip.period_end_date}) • ${detailSlip.satker_name}`
+            ? `${formatPeriodLabel(detailSlip.period_month, detailSlip.period_year)} (${detailSlip.period_start_date} s.d. ${detailSlip.period_end_date}) • ${detailSlip.satker_name}${
+                detailSlip.bank_account_number
+                  ? ` • Rek: ${detailSlip.bank_name ? `${detailSlip.bank_name} ` : ''}${detailSlip.bank_account_number}`
+                  : ''
+              }`
             : undefined
         }
         size="lg"
@@ -720,14 +796,18 @@ export function LoansPayslipsPage() {
                   <span className="text-outline">Potongan Alpha</span>
                   <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.absent_deduction_idr)}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-outline">BPJS Kesehatan</span>
-                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_kesehatan_employee_idr)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-outline">BPJS TK</span>
-                  <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_tk_employee_idr)}</span>
-                </div>
+                {detailSlip.bpjs_kesehatan_employee_idr > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-outline">BPJS Kesehatan</span>
+                    <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_kesehatan_employee_idr)}</span>
+                  </div>
+                )}
+                {detailSlip.bpjs_tk_employee_idr > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-outline">BPJS TK</span>
+                    <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.bpjs_tk_employee_idr)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-outline">Potongan Lainnya</span>
                   <span className="font-mono text-error tabular-nums">-{formatRupiah(detailSlip.other_deductions_idr)}</span>
@@ -786,7 +866,7 @@ export function LoansPayslipsPage() {
       >
         <form id="payslip-draft-form" noValidate onSubmit={handleEditSubmit} className="flex flex-col gap-4">
           <div className="rounded border border-info/30 bg-info-bg px-3 py-2 text-body-sm text-on-info-bg">
-            Form ini hanya mengubah potongan manual &amp; catatan draft. Untuk mengubah gaji pokok, tunjangan, BPJS, atau denda absensi, perbarui melalui menu <strong>Kompensasi</strong> atau <strong>Koreksi Absensi</strong> lalu jalankan <strong>Generate Draft</strong> ulang.
+            Anda dapat menyesuaikan potongan manual maupun meng-override potongan tercatat sistem sebelum slip diterbitkan. Semua perubahan tercatat di audit log.
           </div>
           <Input
             label="Potongan Lainnya / Manual (IDR)"
@@ -798,6 +878,66 @@ export function LoansPayslipsPage() {
             value={otherDeductions}
             onChange={(e) => setOtherDeductions(e.target.value)}
           />
+          {editSlip && (
+            <div className="rounded-md border border-border bg-surface p-3 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label text-label-sm text-on-surface-card">
+                  Penyesuaian Potongan Sistem (Opsional)
+                </span>
+                <span className="font-body text-[11px] text-outline">
+                  Wajib isi alasan jika nominal diubah
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Denda Terlambat (IDR)"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={overrideLateDeduction}
+                  onChange={(e) => setOverrideLateDeduction(e.target.value)}
+                  hint={`Tercatat sistem: ${formatRupiah(editSlip.late_deduction_idr)}`}
+                />
+                <Input
+                  label="Potongan Alpha (IDR)"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={overrideAbsentDeduction}
+                  onChange={(e) => setOverrideAbsentDeduction(e.target.value)}
+                  hint={`Tercatat sistem: ${formatRupiah(editSlip.absent_deduction_idr)}`}
+                />
+              </div>
+              {(Number(overrideLateDeduction) !== editSlip.late_deduction_idr ||
+                Number(overrideAbsentDeduction) !== editSlip.absent_deduction_idr) && (
+                <Input
+                  label="Alasan Override Potongan Sistem"
+                  required
+                  maxLength={500}
+                  placeholder="Contoh: Dispensasi keterlambatan karena tugas luar mendadak..."
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                />
+              )}
+              <div className="flex items-center justify-between pt-2 border-t border-border text-body-sm">
+                <span className="font-label text-outline">Estimasi Gaji Bersih Baru</span>
+                <span className="font-mono font-semibold text-accent tabular-nums">
+                  {formatRupiah(
+                    Math.max(
+                      0,
+                      editSlip.base_salary_idr +
+                        editSlip.allowance_idr -
+                        (Number(overrideLateDeduction) || 0) -
+                        (Number(overrideAbsentDeduction) || 0) -
+                        editSlip.bpjs_kesehatan_employee_idr -
+                        editSlip.bpjs_tk_employee_idr -
+                        (Number(otherDeductions) || 0),
+                    ),
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
           <Textarea
             label="Catatan Penyesuaian (Opsional)"
             rows={3}
@@ -812,6 +952,17 @@ export function LoansPayslipsPage() {
             </div>
           )}
         </form>
+      </Modal>
+
+      {/* Global Digital Signature Modal (Wave 7B) */}
+      <Modal
+        open={signatureModalOpen}
+        onClose={() => setSignatureModalOpen(false)}
+        title="Pengaturan TTD Digital Slip Gaji"
+        description="Tanda tangan global ini akan otomatis disematkan pada blok pengesahan seluruh dokumen PDF Slip Gaji."
+        size="lg"
+      >
+        <PayslipSignaturePanel />
       </Modal>
 
       {/* Generate Draft Confirmation Modal */}

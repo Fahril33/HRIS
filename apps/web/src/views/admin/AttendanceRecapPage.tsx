@@ -46,6 +46,7 @@ import {
   getMonthRange,
 } from '@/features/admin-ops/format';
 import { SelfieInspectionModal } from '@/features/admin-ops/SelfieInspectionModal';
+import { SignedAttendanceThumb } from '@/features/mobile/SignedStorageImage';
 import {
   ATTENDANCE_SHORT_CODE,
   ATTENDANCE_STATUS_BADGE_VARIANT,
@@ -329,6 +330,57 @@ export function AttendanceRecapPage() {
                 >
                   Catatan: {item.notes}
                 </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'selfie',
+        header: 'Selfie',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const item = row.original;
+          const inPhoto = item.clock_in_photo_path;
+          const outPhoto = item.clock_out_photo_path;
+          if (!inPhoto && !outPhoto) {
+            return <span className="font-body text-[12px] text-outline">—</span>;
+          }
+          return (
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              {inPhoto && (
+                <button
+                  type="button"
+                  title="Lihat foto selfie masuk"
+                  onClick={() => setInspectTarget(item)}
+                  className="relative w-9 h-9 rounded overflow-hidden border border-border bg-surface-muted hover:border-accent transition-colors cursor-zoom-in shrink-0"
+                >
+                  <SignedAttendanceThumb
+                    path={inPhoto}
+                    alt={`Selfie masuk ${item.employee?.full_name ?? ''}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-slate-900/70 text-white text-[9px] font-mono leading-tight text-center">
+                    M
+                  </span>
+                </button>
+              )}
+              {outPhoto && (
+                <button
+                  type="button"
+                  title="Lihat foto selfie pulang"
+                  onClick={() => setInspectTarget(item)}
+                  className="relative w-9 h-9 rounded overflow-hidden border border-border bg-surface-muted hover:border-accent transition-colors cursor-zoom-in shrink-0"
+                >
+                  <SignedAttendanceThumb
+                    path={outPhoto}
+                    alt={`Selfie pulang ${item.employee?.full_name ?? ''}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-slate-900/70 text-white text-[9px] font-mono leading-tight text-center">
+                    P
+                  </span>
+                </button>
               )}
             </div>
           );

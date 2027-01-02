@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Payslip, Region } from '@hris/shared';
@@ -303,6 +304,27 @@ describe('Document Exporters (Excel & PDF Audit)', () => {
         const header = new TextDecoder().decode(new Uint8Array(await doc.blob.slice(0, 5).arrayBuffer()));
         expect(header).toBe('%PDF-');
       }
+
+      // Policy: Inflate emitted PDF streams and verify employee "Diterima oleh" receipt signature is omitted
+      const pdfBytes = Buffer.from(await captured.docs[2]!.blob.arrayBuffer());
+      const pdfLatin1 = pdfBytes.toString('latin1');
+      const inflatedChunks: string[] = [];
+      let cursor = 0;
+      while (true) {
+        const startIdx = pdfLatin1.indexOf('stream\n', cursor);
+        if (startIdx === -1) break;
+        const endIdx = pdfLatin1.indexOf('\nendstream', startIdx + 7);
+        if (endIdx === -1) break;
+        try {
+          inflatedChunks.push(inflateSync(pdfBytes.subarray(startIdx + 7, endIdx)).toString('latin1'));
+        } catch {
+          inflatedChunks.push(pdfLatin1.slice(startIdx + 7, endIdx));
+        }
+        cursor = endIdx + 10;
+      }
+      const pdfTextStream = inflatedChunks.join('\n');
+      expect(pdfTextStream).not.toContain('Diterima oleh');
+      expect(pdfTextStream).toContain('Disetujui oleh');
     } finally {
       captured.cleanup();
     }

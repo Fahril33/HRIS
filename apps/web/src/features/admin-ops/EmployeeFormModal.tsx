@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Sparkles } from 'lucide-react';
 import type { Region } from '@hris/shared';
 import { Button, Input, Modal, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -10,6 +11,7 @@ import {
   loadFormDraft,
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
+import { generateEmployeeCode } from './codeGenerators';
 import type { EmployeeCreateResponse, EmployeeWithRelations, WorkLocationWithRegion } from './types';
 
 export interface EmployeeFormModalProps {
@@ -55,6 +57,8 @@ interface FormState {
   join_date: string;
   contract_start: string;
   contract_end: string;
+  bank_name: string;
+  bank_account_number: string;
 }
 
 function normalizeBackendRole(role?: string | null): BackendRole {
@@ -117,6 +121,8 @@ export function EmployeeFormModal({
     join_date: '',
     contract_start: '',
     contract_end: '',
+    bank_name: '',
+    bank_account_number: '',
   });
 
   const draftKey = employee ? `modal:employee:edit:${employee.id}` : 'modal:employee:create';
@@ -148,6 +154,8 @@ export function EmployeeFormModal({
             join_date: employee.join_date ?? '',
             contract_start: employee.contract_start ?? '',
             contract_end: employee.contract_end ?? '',
+            bank_name: employee.bank_name ?? '',
+            bank_account_number: employee.bank_account_number ?? '',
           };
         })()
       : {
@@ -167,6 +175,8 @@ export function EmployeeFormModal({
           join_date: '',
           contract_start: '',
           contract_end: '',
+          bank_name: '',
+          bank_account_number: '',
         };
     const { password: _pw, ...baseNoPw } = base;
     baselineRef.current = JSON.stringify(baseNoPw);
@@ -209,6 +219,10 @@ export function EmployeeFormModal({
           join_date: form.join_date || null,
           contract_start: form.contract_start || null,
           contract_end: form.contract_end || null,
+          ...(form.bank_name.trim() ? { bank_name: form.bank_name.trim() } : {}),
+          ...(form.bank_account_number.trim()
+            ? { bank_account_number: form.bank_account_number.trim() }
+            : {}),
           ...(form.password.trim() ? { password: form.password.trim() } : {}),
         };
         return apiClient.put<EmployeeCreateResponse>(`/employees/${employee.id}`, updatePayload);
@@ -230,6 +244,10 @@ export function EmployeeFormModal({
         join_date: form.join_date || undefined,
         contract_start: form.contract_start || undefined,
         contract_end: form.contract_end || undefined,
+        ...(form.bank_name.trim() ? { bank_name: form.bank_name.trim() } : {}),
+        ...(form.bank_account_number.trim()
+          ? { bank_account_number: form.bank_account_number.trim() }
+          : {}),
       };
       return apiClient.post<EmployeeCreateResponse>('/employees', createPayload, {
         criticalOperation: 'mutation',
@@ -328,13 +346,36 @@ export function EmployeeFormModal({
             value={form.nik}
             onChange={(e) => setForm((p) => ({ ...p, nik: e.target.value }))}
           />
-          <Input
-            label="Kode Karyawan (Opsional)"
-            maxLength={30}
-            placeholder="Contoh: EMP-001"
-            value={form.employee_code}
-            onChange={(e) => setForm((p) => ({ ...p, employee_code: e.target.value }))}
-          />
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="emp-code-input"
+                className="font-label text-label-md text-on-surface"
+              >
+                Kode Karyawan (Opsional)
+              </label>
+              <button
+                type="button"
+                data-testid="emp-autogen-code-btn"
+                title="Generate kode karyawan otomatis"
+                onClick={() => {
+                  const satker = regions.find((r) => r.id === form.satker_id);
+                  setForm((p) => ({ ...p, employee_code: generateEmployeeCode(satker?.code) }));
+                }}
+                className="inline-flex items-center gap-1 font-label text-[11px] text-accent hover:underline"
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                Auto-Generate
+              </button>
+            </div>
+            <Input
+              id="emp-code-input"
+              maxLength={30}
+              placeholder="Contoh: EMP-001"
+              value={form.employee_code}
+              onChange={(e) => setForm((p) => ({ ...p, employee_code: e.target.value }))}
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -379,6 +420,26 @@ export function EmployeeFormModal({
             type="date"
             value={form.join_date}
             onChange={(e) => setForm((p) => ({ ...p, join_date: e.target.value }))}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <Input
+            label="Nama Bank (Opsional)"
+            maxLength={60}
+            placeholder="Contoh: BRI / Mandiri / BCA"
+            value={form.bank_name}
+            onChange={(e) => setForm((p) => ({ ...p, bank_name: e.target.value }))}
+          />
+          <Input
+            label="Nomor Rekening (Opsional)"
+            inputMode="numeric"
+            maxLength={40}
+            placeholder="Contoh: 123456789012"
+            value={form.bank_account_number}
+            onChange={(e) =>
+              setForm((p) => ({ ...p, bank_account_number: e.target.value.replace(/[^0-9-]/g, '') }))
+            }
           />
         </div>
 

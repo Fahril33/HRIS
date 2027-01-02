@@ -45,9 +45,7 @@ export async function downloadCompensationTemplateXlsx(): Promise<void> {
       { header: 'Email', width: 26, format: 'text' },
       { header: 'Gaji Pokok (IDR)', width: 20, format: 'integer' },
       { header: 'Tunjangan Tetap', width: 20, format: 'integer' },
-      { header: 'BPJS Kes Karyawan', width: 22, format: 'integer' },
       { header: 'BPJS Kes Perusahaan', width: 24, format: 'integer' },
-      { header: 'BPJS TK Karyawan', width: 22, format: 'integer' },
       { header: 'BPJS TK Perusahaan', width: 24, format: 'integer' },
       { header: 'Berlaku Sejak (YYYY-MM-DD)', width: 26, format: 'text' },
     ],
@@ -58,9 +56,7 @@ export async function downloadCompensationTemplateXlsx(): Promise<void> {
         'contoh@company.test',
         3500000,
         500000,
-        35000,
         140000,
-        70000,
         150000,
         new Date().toISOString().slice(0, 10),
       ],
@@ -91,6 +87,8 @@ export async function createEmployeeImportTemplateBlob(): Promise<Blob> {
       { header: 'Jabatan', width: 18, format: 'text' },
       { header: 'Shift', width: 16, format: 'text' },
       { header: 'Tanggal Masuk', width: 16, format: 'text' },
+      { header: 'Nama Bank', width: 16, format: 'text' },
+      { header: 'Nomor Rekening', width: 22, format: 'text' },
       { header: 'Password', width: 18, format: 'text' },
     ],
     rows: [
@@ -105,6 +103,8 @@ export async function createEmployeeImportTemplateBlob(): Promise<Blob> {
         'SEC',
         'PAGI',
         new Date().toISOString().slice(0, 10),
+        'BRI',
+        '123456789012',
         '',
       ],
     ],
@@ -185,6 +185,8 @@ export async function exportPayslipsToExcel(
       s.employee_name,
       s.position_name || '-',
       s.satker_name || '-',
+      s.bank_name || '-',
+      s.bank_account_number || '-',
       s.total_present_days,
       s.total_late_count,
       s.total_leave_days,
@@ -195,8 +197,6 @@ export async function exportPayslipsToExcel(
       gross,
       s.late_deduction_idr,
       s.absent_deduction_idr,
-      s.bpjs_kesehatan_employee_idr,
-      s.bpjs_tk_employee_idr,
       s.other_deductions_idr,
       totalDed,
       s.net_salary_idr,
@@ -223,6 +223,8 @@ export async function exportPayslipsToExcel(
       { header: 'Nama Karyawan', width: 26 },
       { header: 'Jabatan', width: 20 },
       { header: 'Satker', width: 22 },
+      { header: 'Bank', width: 14, format: 'text' },
+      { header: 'No. Rekening', width: 22, format: 'text' },
       { header: 'Hadir', width: 9, format: 'integer' },
       { header: 'Telat', width: 9, format: 'integer' },
       { header: 'Cuti', width: 9, format: 'integer' },
@@ -233,8 +235,6 @@ export async function exportPayslipsToExcel(
       { header: 'Total Pendapatan (IDR)', width: 21, format: 'currency' },
       { header: 'Denda Telat (IDR)', width: 18, format: 'currency' },
       { header: 'Potongan Alpha (IDR)', width: 20, format: 'currency' },
-      { header: 'BPJS Kes. Karyawan (IDR)', width: 22, format: 'currency' },
-      { header: 'BPJS TK Karyawan (IDR)', width: 22, format: 'currency' },
       { header: 'Potongan Lain (IDR)', width: 19, format: 'currency' },
       { header: 'Total Potongan (IDR)', width: 20, format: 'currency' },
       { header: 'Gaji Bersih (IDR)', width: 21, format: 'currency' },
@@ -247,6 +247,8 @@ export async function exportPayslipsToExcel(
       `${slips.length} Karyawan`,
       '',
       '',
+      '',
+      '',
       totals.present,
       totals.late,
       totals.leave,
@@ -257,8 +259,6 @@ export async function exportPayslipsToExcel(
       totals.gross,
       totals.lateDed,
       totals.absentDed,
-      totals.bpjsKes,
-      totals.bpjsTk,
       totals.otherDed,
       totals.totalDed,
       totals.netSalary,
@@ -276,6 +276,43 @@ export async function exportPayslipsToExcel(
  * Renders a symmetrical, executive-grade A4 Payslip PDF entirely client-side
  * using jsPDF + Unicode-safe `documentTable` + `savePdfViaBlob` (iOS/Android/Desktop safe).
  */
+/**
+ * Resolves a payslip signature URL (data URI, relative BFF/API URL, or HTTPS URL)
+ * into a `data:image/...` string safe for `jsPDF.addImage(...)`.
+ * Returns `null` gracefully if unreachable or non-image.
+ */
+export async function resolvePayslipSignatureDataUrl(
+  slip: Pick<Payslip, 'signature_url' | 'signer_signature_url'>,
+): Promise<string | null> {
+  const raw = slip.signature_url ?? slip.signer_signature_url;
+  if (!raw) return null;
+  if (raw.startsWith('data:image/')) return raw;
+
+  try {
+    const isSameOriginOrRelative = raw.startsWith('/');
+    const res = await fetch(raw, {
+      credentials: isSameOriginOrRelative ? 'include' : 'omit',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+
+    if (typeof FileReader !== 'undefined') {
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
+    const buf = Buffer.from(await blob.arrayBuffer());
+    return `data:${blob.type};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
 export function downloadPayslipPdfV2(slip: Payslip): string {
   const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth(); // 595.28 pt
@@ -367,7 +404,10 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
   drawInfoField(marginX + 14, infoY + 20, 'Nama Karyawan', slip.employee_name, colMaxW);
   drawInfoField(marginX + 14, infoY + 54, 'Kode / NIK', slip.employee_code ?? '-', colMaxW);
   drawInfoField(midX + 14, infoY + 20, 'Jabatan', slip.position_name ?? '-', colMaxW);
-  drawInfoField(midX + 14, infoY + 54, 'Satker / Unit Kerja', slip.satker_name, colMaxW);
+  const bankLabel = slip.bank_account_number
+    ? `${slip.satker_name} · Rek: ${slip.bank_name ? `${slip.bank_name} ` : ''}${slip.bank_account_number}`
+    : slip.satker_name;
+  drawInfoField(midX + 14, infoY + 54, slip.bank_account_number ? 'Satker & No. Rekening' : 'Satker / Unit Kerja', bankLabel, colMaxW);
 
   // 3. Attendance KPI Strip (5 symmetrical equal-width cards)
   const kpiY = infoY + infoH + 16;
@@ -475,19 +515,26 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
   const leftEndY =
     (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? tablesStartY + 170;
 
+  const deductionRows: string[][] = [
+    ['Denda Terlambat', safePdfText(formatRupiah(slip.late_deduction_idr))],
+    ['Potongan Alpha', safePdfText(formatRupiah(slip.absent_deduction_idr))],
+    ...(slip.bpjs_kesehatan_employee_idr > 0
+      ? [['BPJS Kesehatan', safePdfText(formatRupiah(slip.bpjs_kesehatan_employee_idr))]]
+      : []),
+    ...(slip.bpjs_tk_employee_idr > 0
+      ? [['BPJS Ketenagakerjaan', safePdfText(formatRupiah(slip.bpjs_tk_employee_idr))]]
+      : []),
+    ['Potongan Lainnya', safePdfText(formatRupiah(slip.other_deductions_idr))],
+    ['Total Potongan', safePdfText(formatRupiah(totalDeduction))],
+  ];
+  const deductionTotalRowIdx = deductionRows.length - 1;
+
   autoTable(doc, {
     startY: tablesStartY,
     margin: { left: rightTableX, right: marginX },
     tableWidth: halfWidth,
     head: [['POTONGAN', 'NOMINAL (IDR)']],
-    body: [
-      ['Denda Terlambat', safePdfText(formatRupiah(slip.late_deduction_idr))],
-      ['Potongan Alpha', safePdfText(formatRupiah(slip.absent_deduction_idr))],
-      ['BPJS Kesehatan', safePdfText(formatRupiah(slip.bpjs_kesehatan_employee_idr))],
-      ['BPJS Ketenagakerjaan', safePdfText(formatRupiah(slip.bpjs_tk_employee_idr))],
-      ['Potongan Lainnya', safePdfText(formatRupiah(slip.other_deductions_idr))],
-      ['Total Potongan', safePdfText(formatRupiah(totalDeduction))],
-    ],
+    body: deductionRows,
     theme: 'grid',
     headStyles: {
       fillColor: [...PDF_BRAND.rose],
@@ -508,7 +555,7 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
       1: { cellWidth: halfWidth * 0.44, halign: 'right' },
     },
     didParseCell(data) {
-      if (data.section === 'body' && data.row.index === 5) {
+      if (data.section === 'body' && data.row.index === deductionTotalRowIdx) {
         data.cell.styles.fillColor = [...PDF_BRAND.roseBg];
         data.cell.styles.textColor = [...PDF_BRAND.roseText];
         data.cell.styles.fontStyle = 'bold';
@@ -559,37 +606,50 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
     align: 'right',
   });
 
-  // 6. Symmetrical 2-Column Signature Section (page-overflow safe)
+  // 6. Single Approval Signature Section (right-aligned; employee receipt signature removed per policy)
   let sigY = cursorY + heroH + 42;
   if (sigY + 96 > pageHeight - 46) {
     doc.addPage();
     sigY = 72;
   }
-  const leftSigCenter = marginX + halfWidth / 2;
   const rightSigCenter = rightTableX + halfWidth / 2;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_BRAND.slate700);
-  doc.text('Diterima oleh,', leftSigCenter, sigY, { align: 'center' });
   doc.text('Disetujui oleh,', rightSigCenter, sigY, { align: 'center' });
+
+  // Render global digital signature PNG if provided on slip or local global cache
+  const rawSigUrl = slip.signature_url ?? slip.signer_signature_url;
+  const sigImage =
+    rawSigUrl && rawSigUrl.startsWith('data:image/')
+      ? rawSigUrl
+      : null;
+  if (sigImage) {
+    try {
+      doc.addImage(sigImage, 'PNG', rightSigCenter - 46, sigY + 6, 92, 40, undefined, 'FAST');
+    } catch {
+      // Fallback gracefully to blank signature line if image decoding fails
+    }
+  }
 
   doc.setDrawColor(...PDF_BRAND.slate400);
   doc.setLineWidth(0.6);
-  doc.line(leftSigCenter - 78, sigY + 52, leftSigCenter + 78, sigY + 52);
   doc.line(rightSigCenter - 78, sigY + 52, rightSigCenter + 78, sigY + 52);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(...PDF_BRAND.navy);
-  doc.text(safePdfText(slip.employee_name), leftSigCenter, sigY + 66, { align: 'center' });
-  doc.text('HRD / Bagian Keuangan', rightSigCenter, sigY + 66, { align: 'center' });
+  doc.text(safePdfText(slip.signer_name || 'HRD / Bagian Keuangan'), rightSigCenter, sigY + 66, {
+    align: 'center',
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...PDF_BRAND.slate500);
-  doc.text(safePdfText(slip.position_name ?? 'Karyawan'), leftSigCenter, sigY + 78, { align: 'center' });
-  doc.text(safePdfText(slip.satker_name), rightSigCenter, sigY + 78, { align: 'center' });
+  doc.text(safePdfText(slip.signer_title || slip.satker_name), rightSigCenter, sigY + 78, {
+    align: 'center',
+  });
 
   // 7. Symmetrical Footer on every page
   const pageCount = doc.getNumberOfPages();

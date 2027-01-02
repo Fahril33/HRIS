@@ -35,10 +35,11 @@ export function DailyReportsPage() {
   const [summaryInput, setSummaryInput] = useState('');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [zoomPhoto, setZoomPhoto] = useState<{ url: string; caption: string; time?: string | null } | null>(null);
   const [editSummary, setEditSummary] = useState('');
   const [itemDesc, setItemDesc] = useState('');
   const [itemTime, setItemTime] = useState('');
-  const [itemPhoto, setItemPhoto] = useState<File | null>(null);
+  const [itemPhotos, setItemPhotos] = useState<File[]>([]);
   const [itemPhotoHint, setItemPhotoHint] = useState<string | null>(null);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [photoInputKey, setPhotoInputKey] = useState(0);
@@ -80,12 +81,19 @@ export function DailyReportsPage() {
   }, [detailDraftKey, editSummary, itemDesc, itemTime]);
 
   const photoSeqRef = useRef(0);
+  // Tracks a partially-uploaded activity item so retrying failed extra photos
+  // never creates a duplicate activity item via POST /daily-reports/{id}/items.
+  const pendingUploadItemRef = useRef<{
+    reportId: string;
+    itemId: string;
+  } | null>(null);
 
   const resetItemForm = () => {
     photoSeqRef.current += 1;
+    pendingUploadItemRef.current = null;
     setItemDesc('');
     setItemTime('');
-    setItemPhoto(null);
+    setItemPhotos([]);
     setItemPhotoHint(null);
     setItemFormError(null);
     setPhotoInputKey((k) => k + 1);
@@ -94,31 +102,36 @@ export function DailyReportsPage() {
     }
   };
 
-  const handlePhotoFileChange = async (file: File | null) => {
+  const handlePhotoFilesChange = async (files: FileList | null) => {
     const seq = ++photoSeqRef.current;
-    if (!file) {
-      setItemPhoto(null);
-      setItemPhotoHint(null);
+    if (!files || files.length === 0) return;
+    const remainingSlots = Math.max(0, 5 - itemPhotos.length);
+    const incoming = Array.from(files).slice(0, remainingSlots);
+    if (incoming.length === 0) {
+      toast.warning('Batas foto tercapai', 'Maksimal 5 foto dalam satu kali unggah kegiatan.');
       return;
     }
     setIsCompressingPhoto(true);
-    setItemPhotoHint('Mengoptimalkan ukuran foto...');
+    setItemPhotoHint(`Mengoptimalkan ${incoming.length} foto...`);
     try {
-      const result = await compressImageFile(file, {
-        maxBytes: Math.floor(1.5 * 1024 * 1024),
-        maxDimension: 1600,
-        allowPdf: false,
-      });
-      if (photoSeqRef.current !== seq) return;
-      setItemPhoto(result.file);
+      const processed: File[] = [];
+      let totalSize = 0;
+      for (const file of incoming) {
+        const result = await compressImageFile(file, {
+          maxBytes: Math.floor(1.5 * 1024 * 1024),
+          maxDimension: 1600,
+          allowPdf: false,
+        });
+        if (photoSeqRef.current !== seq) return;
+        processed.push(result.file);
+        totalSize += result.compressedSize;
+      }
+      setItemPhotos((prev) => [...prev, ...processed].slice(0, 5));
       setItemPhotoHint(
-        result.wasCompressed
-          ? `Dikompresi: ${formatFileSize(result.originalSize)} → ${formatFileSize(result.compressedSize)}`
-          : `Ukuran siap unggah: ${formatFileSize(result.compressedSize)}`,
+        `${processed.length} foto siap unggah (total ${formatFileSize(totalSize)})`,
       );
     } catch (err) {
       if (photoSeqRef.current !== seq) return;
-      setItemPhoto(null);
       setItemPhotoHint(null);
       if (photoInputRef.current) {
         photoInputRef.current.value = '';
@@ -271,19 +284,99 @@ export function DailyReportsPage() {
   });
 
   const addItemMutation = useMutation({
-    mutationFn: async (vars: { reportId: string; description: string; activityTime: string; photo: File }) => {
-      const fd = new FormData();
-      fd.append('description', vars.description);
-      if (vars.activityTime) {
-        fd.append('activity_time', vars.activityTime);
+    mutationFn: async (vars: {
+      reportId: string;
+      description: string;
+      activityTime: string;
+      photos: File[];
+    }) => {
+      if (vars.photos.length === 0) {
+        return { uploadedCount: 0, partial: false, failedPhotos: [] as File[] };
       }
-      fd.append('photo', vars.photo);
-      return apiClient.post(`/daily-reports/${vars.reportId}/items`, fd, {
-        criticalOperation: 'mutation',
-        lockKey: `daily-report:add-item:${vars.reportId}`,
-      });
+
+      const existing =
+        pendingUploadItemRef.current?.reportId === vars.reportId
+          ? pendingUploadItemRef.current
+          : null;
+
+      let itemId: string | null = existing?.itemId ?? null;
+      let queue: File[] = [...vars.photos];
+      let uploadedCount = 0;
+
+      if (!itemId) {
+        const [firstPhoto, ...rest] = queue;
+        if (!firstPhoto) {
+          return { uploadedCount: 0, partial: false, failedPhotos: [] as File[] };
+        }
+        const fd = new FormData();
+        fd.append('description', vars.description);
+        if (vars.activityTime) {
+          fd.append('activity_time', vars.activityTime);
+        }
+        fd.append('photo', firstPhoto);
+        const created = await apiClient.post<{ id?: string }>(
+          `/daily-reports/${vars.reportId}/items`,
+          fd,
+          {
+            criticalOperation: 'mutation',
+            lockKey: `daily-report:add-item:${vars.reportId}`,
+          },
+        );
+        itemId = created?.id ?? null;
+        uploadedCount += 1;
+        queue = rest;
+        if (itemId && queue.length > 0) {
+          pendingUploadItemRef.current = { reportId: vars.reportId, itemId };
+        }
+      }
+
+      // Wave 7C: attach additional photos to the same activity item; keep only failed ones for retry.
+      if (itemId && queue.length > 0) {
+        for (let i = 0; i < queue.length; i++) {
+          const extra = queue[i]!;
+          const extraFd = new FormData();
+          extraFd.append('photo', extra);
+          try {
+            await apiClient.post(
+              `/daily-reports/${vars.reportId}/items/${itemId}/photos`,
+              extraFd,
+              { criticalOperation: 'mutation' },
+            );
+            uploadedCount += 1;
+          } catch (err) {
+            return {
+              uploadedCount,
+              partial: true,
+              failedPhotos: queue.slice(i),
+              error: err,
+            };
+          }
+        }
+      }
+
+      pendingUploadItemRef.current = null;
+      return { uploadedCount, partial: false, failedPhotos: [] as File[] };
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: (res, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
+      if (res.partial) {
+        if (selectedId === vars.reportId) {
+          setItemPhotos(res.failedPhotos);
+          setItemPhotoHint(
+            `Kegiatan sudah dibuat (${res.uploadedCount} foto tersimpan). ${res.failedPhotos.length} foto gagal diunggah — tekan "Unggah Item" untuk melanjutkan tanpa membuat kegiatan ganda.`,
+          );
+        }
+        const detail =
+          res.error instanceof ApiClientError
+            ? res.error.message
+            : 'Klik "Unggah Item" lagi untuk melanjutkan foto yang tersisa.';
+        toast.warning(
+          `Kegiatan tersimpan, ${res.failedPhotos.length} foto gagal`,
+          detail,
+        );
+        return;
+      }
+
       if (selectedId === vars.reportId) {
         detailBaselineRef.current = JSON.stringify({
           editSummary,
@@ -292,8 +385,11 @@ export function DailyReportsPage() {
         });
         resetItemForm();
       }
-      toast.success('Dokumentasi kegiatan ditambahkan');
-      void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
+      toast.success(
+        res.uploadedCount > 1
+          ? `${res.uploadedCount} foto dokumentasi ditambahkan`
+          : 'Dokumentasi kegiatan ditambahkan',
+      );
     },
     onError: (err) => {
       toast.error(
@@ -303,6 +399,31 @@ export function DailyReportsPage() {
           : err instanceof Error
             ? err.message
             : 'Periksa ukuran/format foto (maks 2 MB, JPG/PNG/WebP).',
+      );
+    },
+  });
+
+  const deletePhotoMutation = useMutation({
+    mutationFn: ({
+      reportId,
+      itemId,
+      photoId,
+    }: {
+      reportId: string;
+      itemId: string;
+      photoId: string;
+    }) =>
+      apiClient.del(`/daily-reports/${reportId}/items/${itemId}/photos/${photoId}`, {
+        criticalOperation: 'mutation',
+      }),
+    onSuccess: () => {
+      toast.success('Foto dihapus');
+      void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
+    },
+    onError: (err) => {
+      toast.error(
+        'Gagal menghapus foto',
+        err instanceof ApiClientError ? err.message : 'Terjadi kesalahan.',
       );
     },
   });
@@ -645,33 +766,107 @@ export function DailyReportsPage() {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(activeReport.items ?? []).map((item) => (
+                  {(activeReport.items ?? []).map((item, idx) => {
+                    const itemWithPhotos = item as typeof item & {
+                      photos?: Array<{
+                        id: string | null;
+                        photo_url?: string | null;
+                        sort_order?: number;
+                      }>;
+                    };
+                    const gallery =
+                      Array.isArray(itemWithPhotos.photos) && itemWithPhotos.photos.length > 0
+                        ? itemWithPhotos.photos.filter((p) => Boolean(p.photo_url))
+                        : item.photo_url
+                          ? [{ id: null as string | null, photo_url: item.photo_url }]
+                          : [];
+                    const primaryPhoto = gallery[0]?.photo_url ?? item.photo_url ?? null;
+
+                    return (
                     <div
                       key={item.id}
-                      className="rounded border border-border bg-surface p-2.5 flex flex-col gap-2"
+                      className="rounded-md border border-border bg-surface-card overflow-hidden flex flex-col"
                     >
-                      {item.photo_url ? (
-                        <img
-                          src={item.photo_url}
-                          alt={item.description}
-                          className="w-full h-36 object-cover rounded bg-surface-muted"
-                        />
-                      ) : (
-                        <div className="w-full h-36 rounded bg-surface-muted flex items-center justify-center text-body-sm text-outline">
-                          Foto tidak tersedia
+                      <div className="relative aspect-[16/10] bg-surface-muted overflow-hidden">
+                        {primaryPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomPhoto({
+                                url: primaryPhoto,
+                                caption: item.description,
+                                time: item.activity_time,
+                              })
+                            }
+                            className="w-full h-full block cursor-zoom-in group focus:outline-none"
+                            aria-label={`Perbesar foto kegiatan ${idx + 1}`}
+                          >
+                            <img
+                              src={primaryPhoto}
+                              alt={item.description}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                            />
+                          </button>
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-body-sm text-outline">
+                            Foto tidak tersedia
+                          </div>
+                        )}
+                        <span className="pointer-events-none absolute top-2 left-2 rounded bg-slate-900/75 text-white px-2 py-0.5 font-mono text-[11px] tabular-nums">
+                          #{idx + 1}
+                          {item.activity_time ? ` · ${item.activity_time}` : ''}
+                          {gallery.length > 1 ? ` · ${gallery.length} foto` : ''}
+                        </span>
+                      </div>
+                      {gallery.length > 1 && (
+                        <div className="px-2.5 pt-2 flex items-center gap-1.5 overflow-x-auto">
+                          {gallery.map((ph, pIdx) => (
+                            <div key={ph.id ?? `legacy-${pIdx}`} className="relative shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomPhoto({
+                                    url: ph.photo_url!,
+                                    caption: `${item.description} (Foto ${pIdx + 1}/${gallery.length})`,
+                                    time: item.activity_time,
+                                  })
+                                }
+                                className="w-11 h-11 rounded border border-border overflow-hidden block cursor-zoom-in hover:border-accent"
+                                aria-label={`Lihat foto ${pIdx + 1} kegiatan ${idx + 1}`}
+                              >
+                                <img
+                                  src={ph.photo_url!}
+                                  alt={`${item.description} #${pIdx + 1}`}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                              {activeReport.status === 'DRAFT' && ph.id && (
+                                <button
+                                  type="button"
+                                  aria-label={`Hapus foto ${pIdx + 1}`}
+                                  disabled={deletePhotoMutation.isPending}
+                                  onClick={() =>
+                                    deletePhotoMutation.mutate({
+                                      reportId: activeReport.id,
+                                      itemId: item.id,
+                                      photoId: ph.id!,
+                                    })
+                                  }
+                                  className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-[10px] leading-none flex items-center justify-center shadow"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       )}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          {item.activity_time && (
-                            <span className="font-mono text-[11px] text-accent block">
-                              {item.activity_time}
-                            </span>
-                          )}
-                          <p className="font-body text-body-sm text-on-surface break-words">
-                            {item.description}
-                          </p>
-                        </div>
+                      <div className="p-3 flex items-start justify-between gap-2">
+                        <p className="font-body text-body-sm text-on-surface leading-relaxed break-words min-w-0">
+                          {item.description}
+                        </p>
                         {activeReport.status === 'DRAFT' && (
                           <Button
                             variant="ghost"
@@ -692,7 +887,8 @@ export function DailyReportsPage() {
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               {activeReport.status === 'DRAFT' && (activeReport.items?.length ?? 0) >= 10 && (
@@ -718,15 +914,15 @@ export function DailyReportsPage() {
                     setItemFormError('Deskripsi kegiatan wajib diisi.');
                     return;
                   }
-                  if (!itemPhoto) {
-                    setItemFormError('Foto kegiatan wajib dipilih.');
+                  if (itemPhotos.length === 0) {
+                    setItemFormError('Pilih minimal 1 foto kegiatan.');
                     return;
                   }
                   addItemMutation.mutate({
                     reportId: selectedId,
                     description: trimmedDesc,
                     activityTime: itemTime.trim(),
-                    photo: itemPhoto,
+                    photos: itemPhotos,
                   });
                 }}
               >
@@ -762,29 +958,54 @@ export function DailyReportsPage() {
                   <span className="font-label text-label-md text-on-surface-card">
                     Foto Dokumentasi <span className="text-error">*</span>{' '}
                     <span className="font-body text-body-sm text-outline">
-                      (JPG/PNG/WebP/HEIC • dikompresi otomatis maks. 1,5 MB)
+                      (Bisa pilih lebih dari 1 foto, maks. 5 foto • dikompresi otomatis maks. 1,5 MB)
                     </span>
                   </span>
                   <label className="flex items-center justify-between gap-3 rounded border border-dashed border-border bg-surface-card px-3.5 py-2.5 cursor-pointer hover:border-accent transition-colors">
                     <div className="flex items-center gap-2 min-w-0 text-body-sm text-on-surface-muted">
                       <Upload className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
                       <span className="truncate">
-                        {itemPhoto ? itemPhoto.name : 'Pilih foto kegiatan...'}
+                        {itemPhotos.length > 0
+                          ? `${itemPhotos.length} foto dipilih — klik untuk tambah foto lagi`
+                          : 'Pilih 1 atau lebih foto kegiatan...'}
                       </span>
                     </div>
                     <input
                       key={photoInputKey}
                       ref={photoInputRef}
                       type="file"
+                      multiple
                       accept="image/*,.heic,.heif"
-                      disabled={isCompressingPhoto}
+                      disabled={isCompressingPhoto || itemPhotos.length >= 5}
                       onChange={(e) => {
                         setItemFormError(null);
-                        void handlePhotoFileChange(e.target.files?.[0] ?? null);
+                        void handlePhotoFilesChange(e.target.files);
                       }}
                       className="sr-only"
                     />
                   </label>
+                  {itemPhotos.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1" data-testid="daily-report-multi-photo-list">
+                      {itemPhotos.map((file, idx) => (
+                        <span
+                          key={`${file.name}-${idx}`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-card px-2.5 py-1 text-[11px] font-body text-on-surface"
+                        >
+                          <span className="truncate max-w-[140px]">{file.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Hapus foto ${file.name}`}
+                            onClick={() =>
+                              setItemPhotos((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-outline hover:text-error"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {itemPhotoHint && (
                   <p className="font-body text-body-sm text-outline">{itemPhotoHint}</p>
@@ -860,6 +1081,34 @@ export function DailyReportsPage() {
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>Dikirim pada {formatDateTimeId(activeReport.submitted_at)}</span>
               </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Photo Lightbox Modal */}
+      <Modal
+        open={Boolean(zoomPhoto)}
+        onClose={() => setZoomPhoto(null)}
+        title={zoomPhoto?.time ? `Dokumentasi Kegiatan (${zoomPhoto.time})` : 'Dokumentasi Kegiatan'}
+        size="lg"
+        footer={
+          <Button variant="secondary" size="sm" onClick={() => setZoomPhoto(null)}>
+            Tutup
+          </Button>
+        }
+      >
+        {zoomPhoto && (
+          <div className="flex flex-col gap-3">
+            <img
+              src={zoomPhoto.url}
+              alt={zoomPhoto.caption}
+              className="w-full max-h-[68vh] object-contain rounded-md bg-surface-muted border border-border"
+            />
+            {zoomPhoto.caption && (
+              <p className="font-body text-body-sm text-on-surface leading-relaxed">
+                {zoomPhoto.caption}
+              </p>
             )}
           </div>
         )}

@@ -173,11 +173,11 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     await page.goto('/admin/potongan');
     await expect(page.getByText('Budi Santoso', { exact: true })).toBeVisible();
 
-    // Existing compensation is prefilled (200 path, not 404)
+    // Existing compensation is prefilled (200 path, not 404); Wave 7A hides employee BPJS fields
     await page.getByTestId(`admin-comp-edit-${EMP_ID}`).click();
     await expect(page.getByLabel('Gaji Pokok (IDR)')).toHaveValue('4200000');
     await expect(page.getByLabel('Tunjangan Tetap (IDR)')).toHaveValue('600000');
-    await expect(page.getByLabel('BPJS TK Karyawan (IDR)')).toHaveValue('84000');
+    await expect(page.getByLabel('BPJS TK Karyawan (IDR)')).toHaveCount(0);
     await expect(page.getByLabel('Tanggal Berlaku (Effective From)')).toHaveValue('2026-12-01');
     await expect(page.getByText(/Kompensasi belum pernah diatur/)).toHaveCount(0);
 
@@ -206,7 +206,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
       mimeType: 'text/csv',
       buffer: Buffer.from('nik,gaji\n1,2'),
     });
-    await expect(page.getByText('Format berkas tidak valid', { exact: true })).toBeVisible();
+    await expect(page.getByText('Format tidak valid', { exact: true })).toBeVisible();
     await expect(page.getByTestId('admin-comp-import-submit-btn')).toBeDisabled();
 
     // File larger than 5 MB is rejected client-side
@@ -215,7 +215,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
     });
-    await expect(page.getByText('Ukuran berkas terlalu besar', { exact: true })).toBeVisible();
+    await expect(page.getByText('Ukuran file terlalu besar', { exact: true })).toBeVisible();
     await expect(page.getByTestId('admin-comp-import-submit-btn')).toBeDisabled();
   });
 
@@ -232,7 +232,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     await expect(page.getByTestId(`admin-comp-edit-${ADMIN_ID}`)).toBeDisabled();
     await expect(page.getByTestId(`admin-comp-edit-${ADMIN_ID}`)).toHaveAttribute(
       'title',
-      'HRD tidak diizinkan mengubah kompensasi akun Super Admin',
+      'HRD tidak diizinkan mengubah kompensasi akun Admin',
     );
   });
 
@@ -395,7 +395,7 @@ test.describe('Wave 6 — HR & Payroll Complete Coverage', () => {
     });
 
     await page.goto('/m/profil');
-    await page.getByRole('link', { name: /Slip Gaji & Rincian Potongan/ }).click();
+    await page.getByRole('link', { name: /Slip/i }).first().click();
     await expect(page).toHaveURL(/\/m\/slip/);
     await expect(page.getByTestId('mobile-slip-net-salary')).toContainText('Rp 3.845.000');
     await expect(page.getByText('Catatan: Potongan koperasi')).toBeVisible();

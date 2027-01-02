@@ -70,6 +70,8 @@ export function ProfilePage() {
 
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phoneValue, setPhoneValue] = useState('');
+  const [bankNameValue, setBankNameValue] = useState('');
+  const [bankAccountValue, setBankAccountValue] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -102,23 +104,30 @@ export function ProfilePage() {
       phoneHydratedRef.current = false;
       return;
     }
-    const base = { phoneValue: profile?.phone ?? '' };
+    const prof = profile as (BackendMeProfile & { bank_name?: string | null; bank_account_number?: string | null }) | undefined;
+    const base = {
+      phoneValue: prof?.phone ?? '',
+      bankNameValue: prof?.bank_name ?? '',
+      bankAccountValue: prof?.bank_account_number ?? '',
+    };
     phoneBaselineRef.current = JSON.stringify(base);
     const restored = hasFormDraft(phoneDraftKey) ? loadFormDraft(phoneDraftKey, base) : base;
     setPhoneValue(restored.phoneValue);
+    setBankNameValue(restored.bankNameValue ?? '');
+    setBankAccountValue(restored.bankAccountValue ?? '');
     setPhoneError(null);
     phoneHydratedRef.current = true;
-  }, [phoneModalOpen, profile?.phone]);
+  }, [phoneModalOpen, profile]);
 
   useEffect(() => {
     if (!phoneModalOpen || !phoneHydratedRef.current) return;
-    const draft = { phoneValue };
+    const draft = { phoneValue, bankNameValue, bankAccountValue };
     if (JSON.stringify(draft) === phoneBaselineRef.current) {
       clearFormDraft(phoneDraftKey);
     } else {
       saveFormDraft(phoneDraftKey, draft);
     }
-  }, [phoneModalOpen, phoneValue]);
+  }, [phoneModalOpen, phoneValue, bankNameValue, bankAccountValue]);
 
   useEffect(() => {
     if (passwordModalOpen) {
@@ -156,14 +165,25 @@ export function ProfilePage() {
       return;
     }
 
+    const cleanBankAcc = bankAccountValue.replace(/\D/g, '');
+    if (cleanBankAcc && (cleanBankAcc.length < 6 || cleanBankAcc.length > 32)) {
+      setPhoneError('Nomor rekening harus berisi 6–32 digit angka.');
+      return;
+    }
+
     try {
       setSavingPhone(true);
-      await apiClient.patch('/auth/me', parsed.data, {
+      const patchBody: Record<string, unknown> = {
+        ...parsed.data,
+        bank_name: bankNameValue.trim() || null,
+        bank_account_number: cleanBankAcc || null,
+      };
+      await apiClient.patch('/auth/me', patchBody, {
         lockKey: 'auth:update-phone',
         criticalOperation: 'mutation',
       });
       clearFormDraft(phoneDraftKey);
-      toast.success('Profil diperbarui', 'Nomor telepon Anda berhasil disimpan.');
+      toast.success('Profil diperbarui', 'Kontak & rekening bank Anda berhasil disimpan.');
       setPhoneModalOpen(false);
       // Refresh profile in background so a flaky network read never reports a false save error.
       void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
@@ -362,6 +382,30 @@ export function ProfilePage() {
                 </button>
               </div>
             </div>
+            <div className="py-2 flex items-center justify-between gap-2">
+              <span className="font-body text-body-sm text-outline">Rekening Bank</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono text-mono-sm text-on-surface-card tabular-nums truncate">
+                  {(() => {
+                    const p = profile as
+                      | (BackendMeProfile & { bank_name?: string | null; bank_account_number?: string | null })
+                      | undefined;
+                    if (!p?.bank_account_number) return '-';
+                    return p.bank_name ? `${p.bank_name} · ${p.bank_account_number}` : p.bank_account_number;
+                  })()}
+                </span>
+                <button
+                  type="button"
+                  disabled={isOffline}
+                  aria-label="Ubah rekening bank"
+                  onClick={() => setPhoneModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-accent hover:underline font-label text-label-sm disabled:opacity-50 shrink-0"
+                >
+                  <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Atur</span>
+                </button>
+              </div>
+            </div>
             <div className="pt-2 flex items-center justify-between gap-2">
               <span className="font-body text-body-sm text-outline">Email</span>
               <span className="font-body text-body-sm text-on-surface-card truncate">
@@ -470,14 +514,14 @@ export function ProfilePage() {
         </p>
       </Modal>
 
-      {/* Edit Phone Modal */}
+      {/* Edit Contact & Bank Modal */}
       <Modal
         open={phoneModalOpen}
         onClose={() => {
           if (!savingPhone) setPhoneModalOpen(false);
         }}
         preventClose={savingPhone}
-        title="Ubah Nomor Telepon"
+        title="Ubah Kontak & Rekening Bank"
         size="sm"
         footer={
           <>
@@ -507,6 +551,22 @@ export function ProfilePage() {
             placeholder="Contoh: 081234567890"
             hint="Gunakan format angka (08... atau +62...). Kosongkan untuk menghapus nomor."
             error={phoneError ?? undefined}
+          />
+          <Input
+            label="Nama Bank (Opsional)"
+            maxLength={100}
+            value={bankNameValue}
+            onChange={(e) => setBankNameValue(e.target.value)}
+            placeholder="Contoh: BRI / Mandiri / BCA"
+          />
+          <Input
+            label="Nomor Rekening (Opsional)"
+            inputMode="numeric"
+            maxLength={32}
+            value={bankAccountValue}
+            onChange={(e) => setBankAccountValue(e.target.value.replace(/[^0-9]/g, ''))}
+            placeholder="Contoh: 123456789012 (6–32 digit)"
+            hint="Digunakan untuk data transfer & dokumen slip gaji."
           />
         </form>
       </Modal>

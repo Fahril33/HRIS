@@ -72,9 +72,11 @@ export function EssApprovalsPage() {
 
   useEffect(() => {
     setPage(1);
+    setDetailReq(null);
   }, [regionId]);
 
-  // Attachment preview modal
+  // Detail & attachment preview modals
+  const [detailReq, setDetailReq] = useState<LeaveRequestItem | null>(null);
   const [previewReq, setPreviewReq] = useState<LeaveRequestItem | null>(null);
 
   // Review modal state
@@ -378,7 +380,10 @@ export function EssApprovalsPage() {
               {item.attachment_url && (
                 <button
                   type="button"
-                  onClick={() => setPreviewReq(item)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewReq(item);
+                  }}
                   className="inline-flex items-center gap-1 font-label text-label-sm text-accent hover:underline w-fit"
                 >
                   <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -429,7 +434,10 @@ export function EssApprovalsPage() {
 
           if (canReviewStage) {
             return (
-              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+              <div
+                className="flex items-center justify-end gap-1.5 whitespace-nowrap"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <Button
                   variant="primary"
                   size="sm"
@@ -455,7 +463,10 @@ export function EssApprovalsPage() {
           if (item.status === 'APPROVED') {
             const hasLetter = item.category === 'LEAVE' && Boolean(item.letter_number);
             return (
-              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+              <div
+                className="flex items-center justify-end gap-1.5 whitespace-nowrap"
+                onClick={(e) => e.stopPropagation()}
+              >
                 {hasLetter && (
                   <Button
                     variant="secondary"
@@ -677,6 +688,7 @@ export function EssApprovalsPage() {
               onRetry={() => void listQuery.refetch()}
               pagination={pagination}
               onPageChange={setPage}
+              onRowClick={(row) => setDetailReq(row)}
               getRowId={(r) => r.id}
               emptyTitle="Tidak ada pengajuan ESS"
               emptyDescription="Belum ada pengajuan cuti atau sakit untuk filter status dan Satker saat ini."
@@ -684,6 +696,160 @@ export function EssApprovalsPage() {
           </Card>
         </>
       )}
+
+      {/* ESS Request Detail Modal */}
+      <Modal
+        open={Boolean(detailReq)}
+        onClose={() => setDetailReq(null)}
+        title={detailReq ? `Detail Pengajuan — ${detailReq.request_number}` : 'Detail Pengajuan ESS'}
+        description={detailReq ? `${detailReq.employee_name} · ${detailReq.satker_name}` : undefined}
+        size="md"
+        footer={
+          detailReq && (
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {detailReq.attachment_url && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leftIcon={<Paperclip className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      const target = detailReq;
+                      setDetailReq(null);
+                      setPreviewReq(target);
+                    }}
+                  >
+                    Lihat Lampiran
+                  </Button>
+                )}
+                {detailReq.status === 'APPROVED' &&
+                  detailReq.category === 'LEAVE' &&
+                  Boolean(detailReq.letter_number) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={Boolean(downloadingId)}
+                      loading={downloadingId === detailReq.id}
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                      onClick={() => void handleDownloadLetter(detailReq)}
+                    >
+                      Surat PDF
+                    </Button>
+                  )}
+              </div>
+              <div className="flex items-center gap-2">
+                {((detailReq.status === 'PENDING_HRD' && (isHrd || isSuperAdmin)) ||
+                  (detailReq.status === 'PENDING_SUPERADMIN' && isSuperAdmin)) && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<X className="w-3.5 h-3.5" />}
+                      onClick={() => {
+                        const target = detailReq;
+                        setDetailReq(null);
+                        openReviewModal(target, 'REJECT');
+                      }}
+                    >
+                      Tolak
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<Check className="w-3.5 h-3.5" />}
+                      onClick={() => {
+                        const target = detailReq;
+                        setDetailReq(null);
+                        openReviewModal(target, 'APPROVE');
+                      }}
+                    >
+                      Setujui
+                    </Button>
+                  </>
+                )}
+                <Button variant="secondary" size="sm" onClick={() => setDetailReq(null)}>
+                  Tutup
+                </Button>
+              </div>
+            </div>
+          )
+        }
+      >
+        {detailReq && (
+          <div className="flex flex-col gap-4" data-testid="admin-ess-detail-modal">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={detailReq.category === 'SICK' ? 'warning' : 'accent'}>
+                  {LEAVE_CATEGORY_LABELS[detailReq.category]}
+                </Badge>
+                {detailReq.leave_type_name && (
+                  <Badge variant="muted">{detailReq.leave_type_name}</Badge>
+                )}
+              </div>
+              <Badge variant={APPROVAL_STATUS_BADGE_VARIANT[detailReq.status]} dot>
+                {APPROVAL_STATUS_LABELS[detailReq.status]}
+              </Badge>
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-md border border-border bg-surface p-3.5 text-body-sm">
+              <div>
+                <dt className="text-outline text-[12px]">Karyawan</dt>
+                <dd className="font-label text-on-surface-card mt-0.5">{detailReq.employee_name}</dd>
+                <dd className="font-mono text-[11px] text-outline">{detailReq.employee_code || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-outline text-[12px]">Satker / Wilayah</dt>
+                <dd className="font-label text-on-surface-card mt-0.5">{detailReq.satker_name}</dd>
+              </div>
+              <div>
+                <dt className="text-outline text-[12px]">Periode &amp; Durasi</dt>
+                <dd className="font-label text-on-surface-card tabular-nums mt-0.5">
+                  {formatDateRangeId(detailReq.start_date, detailReq.end_date)} ({detailReq.total_days} hari)
+                </dd>
+              </div>
+              <div>
+                <dt className="text-outline text-[12px]">Diajukan Pada</dt>
+                <dd className="font-mono text-[12px] text-on-surface-card tabular-nums mt-0.5">
+                  {formatDateTimeId(detailReq.created_at, activeTimezone)}
+                </dd>
+              </div>
+              {detailReq.letter_number && (
+                <div className="sm:col-span-2">
+                  <dt className="text-outline text-[12px]">Nomor Surat</dt>
+                  <dd className="font-mono text-[12px] text-success mt-0.5">
+                    {detailReq.letter_number}
+                  </dd>
+                </div>
+              )}
+            </dl>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="font-label text-label-sm text-outline">Alasan / Keterangan</span>
+              <div className="rounded-md border border-border bg-surface-card p-3 font-body text-body-sm text-on-surface whitespace-pre-wrap leading-relaxed">
+                {detailReq.reason || '—'}
+              </div>
+            </div>
+
+            {(detailReq.hrd_note || detailReq.superadmin_note) && (
+              <div className="flex flex-col gap-2">
+                <span className="font-label text-label-sm text-outline">Catatan Persetujuan</span>
+                {detailReq.hrd_note && (
+                  <div className="rounded-md border border-border bg-surface p-2.5 text-body-sm">
+                    <span className="font-label text-on-surface">Catatan HRD: </span>
+                    <span className="text-on-surface-muted">{detailReq.hrd_note}</span>
+                  </div>
+                )}
+                {detailReq.superadmin_note && (
+                  <div className="rounded-md border border-border bg-surface p-2.5 text-body-sm">
+                    <span className="font-label text-on-surface">Catatan Admin: </span>
+                    <span className="text-on-surface-muted">{detailReq.superadmin_note}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Attachment Preview Modal */}
       <Modal

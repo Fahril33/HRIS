@@ -61,8 +61,11 @@ test.describe('Wave 4 — Super Admin Role (Global Dashboard, Master, Recap, ESS
     await expect(page).toHaveURL(/\/admin\/rekap/);
     await expect(page.getByTestId('admin-recap-tab-daily')).toBeVisible();
     await page.getByTestId('admin-recap-correction-btn').click();
-    await expect(page.getByTestId('modal-correction-submit-btn')).toBeVisible();
-    await page.keyboard.press('Escape');
+    const corrPanel = page.getByTestId('inline-attendance-correction-panel');
+    await expect(corrPanel).toBeVisible();
+    await corrPanel.getByRole('option').first().click();
+    await expect(corrPanel.getByTestId('inline-correction-submit-btn')).toBeVisible();
+    await corrPanel.getByRole('button', { name: 'Tutup panel koreksi manual' }).click();
 
     await page.getByTestId('admin-recap-tab-monthly').click();
     await expect(page.getByTestId('admin-recap-export-excel-btn')).toBeVisible();

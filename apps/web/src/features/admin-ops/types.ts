@@ -38,11 +38,16 @@ export interface ShiftRef {
   start_time: string;
   end_time: string;
   is_overnight: boolean;
+  is_lepas_shift?: boolean;
   late_tolerance_minutes?: number;
 }
 
 export interface EmployeeWithRelations extends Omit<UserProfile, 'position'> {
   nik?: string | null;
+  bank_account_number?: string | null;
+  bank_name?: string | null;
+  profile_completeness_pct?: number;
+  missing_fields?: string[];
   position?: string | { id: string; code?: string; name: string } | null;
   account_status?: 'PENDING_APPROVAL' | 'ACTIVE' | 'INACTIVE' | 'REJECTED' | string;
   is_location_locked?: boolean;

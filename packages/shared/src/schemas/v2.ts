@@ -40,7 +40,8 @@ export const v2ApiSuccessSchema = <T extends z.ZodTypeAny>(data: T) =>
 /** Satker & Contract Config */
 export const LateFineTierSchema = z.object({
   min_minutes: z.coerce.number().int().min(1),
-  max_minutes: z.coerce.number().int().min(1),
+  /** Nullable on the last tier to represent an open-ended upper bound (>= min_minutes). */
+  max_minutes: z.coerce.number().int().min(1).nullable(),
   amount_idr: z.coerce.number().int().min(0),
 });
 export type LateFineTier = z.infer<typeof LateFineTierSchema>;
@@ -48,6 +49,8 @@ export type LateFineTier = z.infer<typeof LateFineTierSchema>;
 export const SatkerConfigSchema = z.object({
   require_selfie: z.boolean().default(true),
   allow_wfh: z.boolean().default(false),
+  /** ISO weekdays (1=Senin .. 7=Minggu). Empty/null means all days when allow_wfh is true. */
+  wfh_allowed_days: z.array(z.coerce.number().int().min(1).max(7)).nullable().optional(),
   allow_business_trip: z.boolean().default(true),
   allow_early_clock_out: z.boolean().default(false),
   default_late_tolerance_minutes: z.coerce.number().int().min(0).max(120).default(5),
@@ -109,6 +112,8 @@ export const RegisterRequestSchema = z.object({
   password: z.string().min(8),
   satker_id: UuidSchema,
   position_id: UuidSchema,
+  bank_account_number: z.string().trim().max(40).nullable().optional(),
+  bank_name: z.string().trim().max(60).nullable().optional(),
 });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 
@@ -139,6 +144,8 @@ export const V2ShiftRequestSchema = z.object({
   work_minutes_target: z.coerce.number().int().min(60).max(1440),
   late_tolerance_minutes: z.coerce.number().int().min(0).max(120).default(0),
   is_cross_day: z.boolean().default(false),
+  /** Wave 7C: Marks a paid rest/post-duty shift (e.g. Security Lepas Shift) counted as present. */
+  is_lepas_shift: z.boolean().optional(),
   is_active: z.boolean().default(true),
 });
 export type V2ShiftRequest = z.infer<typeof V2ShiftRequestSchema>;
@@ -153,6 +160,7 @@ export type V2Shift = z.infer<typeof V2ShiftSchema>;
 export const WeeklyScheduleItemSchema = z.object({
   day_of_week: z.coerce.number().int().min(1).max(7),
   shift_id: UuidSchema.nullable().optional(),
+  is_paid_off: z.boolean().optional(),
 });
 export type WeeklyScheduleItem = z.infer<typeof WeeklyScheduleItemSchema>;
 
@@ -206,6 +214,7 @@ export const LeaveRequestItemSchema = z.object({
   total_days: z.number().int().min(1),
   reason: z.string(),
   attachment_url: z.string().nullable().optional(),
+  can_complete_attachment_today: z.boolean().optional(),
   status: z.enum(APPROVAL_STATUSES),
   hrd_reviewed_by: UuidSchema.nullable().optional(),
   hrd_reviewed_at: TimestampSchema.nullable().optional(),
@@ -300,6 +309,9 @@ export type GeneratePayslipsResult = z.infer<typeof GeneratePayslipsResultSchema
 
 export const UpdatePayslipRequestSchema = z.object({
   other_deductions_idr: z.coerce.number().int().min(0).optional(),
+  late_deduction_idr: z.coerce.number().int().min(0).optional(),
+  absent_deduction_idr: z.coerce.number().int().min(0).optional(),
+  override_reason: z.string().trim().max(500).optional(),
   breakdown_detail: z.record(z.string(), z.unknown()).optional(),
 });
 export type UpdatePayslipRequest = z.infer<typeof UpdatePayslipRequestSchema>;
@@ -321,6 +333,8 @@ export const PayslipSchema = z.object({
   user_id: UuidSchema,
   employee_name: z.string(),
   employee_code: z.string().nullable().optional(),
+  bank_account_number: z.string().nullable().optional(),
+  bank_name: z.string().nullable().optional(),
   position_name: z.string().nullable().optional(),
   satker_id: UuidSchema,
   satker_name: z.string(),
@@ -342,10 +356,35 @@ export const PayslipSchema = z.object({
   other_deductions_idr: z.number().int(),
   net_salary_idr: z.number().int(),
   breakdown_detail: z.record(z.string(), z.unknown()).optional(),
+  signer_name: z.string().nullable().optional(),
+  signer_title: z.string().nullable().optional(),
+  signature_url: z.string().nullable().optional(),
+  signer_signature_url: z.string().nullable().optional(),
   is_published: z.boolean(),
   generated_at: TimestampSchema,
 });
 export type Payslip = z.infer<typeof PayslipSchema>;
+
+/** Global Payslip Digital Signature (Wave 7B) */
+export const PayslipSignatureSettingSchema = z.object({
+  signer_name: z.string().trim().max(120).default(''),
+  signer_title: z.string().trim().max(120).default(''),
+  signature_url: z.string().nullable().optional(),
+  updated_at: TimestampSchema.nullable().optional(),
+});
+export type PayslipSignatureSetting = z.infer<typeof PayslipSignatureSettingSchema>;
+
+/** Admin Backup Status (Wave 7 Infra) */
+export const BackupStatusItemSchema = z.object({
+  id: z.string(),
+  backup_type: z.enum(['DATABASE', 'MEDIA', 'FULL']),
+  status: z.enum(['SUCCESS', 'RUNNING', 'FAILED']),
+  size_bytes: z.number().int().min(0).optional(),
+  checksum: z.string().nullable().optional(),
+  storage_location: z.string().nullable().optional(),
+  created_at: TimestampSchema,
+});
+export type BackupStatusItem = z.infer<typeof BackupStatusItemSchema>;
 
 /** Convenience re-exported enum schemas */
 export const V2UserRoleSchema = z.enum(V2_USER_ROLES);

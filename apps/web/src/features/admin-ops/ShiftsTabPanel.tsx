@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, Clock, Moon, Pencil, Plus, Power, Search, Trash2, Users } from 'lucide-react';
+import { CalendarClock, Clock, Moon, Pencil, Plus, Power, Search, Sparkles, Trash2, Users } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { Region } from '@hris/shared';
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, InfoTooltip, Input, Modal, QueryErrorState, Select, UserAvatar, useToast } from '@/components/ui';
@@ -13,6 +13,7 @@ import {
   loadFormDraft,
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
+import { generateShiftCode } from './codeGenerators';
 import {
   formatDateShort,
   formatEmployeeIdentityCode,
@@ -165,6 +166,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
     work_minutes_target: '480',
     late_tolerance_minutes: '15',
     is_cross_day: false,
+    is_lepas_shift: false,
     is_active: true,
   });
 
@@ -181,6 +183,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
     specific_date: localToday,
     shift_id: '',
     is_off_day: false,
+    is_paid_off: false,
     note: '',
   });
 
@@ -308,7 +311,8 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
       const nextDays: Record<number, string> = { 1: '', 2: '', 3: '', 4: '', 5: '', 6: '', 7: '' };
       for (const item of data.weekly_schedules ?? []) {
         if (item.day_of_week >= 1 && item.day_of_week <= 7) {
-          nextDays[item.day_of_week] = item.shift_id ?? '';
+          const isPaidOff = Boolean((item as { is_paid_off?: boolean }).is_paid_off);
+          nextDays[item.day_of_week] = isPaidOff ? '__PAID_OFF__' : (item.shift_id ?? '');
         }
       }
       const key = `modal:shift-weekly:${empId}`;
@@ -423,33 +427,46 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
   };
 
   const effectiveWeek = useMemo(() => {
-    const weeklyMap = new Map<number, string | null>();
+    const weeklyMap = new Map<number, { shift_id: string | null; is_paid_off: boolean }>();
     (employeeScheduleData?.weekly_schedules ?? []).forEach((ws) => {
-      weeklyMap.set(ws.day_of_week, ws.shift_id);
+      weeklyMap.set(ws.day_of_week, {
+        shift_id: ws.shift_id,
+        is_paid_off: Boolean((ws as { is_paid_off?: boolean }).is_paid_off),
+      });
     });
     const def = employeeScheduleData?.default_shift ?? null;
     return [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => {
       const hasWeekly = weeklyMap.has(dayOfWeek);
-      const weeklyShiftId = weeklyMap.get(dayOfWeek) ?? null;
+      const entry = weeklyMap.get(dayOfWeek);
+      const weeklyShiftId = entry?.shift_id ?? null;
+      const isPaidOff = Boolean(entry?.is_paid_off);
       const source: 'weekly' | 'default' = hasWeekly ? 'weekly' : 'default';
-      const isOff = hasWeekly && !weeklyShiftId;
+      const isOff = hasWeekly && !weeklyShiftId && !isPaidOff;
       const sh = weeklyShiftId ? shiftsMap.get(weeklyShiftId) : null;
-      const shiftName = hasWeekly ? (sh?.name ?? (weeklyShiftId ? 'Shift' : null)) : (def?.name ?? null);
+      const shiftName = isPaidOff
+        ? 'Lepas Shift'
+        : hasWeekly
+          ? (sh?.name ?? (weeklyShiftId ? 'Shift' : null))
+          : (def?.name ?? null);
       const start = hasWeekly ? sh?.start_time : def?.start_time;
       const end = hasWeekly ? sh?.end_time : def?.end_time;
-      const timeRange = start && end ? `${formatShortShiftTime(start)}–${formatShortShiftTime(end)}` : null;
+      const timeRange =
+        !isPaidOff && start && end ? `${formatShortShiftTime(start)}–${formatShortShiftTime(end)}` : null;
       const dayLabel = DAY_LABELS[dayOfWeek] ?? `Hari ${dayOfWeek}`;
-      const tooltip = isOff
-        ? `${dayLabel}: libur rutin`
-        : shiftName
-          ? `${dayLabel}: ${shiftName}${timeRange ? ` (${timeRange})` : ''} — ${source === 'weekly' ? 'jadwal rutin' : 'mengikuti shift default'}`
-          : `${dayLabel}: belum ada shift`;
+      const tooltip = isPaidOff
+        ? `${dayLabel}: Lepas Shift (tetap dihitung masuk)`
+        : isOff
+          ? `${dayLabel}: libur rutin`
+          : shiftName
+            ? `${dayLabel}: ${shiftName}${timeRange ? ` (${timeRange})` : ''} — ${source === 'weekly' ? 'jadwal rutin' : 'mengikuti shift default'}`
+            : `${dayLabel}: belum ada shift`;
       return {
         dayOfWeek,
         dayLabel,
         shortLabel: SHORT_DAY_LABELS[dayOfWeek] ?? String(dayOfWeek),
         source,
         isOff,
+        isPaidOff,
         shiftName,
         timeRange,
         tooltip,
@@ -522,6 +539,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
       specific_date: localToday,
       shift_id: matchingShifts[0]?.id ?? '',
       is_off_day: false,
+      is_paid_off: false,
       note: '',
     };
     const restored = hasFormDraft('modal:shift-override')
@@ -548,6 +566,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         work_minutes_target: Number(shiftForm.work_minutes_target),
         late_tolerance_minutes: Number(shiftForm.late_tolerance_minutes || 0),
         is_cross_day: shiftForm.is_cross_day,
+        ...(shiftForm.is_lepas_shift ? { is_lepas_shift: true } : {}),
         is_active: shiftForm.is_active,
       };
       if (shiftForm.id) {
@@ -651,7 +670,11 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         overrides: [
           {
             schedule_date: overrideForm.specific_date,
-            shift_id: overrideForm.is_off_day ? null : overrideForm.shift_id || null,
+            shift_id:
+              overrideForm.is_off_day || overrideForm.is_paid_off
+                ? null
+                : overrideForm.shift_id || null,
+            is_paid_off: overrideForm.is_paid_off,
             note: overrideForm.note.trim() || null,
           },
         ],
@@ -689,10 +712,13 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
       apiClient.put(
         `/employees/${vars.employeeId}/schedules/weekly`,
         {
-          schedules: [1, 2, 3, 4, 5, 6, 7].map((day) => ({
-            day_of_week: day,
-            shift_id: vars.days[day] || null,
-          })),
+          schedules: [1, 2, 3, 4, 5, 6, 7].map((day) => {
+            const val = vars.days[day] || '';
+            if (val === '__PAID_OFF__') {
+              return { day_of_week: day, shift_id: null, is_paid_off: true };
+            }
+            return { day_of_week: day, shift_id: val || null, is_paid_off: false };
+          }),
         },
         { criticalOperation: 'mutation' },
       ),
@@ -811,6 +837,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                 work_minutes_target: '480',
                 late_tolerance_minutes: '15',
                 is_cross_day: false,
+                is_lepas_shift: false,
                 is_active: true,
               };
               shiftBaselineRef.current = JSON.stringify(base);
@@ -936,6 +963,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                                 work_minutes_target: String(s.work_minutes_target ?? 480),
                                 late_tolerance_minutes: String(s.late_tolerance_minutes ?? 15),
                                 is_cross_day: s.is_cross_day ?? s.is_overnight ?? false,
+                                is_lepas_shift: Boolean((s as { is_lepas_shift?: boolean }).is_lepas_shift),
                                 is_active: s.is_active,
                               };
                               shiftBaselineRef.current = JSON.stringify(base);
@@ -1248,7 +1276,11 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                             </div>
 
                             <div className="flex-1 min-w-0 truncate">
-                              {day.isOff ? (
+                              {day.isPaidOff ? (
+                                <Badge variant="success" size="sm">
+                                  Lepas Shift (L)
+                                </Badge>
+                              ) : day.isOff ? (
                                 <Badge variant="muted" size="sm">
                                   Libur
                                 </Badge>
@@ -1339,6 +1371,10 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                                       {sh
                                         ? `${sh.name} ${formatShortShiftTime(sh.start_time)}–${formatShortShiftTime(sh.end_time)}`
                                         : 'Shift khusus'}
+                                    </Badge>
+                                  ) : (ov as { is_paid_off?: boolean }).is_paid_off ? (
+                                    <Badge variant="success" size="sm" className="shrink-0">
+                                      Lepas Shift (L)
                                     </Badge>
                                   ) : (
                                     <Badge variant="warning" size="sm" className="shrink-0">
@@ -1440,14 +1476,39 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                 ...regions.map((r) => ({ value: r.id, label: `${r.code} — ${r.name}` })),
               ]}
             />
-            <Input
-              label="Kode Shift"
-              required
-              maxLength={20}
-              placeholder="Contoh: PAGI"
-              value={shiftForm.code}
-              onChange={(e) => setShiftForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
-            />
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="shift-code-input"
+                  className="font-label text-label-md text-on-surface"
+                >
+                  Kode Shift <span className="text-error">*</span>
+                </label>
+                <button
+                  type="button"
+                  data-testid="shift-autogen-code-btn"
+                  title="Generate kode shift otomatis"
+                  onClick={() =>
+                    setShiftForm((p) => ({
+                      ...p,
+                      code: generateShiftCode(p.name, p.start_time),
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 font-label text-[11px] text-accent hover:underline"
+                >
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  Auto
+                </button>
+              </div>
+              <Input
+                id="shift-code-input"
+                required
+                maxLength={20}
+                placeholder="Contoh: PAGI"
+                value={shiftForm.code}
+                onChange={(e) => setShiftForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
+              />
+            </div>
             <Input
               label="Nama Shift"
               required
@@ -1591,6 +1652,23 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               text="Ditentukan otomatis oleh sistem dari perbandingan Jam Masuk dan Jam Pulang. Jika Jam Pulang lebih kecil atau sama dengan Jam Masuk (mis. 22:00 – 06:00), shift otomatis menjadi Lintas Hari (Overnight)."
             />
           </div>
+          <label className="inline-flex items-start gap-2 font-body text-body-sm text-on-surface cursor-pointer rounded border border-border bg-surface px-3 py-2">
+            <input
+              type="checkbox"
+              data-testid="shift-lepas-shift-checkbox"
+              checked={shiftForm.is_lepas_shift}
+              onChange={(e) => setShiftForm((p) => ({ ...p, is_lepas_shift: e.target.checked }))}
+              className="mt-0.5 rounded border-border text-accent focus:ring-accent"
+            />
+            <span className="flex flex-col">
+              <span className="font-label text-label-sm text-on-surface-card">
+                Pola Lepas Shift (Dihitung Masuk)
+              </span>
+              <span className="text-[11px] text-outline">
+                Khusus pegawai seperti satpam yang lepas shift keesokan harinya agar tetap dihitung hadir tanpa Alpha/potongan.
+              </span>
+            </span>
+          </label>
           <label className="inline-flex items-center gap-2 font-body text-body-sm text-on-surface cursor-pointer">
             <input
               type="checkbox"
@@ -1712,7 +1790,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
               toast.error('Validasi gagal', 'Pilih karyawan dan tanggal.');
               return;
             }
-            if (!overrideForm.is_off_day && !overrideForm.shift_id) {
+            if (!overrideForm.is_off_day && !overrideForm.is_paid_off && !overrideForm.shift_id) {
               toast.error('Validasi gagal', 'Pilih shift pengganti.');
               return;
             }
@@ -1751,12 +1829,41 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
             <input
               type="checkbox"
               checked={overrideForm.is_off_day}
-              onChange={(e) => setOverrideForm((p) => ({ ...p, is_off_day: e.target.checked }))}
+              onChange={(e) =>
+                setOverrideForm((p) => ({
+                  ...p,
+                  is_off_day: e.target.checked,
+                  is_paid_off: e.target.checked ? false : p.is_paid_off,
+                }))
+              }
               className="rounded border-border text-accent focus:ring-accent"
             />
             <span>Tandai sebagai Hari Off / Libur Karyawan</span>
           </label>
-          {!overrideForm.is_off_day && (
+          <label className="inline-flex items-start gap-2 font-body text-body-sm text-on-surface cursor-pointer rounded border border-border bg-surface px-3 py-2">
+            <input
+              type="checkbox"
+              data-testid="override-paid-off-checkbox"
+              checked={overrideForm.is_paid_off}
+              onChange={(e) =>
+                setOverrideForm((p) => ({
+                  ...p,
+                  is_paid_off: e.target.checked,
+                  is_off_day: e.target.checked ? false : p.is_off_day,
+                }))
+              }
+              className="mt-0.5 rounded border-border text-accent focus:ring-accent"
+            />
+            <span className="flex flex-col">
+              <span className="font-label text-label-sm text-on-surface-card">
+                Lepas Shift — Dihitung Masuk (Paid Off)
+              </span>
+              <span className="text-[11px] text-outline">
+                Bebas absen, tidak dihitung Alpha/potongan, dan tetap dihitung masuk di rekap (kode L).
+              </span>
+            </span>
+          </label>
+          {!overrideForm.is_off_day && !overrideForm.is_paid_off && (
             <Select
               label="Shift Pengganti"
               required
@@ -2006,6 +2113,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                   }
                   options={[
                     { value: '', label: 'OFF / Libur' },
+                    { value: '__PAID_OFF__', label: 'Lepas Shift (Dihitung Masuk)' },
                     ...getShiftsForEmployee(weeklyForm.employee_id).map((s) => ({
                       value: s.id,
                       label: `${s.name} (${formatShortShiftTime(s.start_time)}–${formatShortShiftTime(s.end_time)})`,

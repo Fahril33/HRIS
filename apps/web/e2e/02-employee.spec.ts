@@ -37,7 +37,11 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/es
     } else if (today.attendance?.clock_out_at) {
       await expect(page.getByRole('heading', { name: 'Absensi Hari Ini Selesai' })).toBeVisible();
     } else {
-      await expect(page.getByRole('button', { name: 'Absen Belum Tersedia' })).toBeDisabled();
+      const unavailableBtn = page.getByTestId('mobile-absen-capture-btn');
+      await expect(unavailableBtn).toHaveAttribute('aria-disabled', 'true');
+      await unavailableBtn.click({ force: true });
+      await expect(page.getByTestId('mobile-absen-unavailable-modal')).toBeVisible();
+      await page.keyboard.press('Escape');
     }
 
     // Beranda (Dashboard & Riwayat)
@@ -55,7 +59,9 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/es
     // ESS (Cuti & Sakit) — read-only inspection + client validation check without mutating DB
     await nav.getByRole('link', { name: 'ESS' }).click();
     await expect(page).toHaveURL(/\/m\/ess/);
-    await expect(page.getByTestId('mobile-ess-quota-summary')).toBeVisible();
+    await expect(page.getByTestId('mobile-ess-header')).toBeVisible();
+    // Policy: employees must not see leave quota counts
+    await expect(page.getByTestId('mobile-ess-quota-summary')).toHaveCount(0);
     const essStatusSelect = page.getByTestId('mobile-ess-status-select');
     if (await essStatusSelect.isVisible()) {
       await essStatusSelect.selectOption('PENDING_HRD');
@@ -90,7 +96,7 @@ test.describe('Wave 2 — Employee Role (/m/absen, /m/riwayat, /m/laporan, /m/es
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
-    await page.getByRole('link', { name: /Slip Gaji & Rincian Potongan/ }).click();
+    await nav.getByRole('link', { name: 'Slip' }).click();
     await expect(page).toHaveURL(/\/m\/slip/);
 
     // RBAC blocks admin routes

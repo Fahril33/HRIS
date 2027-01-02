@@ -50,5 +50,5 @@ export function SignedAttendanceThumb({
     );
   }
 
-  return <img src={data.signed_url} alt={alt} className={className} />;
+  return <img src={data.signed_url} alt={alt} loading="lazy" decoding="async" className={className} />;
 }

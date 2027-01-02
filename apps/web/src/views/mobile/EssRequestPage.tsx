@@ -21,7 +21,6 @@ import {
   daysBetweenInclusive,
   type ApprovalStatus,
   type LeaveCategory,
-  type LeaveQuotaItem,
   type LeaveRequestItem,
   type LeaveType,
 } from '@hris/shared';
@@ -80,6 +79,11 @@ export function EssRequestPage() {
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingItem, setEditingItem] = useState<LeaveRequestItem | null>(null);
   const [cancelTarget, setCancelTarget] = useState<LeaveRequestItem | null>(null);
+  const [followUpTarget, setFollowUpTarget] = useState<LeaveRequestItem | null>(null);
+  const [followUpFile, setFollowUpFile] = useState<File | null>(null);
+  const [followUpReason, setFollowUpReason] = useState('');
+  const [submittingFollowUp, setSubmittingFollowUp] = useState(false);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<{
     url: string;
     title: string;
@@ -101,8 +105,6 @@ export function EssRequestPage() {
   const [isCancelling, setIsCancelling] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const currentYear = new Date().getFullYear();
-
   const { data: leaveTypes = [] } = useQuery({
     queryKey: ['leave-types', 'active'],
     queryFn: () =>
@@ -111,20 +113,6 @@ export function EssRequestPage() {
       }),
     enabled: isAuthenticated,
     staleTime: 5 * 60_000,
-  });
-
-  const {
-    data: quotas = [],
-    isLoading: isLoadingQuotas,
-    isError: isErrorQuotas,
-    refetch: refetchQuotas,
-  } = useQuery({
-    queryKey: ['leave-requests', 'quota', currentYear],
-    queryFn: () =>
-      apiClient.get<LeaveQuotaItem[]>('/leave-requests/quota', {
-        query: { year: currentYear },
-      }),
-    enabled: isAuthenticated,
   });
 
   const {
@@ -145,16 +133,6 @@ export function EssRequestPage() {
       }),
     enabled: isAuthenticated,
   });
-
-  const quotaByTypeId = useMemo(
-    () => new Map(quotas.map((q) => [q.leave_type_id, q])),
-    [quotas],
-  );
-
-  const primaryQuota = useMemo(
-    () => quotas.find((q) => q.code === 'ANNUAL' || q.code === 'CT') ?? quotas[0] ?? null,
-    [quotas],
-  );
 
   const leaveDaysPreview = useMemo(() => {
     if (!startDate || !endDate || endDate < startDate) return null;
@@ -369,85 +347,34 @@ export function EssRequestPage() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-5">
-      {/* Top Quota Summary Surface (grounded neutral card with brand top border — no navy gradient/glassmorphism) */}
+      {/* Top ESS Header Surface (leave quota counts intentionally hidden from employee view) */}
       <section
-        aria-label="Ringkasan kuota cuti"
-        className="rounded-md bg-surface-card border border-border border-t-2 border-t-brand-yn-blue p-4 md:p-5 flex flex-col gap-4"
+        aria-label="Pengajuan cuti, izin, dan sakit"
+        className="rounded-md bg-surface-card border border-border border-t-2 border-t-brand-yn-blue p-4 md:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex flex-col gap-0.5 min-w-0">
-            <span className="font-body text-body-sm text-outline">
-              Kuota Cuti {currentYear}
-            </span>
-            <h1
-              data-testid="mobile-ess-quota-summary"
-              className="font-title text-title-lg text-on-surface-card tabular-nums"
-            >
-              {primaryQuota
-                ? `${primaryQuota.name}: Sisa ${primaryQuota.remaining_days} Hari`
-                : isLoadingQuotas
-                  ? 'Memuat kuota cuti...'
-                  : isErrorQuotas
-                    ? 'Gagal memuat kuota cuti'
-                    : 'Belum ada kuota cuti aktif'}
-            </h1>
-            {isErrorQuotas && (
-              <button
-                type="button"
-                onClick={() => void refetchQuotas()}
-                className="w-fit text-left font-label text-label-sm text-accent hover:underline"
-              >
-                Coba muat ulang kuota
-              </button>
-            )}
-            {primaryQuota && (
-              <p className="font-body text-body-sm text-on-surface-muted tabular-nums">
-                Total {primaryQuota.annual_quota} hr · Terpakai {primaryQuota.used_days} hr · Menunggu {primaryQuota.pending_days} hr
-              </p>
-            )}
-          </div>
-
-          <Button
-            variant="primary"
-            size="md"
-            data-testid="mobile-ess-create-btn"
-            leftIcon={<Plus className="w-4 h-4" />}
-            disabled={isOffline}
-            onClick={openCreateModal}
-            className="w-full sm:w-auto shrink-0 justify-center"
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <h1
+            data-testid="mobile-ess-header"
+            className="font-title text-title-lg text-on-surface-card"
           >
-            Ajukan Baru
-          </Button>
+            Pengajuan Cuti, Izin &amp; Sakit
+          </h1>
+          <p className="font-body text-body-sm text-outline">
+            Ajukan permohonan baru atau pantau status persetujuan pengajuan Anda.
+          </p>
         </div>
 
-        {quotas.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3 pt-3 border-t border-border">
-            {quotas.map((q) => {
-              const remainingPct =
-                q.annual_quota > 0
-                  ? Math.max(0, Math.min(100, Math.round((q.remaining_days / q.annual_quota) * 100)))
-                  : 0;
-              return (
-                <div key={q.leave_type_id} className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2 text-body-sm">
-                    <span className="font-label text-on-surface truncate" title={q.name}>
-                      {q.name}
-                    </span>
-                    <span className="font-mono text-mono-sm text-on-surface-muted shrink-0 tabular-nums">
-                      {q.remaining_days}/{q.annual_quota} hr
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-brand-yn-blue"
-                      style={{ width: `${remainingPct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <Button
+          variant="primary"
+          size="md"
+          data-testid="mobile-ess-create-btn"
+          leftIcon={<Plus className="w-4 h-4" />}
+          disabled={isOffline}
+          onClick={openCreateModal}
+          className="w-full sm:w-auto shrink-0 justify-center"
+        >
+          Ajukan Baru
+        </Button>
       </section>
 
       {/* Filter Toolbar: Select on Mobile, Segmented Tabs on Tablet/Desktop (flat, directly above list) */}
@@ -601,8 +528,8 @@ export function EssRequestPage() {
 
                     {(item.attachment_url || canModify || canDownloadLetter) && (
                       <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-border">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {item.attachment_url && (
+                        <div className="flex items-center gap-3 min-w-0 flex-wrap">
+                          {item.attachment_url ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -616,10 +543,36 @@ export function EssRequestPage() {
                               <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span className="truncate max-w-[160px]">{attachmentLabel}</span>
                             </button>
-                          )}
+                          ) : item.category === 'SICK' && item.created_at.slice(0, 10) === todayIso ? (
+                            <Badge variant="warning" size="sm">
+                              Surat sakit menyusul — lengkapi hari ini
+                            </Badge>
+                          ) : null}
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0 ml-auto">
+                          {(item.can_complete_attachment_today ||
+                            (!item.attachment_url &&
+                              item.category === 'SICK' &&
+                              item.created_at.slice(0, 10) === todayIso &&
+                              item.status !== 'REJECTED' &&
+                              item.status !== 'CANCELLED')) && (
+                            <button
+                              type="button"
+                              data-testid={`mobile-ess-followup-${item.id}`}
+                              disabled={isOffline}
+                              onClick={() => {
+                                setFollowUpTarget(item);
+                                setFollowUpFile(null);
+                                setFollowUpReason(item.reason ?? '');
+                                setFollowUpError(null);
+                              }}
+                              className="inline-flex items-center gap-1 text-accent hover:underline font-label text-label-sm disabled:opacity-50"
+                            >
+                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Lengkapi Surat Sakit</span>
+                            </button>
+                          )}
                           {canDownloadLetter && (
                             <button
                               type="button"
@@ -755,16 +708,10 @@ export function EssRequestPage() {
                       ? '— Belum ada jenis cuti aktif —'
                       : '— Pilih Jenis Cuti —',
                 },
-                ...leaveTypes.map((lt) => {
-                  const q = quotaByTypeId.get(lt.id);
-                  const quotaNote = q
-                    ? `Sisa ${q.remaining_days}/${q.annual_quota} hr`
-                    : `Kuota ${lt.default_annual_quota} hr/thn`;
-                  return {
-                    value: lt.id,
-                    label: `${lt.name} (${lt.code}) • ${quotaNote}`,
-                  };
-                }),
+                ...leaveTypes.map((lt) => ({
+                  value: lt.id,
+                  label: `${lt.name} (${lt.code})`,
+                })),
               ]}
             />
           )}
@@ -818,9 +765,14 @@ export function EssRequestPage() {
             <label className="font-label text-label-md text-on-surface">
               Lampiran Pendukung{' '}
               <span className="font-body text-body-sm text-outline">
-                ({category === 'SICK' ? 'Surat dokter disarankan' : 'Opsional'} • PDF/JPG/PNG maks. 2 MB)
+                ({category === 'SICK' ? 'Opsional di awal — boleh menyusul hari ini' : 'Opsional'} • PDF/JPG/PNG maks. 2 MB)
               </span>
             </label>
+            {category === 'SICK' && (
+              <p className="rounded border border-info/30 bg-info-bg px-3 py-2 text-[12px] font-body text-on-info-bg">
+                Surat dokter belum wajib dilampirkan saat pengajuan awal. Anda dapat melengkapi atau memperbarui lampiran sakit maksimal pada hari kalender yang sama.
+              </p>
+            )}
             <label className="flex items-center justify-between gap-3 rounded border border-dashed border-border bg-surface px-3.5 py-2.5 cursor-pointer hover:border-accent transition-colors duration-state-change">
               <div className="flex items-center gap-2 min-w-0 text-body-sm text-on-surface-muted">
                 <Upload className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
@@ -849,6 +801,111 @@ export function EssRequestPage() {
           {formError && (
             <div className="rounded bg-error-bg border border-error/30 px-3 py-2 text-body-sm text-on-error-bg">
               {formError}
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      {/* Same-Day Sick Note Follow-up Modal (Wave 7C: POST /leave-requests/{id}/attachment) */}
+      <Modal
+        open={Boolean(followUpTarget)}
+        onClose={() => {
+          if (!submittingFollowUp) setFollowUpTarget(null);
+        }}
+        preventClose={submittingFollowUp}
+        title="Lengkapi Surat Sakit"
+        description="Unggah surat dokter / lampiran pendukung (JPEG/PNG/PDF maks. 2 MB). Hanya tersedia pada hari kalender yang sama."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={submittingFollowUp}
+              onClick={() => setFollowUpTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="mobile-ess-followup-form"
+              variant="primary"
+              loading={submittingFollowUp}
+            >
+              Unggah Surat Sakit
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="mobile-ess-followup-form"
+          noValidate
+          className="flex flex-col gap-3.5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!followUpTarget || submittingFollowUp) return;
+            if (!followUpFile) {
+              setFollowUpError('Pilih file surat sakit terlebih dahulu (JPEG/PNG/PDF maks. 2 MB).');
+              return;
+            }
+            setFollowUpError(null);
+            setSubmittingFollowUp(true);
+            try {
+              const fd = new FormData();
+              fd.append('attachment', followUpFile);
+              if (followUpReason.trim().length >= 5) {
+                fd.append('reason', followUpReason.trim());
+              }
+              await apiClient.post(`/leave-requests/${followUpTarget.id}/attachment`, fd, {
+                criticalOperation: 'mutation',
+              });
+              toast.success('Surat sakit berhasil dilengkapi');
+              setFollowUpTarget(null);
+              void queryClient.invalidateQueries({ queryKey: ['leave-requests'] });
+            } catch (err) {
+              const msg = getErrorMessage(err, 'Gagal mengunggah surat sakit.');
+              setFollowUpError(msg);
+              toast.error('Gagal mengunggah', msg);
+            } finally {
+              setSubmittingFollowUp(false);
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <label className="font-label text-label-md text-on-surface">
+              File Surat Dokter <span className="text-error">*</span>
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded border border-dashed border-border bg-surface px-3 py-2.5 cursor-pointer hover:border-accent">
+              <span className="text-body-sm text-on-surface-muted truncate">
+                {followUpFile ? followUpFile.name : 'Pilih file PDF / JPG / PNG...'}
+              </span>
+              <input
+                type="file"
+                accept=".pdf,image/jpeg,image/png"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  if (file && file.size > ESS_ATTACHMENT_MAX_BYTES) {
+                    setFollowUpError('Ukuran file melebihi batas maksimal 2 MB.');
+                    return;
+                  }
+                  setFollowUpError(null);
+                  setFollowUpFile(file);
+                }}
+                className="sr-only"
+              />
+            </label>
+          </div>
+          <Textarea
+            label="Perbarui Keterangan (Opsional)"
+            rows={2}
+            maxLength={500}
+            value={followUpReason}
+            onChange={(e) => setFollowUpReason(e.target.value)}
+            placeholder="Tambahkan detail keluhan / diagnosis bila perlu..."
+          />
+          {followUpError && (
+            <div className="rounded bg-error-bg border border-error/30 px-3 py-2 text-body-sm text-on-error-bg">
+              {followUpError}
             </div>
           )}
         </form>

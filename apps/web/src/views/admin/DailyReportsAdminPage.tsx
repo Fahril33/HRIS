@@ -35,12 +35,14 @@ export function DailyReportsAdminPage() {
   }, [searchTerm]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [zoomPhoto, setZoomPhoto] = useState<{ url: string; caption: string; time?: string | null } | null>(null);
   const [backdateConfirmNext, setBackdateConfirmNext] = useState<boolean | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   useEffect(() => {
     setPage(1);
     setSelectedId(null);
+    setZoomPhoto(null);
   }, [regionId]);
 
   const settingsQuery = useQuery({
@@ -317,16 +319,43 @@ export function DailyReportsAdminPage() {
 
       <Modal
         open={Boolean(selectedId)}
-        onClose={() => setSelectedId(null)}
+        onClose={() => {
+          setSelectedId(null);
+          setZoomPhoto(null);
+        }}
         title={
           activeDetail
-            ? `Laporan ${activeDetail.employee_name} — ${formatDateShort(activeDetail.report_date)}`
+            ? `Laporan ${activeDetail.employee_name}`
             : 'Detail Laporan Harian'
         }
+        description={
+          activeDetail
+            ? `${formatDateShort(activeDetail.report_date)} · ${activeDetail.satker_name ?? '—'}`
+            : undefined
+        }
         size="lg"
+        footer={
+          activeDetail ? (
+            <div className="w-full flex items-center justify-between gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={Boolean(downloadingId)}
+                loading={downloadingId === activeDetail.id}
+                leftIcon={<FileDown className="w-4 h-4" />}
+                onClick={() => void handleDownloadPdf(activeDetail.id)}
+              >
+                Unduh PDF
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setSelectedId(null)}>
+                Tutup
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
         {detailQuery.isLoading ? (
-          <div className="py-8 text-center font-body text-body-sm text-outline">
+          <div className="py-10 text-center font-body text-body-sm text-outline">
             Memuat detail laporan...
           </div>
         ) : detailQuery.isError || !activeDetail ? (
@@ -342,54 +371,179 @@ export function DailyReportsAdminPage() {
           />
         ) : (
           <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-body-sm text-outline">
-                {activeDetail.satker_name ?? '—'} · {activeDetail.employee_code ?? '—'}
+            {/* Metadata Summary Grid */}
+            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-md border border-border bg-surface p-3.5 text-body-sm">
+              <div>
+                <dt className="text-[12px] text-outline">Pegawai</dt>
+                <dd className="font-label text-on-surface-card truncate mt-0.5">
+                  {activeDetail.employee_name}
+                </dd>
+                <dd className="font-mono text-[11px] text-outline">
+                  {activeDetail.employee_code ?? '—'}
+                </dd>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={Boolean(downloadingId)}
-                loading={downloadingId === activeDetail.id}
-                leftIcon={<FileDown className="w-3.5 h-3.5" />}
-                onClick={() => void handleDownloadPdf(activeDetail.id)}
-              >
-                Unduh PDF
-              </Button>
+              <div>
+                <dt className="text-[12px] text-outline">Satker</dt>
+                <dd className="font-label text-on-surface-card truncate mt-0.5">
+                  {activeDetail.satker_name ?? '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[12px] text-outline">Tanggal</dt>
+                <dd className="font-mono text-[12px] text-on-surface-card tabular-nums mt-0.5">
+                  {formatDateShort(activeDetail.report_date)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[12px] text-outline">Status &amp; Item</dt>
+                <dd className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <Badge variant={activeDetail.status === 'SUBMITTED' ? 'success' : 'warning'} size="sm">
+                    {activeDetail.status === 'SUBMITTED' ? 'Terkirim' : 'Draft'}
+                  </Badge>
+                  <span className="font-mono text-[11px] text-outline tabular-nums">
+                    {(activeDetail.items ?? []).length} foto
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            {/* Summary */}
+            <div className="flex flex-col gap-1.5">
+              <span className="font-label text-label-sm text-outline">Ringkasan Kegiatan</span>
+              <div className="rounded-md border border-border bg-surface-card p-3.5 font-body text-body-sm text-on-surface whitespace-pre-wrap leading-relaxed">
+                {activeDetail.summary || 'Tidak ada ringkasan kegiatan.'}
+              </div>
             </div>
 
-            <div className="rounded border border-border bg-surface p-3 text-body-sm text-on-surface">
-              {activeDetail.summary || 'Tidak ada ringkasan kegiatan.'}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(activeDetail.items ?? []).map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded border border-border bg-surface p-2.5 flex flex-col gap-2"
-                >
-                  {item.photo_url ? (
-                    <img
-                      src={item.photo_url}
-                      alt={item.description}
-                      className="w-full h-40 object-cover rounded bg-surface-muted"
-                    />
-                  ) : (
-                    <div className="w-full h-40 rounded bg-surface-muted flex items-center justify-center text-body-sm text-outline">
-                      Foto tidak tersedia
-                    </div>
-                  )}
-                  <div>
-                    {item.activity_time && (
-                      <span className="font-mono text-[11px] text-accent block">
-                        {item.activity_time}
-                      </span>
-                    )}
-                    <p className="font-body text-body-sm text-on-surface">{item.description}</p>
-                  </div>
+            {/* Activity Items Gallery */}
+            <div className="flex flex-col gap-2">
+              <span className="font-label text-label-sm text-outline">
+                Dokumentasi Kegiatan ({(activeDetail.items ?? []).length})
+              </span>
+              {(activeDetail.items ?? []).length === 0 ? (
+                <div className="rounded-md border border-dashed border-border bg-surface p-6 text-center font-body text-body-sm text-outline">
+                  Belum ada dokumentasi foto yang dilampirkan.
                 </div>
-              ))}
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(activeDetail.items ?? []).map((item, idx) => {
+                    const itemWithPhotos = item as typeof item & {
+                      photos?: Array<{
+                        id: string | null;
+                        photo_url?: string | null;
+                        sort_order?: number;
+                      }>;
+                    };
+                    const gallery =
+                      Array.isArray(itemWithPhotos.photos) && itemWithPhotos.photos.length > 0
+                        ? itemWithPhotos.photos.filter((p) => Boolean(p.photo_url))
+                        : item.photo_url
+                          ? [{ id: null as string | null, photo_url: item.photo_url }]
+                          : [];
+                    const primaryPhoto = gallery[0]?.photo_url ?? item.photo_url ?? null;
+
+                    return (
+                    <div
+                      key={item.id}
+                      className="rounded-md border border-border bg-surface-card overflow-hidden flex flex-col"
+                    >
+                      <div className="relative aspect-[16/10] bg-surface-muted overflow-hidden">
+                        {primaryPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomPhoto({
+                                url: primaryPhoto,
+                                caption: item.description,
+                                time: item.activity_time,
+                              })
+                            }
+                            className="w-full h-full block cursor-zoom-in group focus:outline-none"
+                            aria-label={`Perbesar foto kegiatan ${idx + 1}`}
+                          >
+                            <img
+                              src={primaryPhoto}
+                              alt={item.description}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                            />
+                          </button>
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-body-sm text-outline">
+                            Foto tidak tersedia
+                          </div>
+                        )}
+                        <span className="pointer-events-none absolute top-2 left-2 rounded bg-slate-900/75 text-white px-2 py-0.5 font-mono text-[11px] tabular-nums">
+                          #{idx + 1}
+                          {item.activity_time ? ` · ${item.activity_time}` : ''}
+                          {gallery.length > 1 ? ` · ${gallery.length} foto` : ''}
+                        </span>
+                      </div>
+                      {gallery.length > 1 && (
+                        <div className="px-2.5 pt-2 flex items-center gap-1.5 overflow-x-auto">
+                          {gallery.map((ph, pIdx) => (
+                            <button
+                              key={ph.id ?? `legacy-${pIdx}`}
+                              type="button"
+                              onClick={() =>
+                                setZoomPhoto({
+                                  url: ph.photo_url!,
+                                  caption: `${item.description} (Foto ${pIdx + 1}/${gallery.length})`,
+                                  time: item.activity_time,
+                                })
+                              }
+                              className="w-11 h-11 rounded border border-border overflow-hidden shrink-0 cursor-zoom-in hover:border-accent"
+                              aria-label={`Lihat foto ${pIdx + 1} kegiatan ${idx + 1}`}
+                            >
+                              <img
+                                src={ph.photo_url!}
+                                alt={`${item.description} #${pIdx + 1}`}
+                                loading="lazy"
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="p-3">
+                        <p className="font-body text-body-sm text-on-surface leading-relaxed break-words">
+                          {item.description}
+                        </p>
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Photo Lightbox Modal */}
+      <Modal
+        open={Boolean(zoomPhoto)}
+        onClose={() => setZoomPhoto(null)}
+        title={zoomPhoto?.time ? `Dokumentasi Kegiatan (${zoomPhoto.time})` : 'Dokumentasi Kegiatan'}
+        size="lg"
+        footer={
+          <Button variant="secondary" size="sm" onClick={() => setZoomPhoto(null)}>
+            Tutup
+          </Button>
+        }
+      >
+        {zoomPhoto && (
+          <div className="flex flex-col gap-3">
+            <img
+              src={zoomPhoto.url}
+              alt={zoomPhoto.caption}
+              className="w-full max-h-[68vh] object-contain rounded-md bg-surface-muted border border-border"
+            />
+            {zoomPhoto.caption && (
+              <p className="font-body text-body-sm text-on-surface leading-relaxed">
+                {zoomPhoto.caption}
+              </p>
+            )}
           </div>
         )}
       </Modal>

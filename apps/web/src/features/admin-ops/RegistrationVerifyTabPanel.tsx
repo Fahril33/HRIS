@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Settings2, UserCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Search, Settings2, UserCheck, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
@@ -32,6 +32,7 @@ export function RegistrationVerifyTabPanel() {
   const queryClient = useQueryClient();
   const { regionId, activeTimezone } = useRegionFilter();
   const [joinDate, setJoinDate] = useState<string>(() => getLocalTodayIso(activeTimezone));
+  const [searchPending, setSearchPending] = useState('');
 
   const { data: regWindow } = useQuery({
     queryKey: ['settings', 'registration'],
@@ -186,15 +187,27 @@ export function RegistrationVerifyTabPanel() {
       )}
 
       <Card>
-        <CardContent className="p-5 flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+        <CardContent className="p-5 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <UserCheck className="w-4 h-4 text-accent" />
+              <UserCheck className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
               <h2 className="font-title text-title-md text-on-surface-card">Antrean Verifikasi Pendaftar</h2>
+              <Badge variant={pendingList.length > 0 ? 'warning' : 'muted'}>
+                {pendingList.length} Menunggu
+              </Badge>
             </div>
-            <Badge variant={pendingList.length > 0 ? 'warning' : 'muted'}>
-              {pendingList.length} Menunggu
-            </Badge>
+            {pendingList.length > 0 && (
+              <div className="w-full sm:w-64">
+                <Input
+                  type="search"
+                  aria-label="Cari pendaftar menunggu verifikasi"
+                  placeholder="Cari nama, NIK, atau email..."
+                  leftIcon={<Search className="w-4 h-4" />}
+                  value={searchPending}
+                  onChange={(e) => setSearchPending(e.target.value)}
+                />
+              </div>
+            )}
           </div>
 
           {isLoading ? (
@@ -207,59 +220,86 @@ export function RegistrationVerifyTabPanel() {
               isRetrying={isFetching}
             />
           ) : pendingList.length === 0 ? (
-            <p className="font-body text-body-sm text-outline py-6 text-center">
-              Tidak ada pendaftar yang menunggu verifikasi.
-            </p>
-          ) : (
-            <div className="flex flex-col divide-y divide-border">
-              {pendingList.map((emp) => (
-                <div key={emp.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-label text-label-md text-on-surface">{emp.full_name}</span>
-                      {emp.nik && (
-                        <span className="font-mono text-mono-sm text-outline bg-surface-muted px-1.5 py-0.5 rounded">
-                          NIK: {emp.nik}
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-body text-body-sm text-on-surface-muted">
-                      {emp.email}
-                      {emp.phone ? ` • ${emp.phone}` : ''}
-                    </span>
-                    <span className="font-body text-body-sm text-outline">
-                      {emp.satker ? `${emp.satker.code ? `${emp.satker.code} — ` : ''}${emp.satker.name}` : 'Satker belum dipilih'}
-                      {emp.position?.name ? ` • ${emp.position.name}` : ''}
-                      {emp.created_at ? ` • Daftar: ${new Date(emp.created_at).toLocaleDateString('id-ID')}` : ''}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      leftIcon={<CheckCircle2 className="w-4 h-4" />}
-                      disabled={verifyMutation.isPending}
-                      onClick={() => {
-                        setJoinDate(getLocalTodayIso(activeTimezone));
-                        setVerifyTarget({ emp, action: 'APPROVE' });
-                      }}
-                    >
-                      Setujui
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      leftIcon={<XCircle className="w-4 h-4" />}
-                      disabled={verifyMutation.isPending}
-                      onClick={() => setVerifyTarget({ emp, action: 'REJECT' })}
-                    >
-                      Tolak
-                    </Button>
-                  </div>
-                </div>
-              ))}
+            <div className="rounded-md border border-dashed border-border bg-surface py-8 px-4 text-center flex flex-col items-center gap-1">
+              <CheckCircle2 className="w-6 h-6 text-success/80" aria-hidden="true" />
+              <p className="font-label text-label-md text-on-surface">
+                Tidak ada pendaftar yang menunggu verifikasi
+              </p>
+              <p className="font-body text-body-sm text-outline">
+                Semua akun baru yang mendaftar melalui halaman registrasi sudah diproses.
+              </p>
             </div>
-          )}
+          ) : (() => {
+            const q = searchPending.trim().toLowerCase();
+            const filtered = q
+              ? pendingList.filter(
+                  (emp) =>
+                    emp.full_name.toLowerCase().includes(q) ||
+                    emp.email.toLowerCase().includes(q) ||
+                    (emp.nik ?? '').toLowerCase().includes(q) ||
+                    (emp.satker?.name ?? '').toLowerCase().includes(q),
+                )
+              : pendingList;
+
+            if (filtered.length === 0) {
+              return (
+                <p className="font-body text-body-sm text-outline py-6 text-center">
+                  Tidak ada pendaftar yang cocok dengan pencarian &ldquo;{searchPending}&rdquo;.
+                </p>
+              );
+            }
+
+            return (
+              <div className="flex flex-col divide-y divide-border rounded-md border border-border overflow-hidden bg-surface-card">
+                {filtered.map((emp) => (
+                  <div key={emp.id} className="p-3.5 hover:bg-surface/60 transition-colors flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-label text-label-md text-on-surface">{emp.full_name}</span>
+                        {emp.nik && (
+                          <span className="font-mono text-[11px] text-outline bg-surface-muted px-1.5 py-0.5 rounded tabular-nums">
+                            NIK: {emp.nik}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-body text-body-sm text-on-surface-muted">
+                        {emp.email}
+                        {emp.phone ? ` • ${emp.phone}` : ''}
+                      </span>
+                      <span className="font-body text-[12px] text-outline">
+                        {emp.satker ? `${emp.satker.code ? `${emp.satker.code} — ` : ''}${emp.satker.name}` : 'Satker belum dipilih'}
+                        {emp.position?.name ? ` • ${emp.position.name}` : ''}
+                        {emp.created_at ? ` • Daftar: ${new Date(emp.created_at).toLocaleDateString('id-ID')}` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        leftIcon={<CheckCircle2 className="w-4 h-4" />}
+                        disabled={verifyMutation.isPending}
+                        onClick={() => {
+                          setJoinDate(getLocalTodayIso(activeTimezone));
+                          setVerifyTarget({ emp, action: 'APPROVE' });
+                        }}
+                      >
+                        Setujui
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        leftIcon={<XCircle className="w-4 h-4" />}
+                        disabled={verifyMutation.isPending}
+                        onClick={() => setVerifyTarget({ emp, action: 'REJECT' })}
+                      >
+                        Tolak
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 

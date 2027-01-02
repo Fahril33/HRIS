@@ -42,6 +42,8 @@ export function RegisterPage() {
     fullName: '',
     email: '',
     phone: '',
+    bankName: '',
+    bankAccountNumber: '',
     satkerId: '',
     positionId: '',
   });
@@ -50,6 +52,8 @@ export function RegisterPage() {
   const [fullName, setFullName] = useState(initialDraft.fullName);
   const [email, setEmail] = useState(initialDraft.email);
   const [phone, setPhone] = useState(initialDraft.phone);
+  const [bankName, setBankName] = useState(initialDraft.bankName ?? '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(initialDraft.bankAccountNumber ?? '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -94,10 +98,12 @@ export function RegisterPage() {
       fullName,
       email,
       phone,
+      bankName,
+      bankAccountNumber,
       satkerId,
       positionId,
     });
-  }, [nik, fullName, email, phone, satkerId, positionId, submitted]);
+  }, [nik, fullName, email, phone, bankName, bankAccountNumber, satkerId, positionId, submitted]);
 
   const validateSingleField = (field: string, value: string): string | undefined => {
     const sanitized = stripInvisibleControlChars(value);
@@ -244,6 +250,8 @@ export function RegisterPage() {
     setFieldErrors({});
     setSubmitting(true);
     try {
+      const cleanBankName = stripInvisibleControlChars(bankName).trim().replace(/\s+/g, ' ');
+      const cleanBankAccount = stripInvisibleControlChars(bankAccountNumber).replace(/\s+/g, '');
       await apiClient.post(
         '/auth/register',
         {
@@ -254,6 +262,8 @@ export function RegisterPage() {
           password: password.trim(),
           satker_id: satkerId,
           position_id: positionId,
+          ...(cleanBankAccount ? { bank_account_number: cleanBankAccount } : {}),
+          ...(cleanBankName ? { bank_name: cleanBankName } : {}),
         },
         { skipAuth: true, lockKey: 'auth:register', criticalOperation: 'mutation' },
       );
@@ -439,6 +449,23 @@ export function RegisterPage() {
                 error={fieldErrors.phone}
                 placeholder="081234567890"
               />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Nama Bank (Opsional)"
+                  value={bankName}
+                  onChange={(e) => setBankName(e.target.value)}
+                  maxLength={60}
+                  placeholder="Contoh: BRI / Mandiri"
+                />
+                <Input
+                  label="Nomor Rekening (Opsional)"
+                  inputMode="numeric"
+                  value={bankAccountNumber}
+                  onChange={(e) => setBankAccountNumber(e.target.value.replace(/[^0-9-]/g, ''))}
+                  maxLength={40}
+                  placeholder="Contoh: 123456789012"
+                />
+              </div>
               <Select
                 label="Satker / Lokasi Penempatan"
                 value={satkerId}

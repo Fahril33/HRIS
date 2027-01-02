@@ -72,6 +72,11 @@ const BACKEND_TO_UI_STATUS: Record<string, AttendanceStatus> = {
   PERMIT: 'permit',
   UNPAID_LEAVE: 'unpaid_leave',
   NO_CLOCK_OUT: 'no_clock_out',
+  HOLIDAY: 'holiday',
+  OFF: 'off',
+  PAID_OFF: 'off',
+  LEPAS_SHIFT: 'off',
+  L: 'holiday',
 };
 
 const UI_TO_BACKEND_STATUS: Partial<Record<AttendanceStatus, string>> = {

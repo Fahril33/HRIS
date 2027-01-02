@@ -125,7 +125,7 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
 
     // Client validation on empty submit
     await page.getByRole('button', { name: 'Kirim Pendaftaran' }).click();
-    await expect(page.locator('form').getByText('NIK wajib diisi (8–30 karakter).')).toBeVisible();
+    await expect(page.locator('form').getByText('NIK wajib diisi (8–30 karakter tanpa spasi).')).toBeVisible();
 
     // Blur validation on invalid email
     await page.getByLabel('Email').fill('bukan-email');
@@ -214,6 +214,9 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
     await page.goto('/m/absen');
     await expect(page.getByTestId('mobile-absen-shift-select')).toBeVisible();
     await page.getByTestId('mobile-absen-shift-select').selectOption(SHIFT_SIANG_ID);
+
+    // Camera is manual-open on /m/absen
+    await page.getByRole('button', { name: 'Buka Kamera' }).click();
 
     const captureBtn = page.getByTestId('mobile-absen-capture-btn');
     await expect(captureBtn).toBeEnabled({ timeout: 10_000 });
@@ -311,7 +314,7 @@ test.describe('Wave 7 — Auth & Mobile Interactive Flows', () => {
 
     // 1. Update phone number
     await page.getByRole('button', { name: 'Ubah', exact: true }).click();
-    const phoneDialog = page.getByRole('dialog', { name: 'Ubah Nomor Telepon' });
+    const phoneDialog = page.getByRole('dialog', { name: 'Ubah Kontak & Rekening Bank' });
     await expect(phoneDialog).toBeVisible();
     await phoneDialog.getByLabel('Nomor Telepon / WhatsApp').fill('081299998888');
     await phoneDialog.getByRole('button', { name: 'Simpan' }).click();

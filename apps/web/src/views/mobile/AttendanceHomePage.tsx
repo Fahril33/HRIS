@@ -154,6 +154,7 @@ export function AttendanceHomePage() {
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [todayDetailOpen, setTodayDetailOpen] = useState<boolean>(false);
+  const [unavailableModalOpen, setUnavailableModalOpen] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   // Stable per-capture idempotency key so network-timeout retries send the exact same key.
   const submitIdempotencyKeyRef = useRef<string | null>(null);
@@ -773,8 +774,23 @@ export function AttendanceHomePage() {
   const effectiveGps = gps;
   const effectiveGpsError = gpsError;
   const isFlexible = todayV2 ? !todayV2.is_location_locked : Boolean(profile?.is_flexible_location);
-  const allowWfh = Boolean(todayV2?.satker?.config?.allow_wfh);
+  const todayExtra = todayV2 as
+    | (typeof todayV2 & {
+        can_wfh_today?: boolean;
+        wfh_allowed_days?: number[] | null;
+        is_lepas_shift?: boolean;
+      })
+    | undefined;
+  const satkerAllowsWfh = Boolean(todayV2?.satker?.config?.allow_wfh);
+  const wfhBlockedByDay = satkerAllowsWfh && todayExtra?.can_wfh_today === false;
+  const allowWfh = satkerAllowsWfh && !wfhBlockedByDay;
   const allowBusinessTrip = todayV2?.satker?.config?.allow_business_trip ?? true;
+  const wfhAllowedDaysLabel = useMemo(() => {
+    const days = todayExtra?.wfh_allowed_days;
+    if (!Array.isArray(days) || days.length === 0) return null;
+    const names = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+    return days.map((d) => names[d] ?? String(d)).join(', ');
+  }, [todayExtra?.wfh_allowed_days]);
 
   useEffect(() => {
     if (workMode === 'WFH' && !allowWfh) {
@@ -847,6 +863,199 @@ export function AttendanceHomePage() {
     !accuracyTooLow &&
     !gpsBlocked &&
     (!isOutsideRadius || isFlexible || bypassGeofenceForMode);
+
+  const clockUnavailableReason = useMemo<{
+    title: string;
+    description: string;
+    buttonLabel: string;
+    showScheduleInfo: boolean;
+    canRefetch: boolean;
+  } | null>(() => {
+    if (canAttemptClock || loadingTodayAttendance) return null;
+
+    if (isErrorTodayAttendance && !todayV2) {
+      return {
+        title: 'Jadwal Absensi Belum Termuat',
+        description:
+          'Jadwal absensi hari ini belum berhasil dimuat dari server. Periksa koneksi internet Anda lalu tekan Muat Ulang Jadwal.',
+        buttonLabel: 'Absen Belum Tersedia',
+        showScheduleInfo: false,
+        canRefetch: true,
+      };
+    }
+
+    if (!nextMode) {
+      if (todayExtra?.is_lepas_shift) {
+        return {
+          title: 'Hari Lepas Shift (Dihitung Masuk)',
+          description:
+            'Hari ini adalah jadwal Lepas Shift Anda. Anda tidak perlu absen masuk/pulang dan kehadiran hari ini tetap dihitung masuk.',
+          buttonLabel: 'Lepas Shift — Dihitung Masuk',
+          showScheduleInfo: false,
+          canRefetch: true,
+        };
+      }
+      if (todayV2?.is_holiday) {
+        return {
+          title: 'Hari Libur',
+          description: `Hari ini adalah hari libur${todayV2.holiday_name ? ` (${todayV2.holiday_name})` : ''}. Absensi masuk dan pulang tidak tersedia.`,
+          buttonLabel: 'Hari Libur — Absen Ditutup',
+          showScheduleInfo: false,
+          canRefetch: true,
+        };
+      }
+      if (!todayV2?.active_shift && !todayV2?.available_shifts?.length) {
+        return {
+          title: 'Tidak Ada Jadwal Shift',
+          description:
+            'Anda tidak memiliki jadwal shift aktif hari ini (Hari Off atau belum ditetapkan oleh Admin/HRD).',
+          buttonLabel: 'Tidak Ada Shift Aktif',
+          showScheduleInfo: false,
+          canRefetch: true,
+        };
+      }
+      if (hasClockedIn && !hasClockedOut) {
+        return {
+          title: 'Belum Saatnya Absen Pulang',
+          description:
+            'Anda sudah melakukan absen masuk hari ini, namun jendela waktu absen pulang belum dibuka sesuai jadwal shift Anda.',
+          buttonLabel: 'Belum Saatnya Absen Pulang',
+          showScheduleInfo: true,
+          canRefetch: true,
+        };
+      }
+      return {
+        title: 'Di Luar Jam Absen',
+        description:
+          'Saat ini berada di luar jendela waktu absen yang diizinkan server untuk jadwal shift Anda.',
+        buttonLabel: 'Di Luar Jam Absen',
+        showScheduleInfo: true,
+        canRefetch: true,
+      };
+    }
+
+    if (isOffline) {
+      return {
+        title: 'Perangkat Sedang Offline',
+        description:
+          'Absensi tidak dapat dilakukan tanpa koneksi internet. Hubungkan perangkat ke jaringan terlebih dahulu lalu coba kembali.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk (Offline)' : 'Absen Pulang (Offline)',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (!workLocation) {
+      return {
+        title: 'Lokasi Kerja Belum Ditetapkan',
+        description:
+          'Lokasi kerja atau Satker Anda belum dikonfigurasi. Silakan hubungi Admin/HRD untuk melengkapi penugasan lokasi.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: true,
+      };
+    }
+
+    if (!effectiveGps) {
+      return {
+        title: 'GPS Belum Terkunci',
+        description:
+          'Tunggu koordinat GPS terkunci terlebih dahulu. Pastikan izin lokasi aktif dan Anda berada di area dengan sinyal GPS yang baik.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (gpsBlocked) {
+      return {
+        title: 'Validasi Integritas GPS',
+        description:
+          gpsIntegrity.blockingReason ??
+          'Koordinat GPS terdeteksi tidak stabil atau perlu diperbarui sebelum melakukan absen.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (accuracyTooLow) {
+      return {
+        title: 'Akurasi GPS Belum Memadai',
+        description:
+          'Sinyal akurasi lokasi saat ini masih di atas batas maksimal yang diizinkan. Pindah ke area terbuka lalu perbarui lokasi.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (isOutsideRadius && !isFlexible && !bypassGeofenceForMode) {
+      return {
+        title: 'Di Luar Radius Lokasi',
+        description:
+          'Posisi Anda saat ini berada di luar radius lokasi kerja yang ditentukan. Dekati titik lokasi Satker atau pilih mode kerja yang sesuai bila diizinkan.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (cameraStatus !== 'ready') {
+      return {
+        title: 'Kamera Belum Aktif',
+        description:
+          'Buka dan aktifkan kamera selfie langsung terlebih dahulu sebelum menekan tombol absen.',
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    if (cameraQualityBlocked) {
+      return {
+        title: 'Kualitas Kamera Belum Memenuhi Syarat',
+        description:
+          virtualCamCheck.isVirtual
+            ? `Perangkat "${virtualCamCheck.deviceLabel}" terdeteksi sebagai kamera virtual. Gunakan kamera asli perangkat Anda.`
+            : (frameQuality?.coachingMessage ??
+              'Pastikan wajah terlihat jelas dengan pencahayaan yang cukup sebelum mengambil selfie absensi.'),
+        buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+        showScheduleInfo: false,
+        canRefetch: false,
+      };
+    }
+
+    return {
+      title: 'Absen Belum Tersedia',
+      description: 'Syarat absensi belum terpenuhi saat ini. Silakan periksa kembali kamera, GPS, dan jadwal shift Anda.',
+      buttonLabel: nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang',
+      showScheduleInfo: true,
+      canRefetch: true,
+    };
+  }, [
+    canAttemptClock,
+    loadingTodayAttendance,
+    isErrorTodayAttendance,
+    todayV2,
+    nextMode,
+    hasClockedIn,
+    hasClockedOut,
+    isOffline,
+    workLocation,
+    effectiveGps,
+    gpsBlocked,
+    gpsIntegrity.blockingReason,
+    accuracyTooLow,
+    isOutsideRadius,
+    isFlexible,
+    bypassGeofenceForMode,
+    cameraStatus,
+    cameraQualityBlocked,
+    virtualCamCheck.isVirtual,
+    virtualCamCheck.deviceLabel,
+    frameQuality?.coachingMessage,
+  ]);
 
   const handleCaptureForAction = async (mode: 'in' | 'out') => {
     if (isCapturing || isSubmitting) return;
@@ -1593,6 +1802,12 @@ export function AttendanceHomePage() {
                         ? 'Mode Dinas Luar mengizinkan absen di luar radius geofence (wajib catatan min. 5 karakter & otomatis ditandai untuk tinjauan HRD).'
                         : 'Mode WFH mengizinkan absen di luar radius geofence (wajib catatan min. 5 karakter saat absen masuk).'}
                   </p>
+                  {wfhBlockedByDay && (
+                    <p className="rounded border border-info/30 bg-info-bg px-2.5 py-1.5 font-body text-[12px] text-on-info-bg">
+                      WFH tidak tersedia hari ini
+                      {wfhAllowedDaysLabel ? ` (khusus hari: ${wfhAllowedDaysLabel})` : ''}.
+                    </p>
+                  )}
                 </div>
 
                 {todayV2 && !todayV2.is_shift_locked && todayV2.available_shifts.length > 0 && (
@@ -1658,43 +1873,43 @@ export function AttendanceHomePage() {
             </div>
           )}
 
-          {/* Primary CTA (<= 2 taps: Capture -> Confirm) */}
+          {/* Primary CTA (<= 2 taps: Capture -> Confirm). When unavailable, looks disabled but stays clickable to explain via modal. */}
           <div className={fillLightOn && cameraStatus === 'ready' ? 'relative z-[46]' : undefined}>
             {loadingTodayAttendance ? (
               <Button variant="secondary" size="lg" fullWidth loading disabled>
                 Memeriksa jadwal absensi...
               </Button>
-            ) : nextMode ? (
+            ) : nextMode && canAttemptClock ? (
               <Button
                 variant={nextMode === 'in' ? 'primary' : 'dark'}
                 size="lg"
                 fullWidth
                 data-testid="mobile-absen-capture-btn"
                 loading={isCapturing}
-                disabled={!canAttemptClock}
                 leftIcon={<Camera className="w-5 h-5" />}
                 onClick={() => void handleCaptureForAction(nextMode)}
               >
                 {nextMode === 'in' ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang'}
               </Button>
             ) : (
-              <div className="flex flex-col gap-2">
-                <div className="rounded-md border border-warning/35 bg-warning-bg px-3.5 py-2.5 flex items-start gap-2.5 text-on-warning-bg">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <p className="font-body text-body-sm">
-                    {isErrorTodayAttendance && !todayV2
-                      ? 'Jadwal absensi belum berhasil dimuat dari server. Periksa koneksi lalu tekan Muat Ulang di atas.'
-                      : todayV2?.is_holiday
-                        ? `Hari ini adalah hari libur${todayV2.holiday_name ? ` (${todayV2.holiday_name})` : ''}. Absen tidak tersedia.`
-                        : !todayV2?.active_shift && !(todayV2?.available_shifts?.length)
-                          ? 'Tidak ada jadwal shift aktif hari ini (Hari Off / belum ditetapkan).'
-                          : 'Absen masuk/pulang belum tersedia di luar jendela jam shift server saat ini.'}
-                  </p>
-                </div>
-                <Button variant="secondary" size="lg" fullWidth disabled leftIcon={<Camera className="w-5 h-5" />}>
-                  Absen Belum Tersedia
-                </Button>
-              </div>
+              <Button
+                variant="secondary"
+                size="lg"
+                fullWidth
+                data-testid="mobile-absen-capture-btn"
+                aria-disabled="true"
+                leftIcon={
+                  nextMode ? (
+                    <Camera className="w-5 h-5 opacity-70" />
+                  ) : (
+                    <Clock className="w-5 h-5 opacity-70" />
+                  )
+                }
+                className="opacity-65 cursor-not-allowed bg-surface-muted text-on-surface-muted border-border hover:bg-surface-muted active:bg-surface-muted"
+                onClick={() => setUnavailableModalOpen(true)}
+              >
+                {clockUnavailableReason?.buttonLabel ?? 'Absen Belum Tersedia'}
+              </Button>
             )}
           </div>
         </>
@@ -1710,6 +1925,63 @@ export function AttendanceHomePage() {
         tzAbbr={tzAbbr}
         onClose={() => setTodayDetailOpen(false)}
       />
+
+      {/* Unavailable Clock-In/Out Info Modal */}
+      <Modal
+        open={unavailableModalOpen && Boolean(clockUnavailableReason)}
+        onClose={() => setUnavailableModalOpen(false)}
+        title={clockUnavailableReason?.title ?? 'Absen Belum Tersedia'}
+        size="sm"
+        footer={
+          <>
+            {clockUnavailableReason?.canRefetch && (
+              <Button
+                variant="secondary"
+                loading={fetchingTodayAttendance}
+                leftIcon={<RefreshCw className="w-4 h-4" />}
+                onClick={() => {
+                  void refetchTodayAttendance();
+                }}
+              >
+                Muat Ulang Jadwal
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => setUnavailableModalOpen(false)}>
+              Mengerti
+            </Button>
+          </>
+        }
+      >
+        {clockUnavailableReason && (
+          <div className="flex flex-col gap-3" data-testid="mobile-absen-unavailable-modal">
+            <div className="rounded-md border border-warning/35 bg-warning-bg px-3.5 py-3 flex items-start gap-2.5 text-on-warning-bg">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="font-body text-body-sm leading-relaxed">
+                {clockUnavailableReason.description}
+              </p>
+            </div>
+
+            {clockUnavailableReason.showScheduleInfo && (
+              <div className="rounded-md border border-border bg-surface px-3.5 py-2.5 flex flex-col gap-1.5 text-body-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-outline">Jam Server Saat Ini</span>
+                  <span className="font-mono text-on-surface-card tabular-nums">
+                    {formatClockFull(currentServerDateObj, timeZone)} {tzAbbr}
+                  </span>
+                </div>
+                {todayShift && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-outline">Shift Aktif</span>
+                    <span className="font-label text-on-surface-card text-right">
+                      {todayShift.name} ({todayShift.timeRange})
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Confirmation Preview Modal (Step 2 of <= 3-tap flow) */}
       <Modal

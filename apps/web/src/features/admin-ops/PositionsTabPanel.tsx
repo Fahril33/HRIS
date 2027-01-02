@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, Edit3, Plus } from 'lucide-react';
+import { Briefcase, Edit3, Plus, Sparkles } from 'lucide-react';
 import { PositionRequestSchema, type Position } from '@hris/shared';
 import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, Textarea, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -12,6 +12,7 @@ import {
   saveFormDraft,
 } from '@/core/storage/formDraftCache';
 import { getErrorMessage } from '@/features/admin-hr/formatters';
+import { generatePositionCode } from './codeGenerators';
 
 export function PositionsTabPanel() {
   const { hasRole } = useAuth();
@@ -210,14 +211,34 @@ export function PositionsTabPanel() {
             saveMutation.mutate();
           }}
         >
-          <Input
-            label="Kode Jabatan"
-            required
-            maxLength={20}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="SEC"
-          />
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="position-code-input"
+                className="font-label text-label-md text-on-surface"
+              >
+                Kode Jabatan <span className="text-error">*</span>
+              </label>
+              <button
+                type="button"
+                data-testid="position-autogen-code-btn"
+                title="Generate kode jabatan otomatis"
+                onClick={() => setCode(generatePositionCode(name))}
+                className="inline-flex items-center gap-1 font-label text-[11px] text-accent hover:underline"
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                Auto
+              </button>
+            </div>
+            <Input
+              id="position-code-input"
+              required
+              maxLength={20}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="SEC"
+            />
+          </div>
           <Input
             label="Nama Jabatan"
             required

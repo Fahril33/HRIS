@@ -48,6 +48,7 @@ function checkBffAuthRateLimit(endpoint: string, clientKey: string): number {
 }
 
 const modules = new Set([
+  'admin',
   'auth',
   'settings',
   'satkers',

@@ -12,6 +12,8 @@ export const TEMPLATE_OPTIONAL_HEADERS = [
   'Jabatan',
   'Shift',
   'Tanggal Masuk',
+  'Nama Bank',
+  'Nomor Rekening',
   'Password',
 ] as const;
 

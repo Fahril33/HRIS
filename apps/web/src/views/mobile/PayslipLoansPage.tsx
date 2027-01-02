@@ -215,24 +215,37 @@ export function PayslipLoansPage() {
                   -{formatRupiah(slip.absent_deduction_idr)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-outline">BPJS Kesehatan</span>
-                <span className="font-mono text-error tabular-nums">
-                  -{formatRupiah(slip.bpjs_kesehatan_employee_idr)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-outline">BPJS Ketenagakerjaan</span>
-                <span className="font-mono text-error tabular-nums">
-                  -{formatRupiah(slip.bpjs_tk_employee_idr)}
-                </span>
-              </div>
+              {slip.bpjs_kesehatan_employee_idr > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-outline">BPJS Kesehatan</span>
+                  <span className="font-mono text-error tabular-nums">
+                    -{formatRupiah(slip.bpjs_kesehatan_employee_idr)}
+                  </span>
+                </div>
+              )}
+              {slip.bpjs_tk_employee_idr > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-outline">BPJS Ketenagakerjaan</span>
+                  <span className="font-mono text-error tabular-nums">
+                    -{formatRupiah(slip.bpjs_tk_employee_idr)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-outline">Potongan Lainnya</span>
                 <span className="font-mono text-error tabular-nums">
                   -{formatRupiah(slip.other_deductions_idr)}
                 </span>
               </div>
+              {slip.bank_account_number && (
+                <div className="rounded bg-surface-muted px-2.5 py-1.5 text-on-surface-muted flex items-center justify-between gap-2">
+                  <span>Rekening Transfer</span>
+                  <span className="font-mono text-on-surface">
+                    {slip.bank_name ? `${slip.bank_name} · ` : ''}
+                    {slip.bank_account_number}
+                  </span>
+                </div>
+              )}
               {manualNote && (
                 <div className="rounded bg-surface-muted px-2.5 py-1.5 text-on-surface-muted">
                   Catatan: {manualNote}
@@ -258,8 +271,15 @@ export function PayslipLoansPage() {
               void (async () => {
                 setIsDownloadingPdf(true);
                 try {
-                  const { downloadPayslipPdfV2 } = await import('@/features/payroll/payrollHelpers');
-                  downloadPayslipPdfV2(slip);
+                  const { downloadPayslipPdfV2, resolvePayslipSignatureDataUrl } = await import(
+                    '@/features/payroll/payrollHelpers'
+                  );
+                  const resolvedSig = await resolvePayslipSignatureDataUrl(slip);
+                  downloadPayslipPdfV2({
+                    ...slip,
+                    signature_url: resolvedSig ?? slip.signature_url,
+                    signer_signature_url: resolvedSig ?? slip.signer_signature_url,
+                  });
                 } catch (err) {
                   toast.error(
                     'Gagal mengunduh PDF',

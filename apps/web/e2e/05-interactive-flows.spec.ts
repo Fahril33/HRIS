@@ -1,5 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 import type { LeaveRequestItem, Payslip } from '@hris/shared';
+import { createValidCompensationXlsxBuffer } from './helpers';
 
 const SATKER_ID = 'bc771738-fa97-4c8d-b945-cf708d84a071';
 const EMP_ID = '6236421f-461d-47b0-a11b-72781705accb';
@@ -227,9 +228,10 @@ test.describe('Wave 5 — Interactive Flows (Leaves, Compensations, Payslips, Po
       return ok(route, []);
     });
 
-    // ESS flows
+    // ESS flows (leave quota counts intentionally hidden from employee view)
     await page.goto('/m/ess');
-    await expect(page.getByTestId('mobile-ess-quota-summary')).toContainText('Sisa 10 Hari');
+    await expect(page.getByTestId('mobile-ess-header')).toBeVisible();
+    await expect(page.getByText('Sisa 10 Hari')).toHaveCount(0);
 
     const [letterDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -494,7 +496,7 @@ test.describe('Wave 5 — Interactive Flows (Leaves, Compensations, Payslips, Po
     await page.getByTestId('admin-comp-import-input').setInputFiles({
       name: 'kompensasi.xlsx',
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: Buffer.from('PK\x03\x04mock-xlsx'),
+      buffer: await createValidCompensationXlsxBuffer(),
     });
     await page.getByTestId('admin-comp-import-submit-btn').click();
     await page.getByTestId('modal-comp-import-confirm-btn').click();

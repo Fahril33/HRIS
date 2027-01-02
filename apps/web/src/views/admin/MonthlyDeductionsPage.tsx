@@ -209,9 +209,9 @@ export function MonthlyDeductionsPage() {
     const parsed = UpsertCompensationRequestSchema.safeParse({
       base_salary_idr: Number(form.base_salary_idr),
       fixed_allowance_idr: Number(form.fixed_allowance_idr),
-      bpjs_kesehatan_employee_idr: Number(form.bpjs_kesehatan_employee_idr),
+      bpjs_kesehatan_employee_idr: 0,
       bpjs_kesehatan_company_idr: Number(form.bpjs_kesehatan_company_idr),
-      bpjs_tk_employee_idr: Number(form.bpjs_tk_employee_idr),
+      bpjs_tk_employee_idr: 0,
       bpjs_tk_company_idr: Number(form.bpjs_tk_company_idr),
       effective_from: form.effective_from,
     });
@@ -221,7 +221,10 @@ export function MonthlyDeductionsPage() {
     }
 
     setFormError(null);
-    upsertMutation.mutate({ userId: selectedEmp.id, data: form });
+    upsertMutation.mutate({
+      userId: selectedEmp.id,
+      data: { ...form, bpjs_kesehatan_employee_idr: '0', bpjs_tk_employee_idr: '0' },
+    });
   };
 
   const columns = useMemo<ColumnDef<EmployeeWithRelations, unknown>[]>(
@@ -314,8 +317,6 @@ export function MonthlyDeductionsPage() {
 
   const estimatedGross =
     (Number(form.base_salary_idr) || 0) + (Number(form.fixed_allowance_idr) || 0);
-  const estimatedBpjsEmp =
-    (Number(form.bpjs_kesehatan_employee_idr) || 0) + (Number(form.bpjs_tk_employee_idr) || 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -514,18 +515,6 @@ export function MonthlyDeductionsPage() {
                 onChange={(e) => setForm((f) => ({ ...f, fixed_allowance_idr: e.target.value }))}
               />
               <Input
-                label="BPJS Kesehatan Karyawan (IDR)"
-                type="number"
-                inputMode="numeric"
-                step={1}
-                min={0}
-                required
-                value={form.bpjs_kesehatan_employee_idr}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, bpjs_kesehatan_employee_idr: e.target.value }))
-                }
-              />
-              <Input
                 label="BPJS Kesehatan Perusahaan (IDR)"
                 type="number"
                 inputMode="numeric"
@@ -536,16 +525,6 @@ export function MonthlyDeductionsPage() {
                 onChange={(e) =>
                   setForm((f) => ({ ...f, bpjs_kesehatan_company_idr: e.target.value }))
                 }
-              />
-              <Input
-                label="BPJS TK Karyawan (IDR)"
-                type="number"
-                inputMode="numeric"
-                step={1}
-                min={0}
-                required
-                value={form.bpjs_tk_employee_idr}
-                onChange={(e) => setForm((f) => ({ ...f, bpjs_tk_employee_idr: e.target.value }))}
               />
               <Input
                 label="BPJS TK Perusahaan (IDR)"
@@ -572,7 +551,7 @@ export function MonthlyDeductionsPage() {
                 Estimasi Bruto: <strong className="text-on-surface tabular-nums">{formatRupiah(estimatedGross)}</strong>
               </span>
               <span className="text-on-surface-muted">
-                Potongan BPJS Karyawan: <strong className="text-error tabular-nums">{formatRupiah(estimatedBpjsEmp)}</strong>
+                BPJS Karyawan: <strong className="text-on-surface tabular-nums">Rp 0 (Ditanggung Perusahaan)</strong>
               </span>
             </div>
 
