@@ -237,15 +237,6 @@ export function PayslipLoansPage() {
                   -{formatRupiah(slip.other_deductions_idr)}
                 </span>
               </div>
-              {slip.bank_account_number && (
-                <div className="rounded bg-surface-muted px-2.5 py-1.5 text-on-surface-muted flex items-center justify-between gap-2">
-                  <span>Rekening Transfer</span>
-                  <span className="font-mono text-on-surface">
-                    {slip.bank_name ? `${slip.bank_name} · ` : ''}
-                    {slip.bank_account_number}
-                  </span>
-                </div>
-              )}
               {manualNote && (
                 <div className="rounded bg-surface-muted px-2.5 py-1.5 text-on-surface-muted">
                   Catatan: {manualNote}
@@ -260,6 +251,27 @@ export function PayslipLoansPage() {
             </CardContent>
           </Card>
 
+          {slip.bank_account_number && (
+            <Card>
+              <CardContent className="p-4 flex flex-col gap-1.5 text-body-sm">
+                <span className="font-label text-label-md text-on-surface">Rekening Transfer</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-outline">Bank &amp; No. Rekening</span>
+                  <span className="font-mono text-on-surface tabular-nums">
+                    {slip.bank_name ? `${slip.bank_name} · ` : ''}
+                    {slip.bank_account_number}
+                  </span>
+                </div>
+                {slip.bank_account_name && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-outline">Atas Nama</span>
+                    <span className="font-label text-on-surface">{slip.bank_account_name}</span>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           <Button
             variant="primary"
             fullWidth
@@ -271,15 +283,23 @@ export function PayslipLoansPage() {
               void (async () => {
                 setIsDownloadingPdf(true);
                 try {
-                  const { downloadPayslipPdfV2, resolvePayslipSignatureDataUrl } = await import(
-                    '@/features/payroll/payrollHelpers'
+                  const {
+                    downloadPayslipPdfV2,
+                    resolveCompanyLogoDataUrl,
+                    resolvePayslipSignatureDataUrl,
+                  } = await import('@/features/payroll/payrollHelpers');
+                  const [resolvedSig, logoDataUrl] = await Promise.all([
+                    resolvePayslipSignatureDataUrl(slip),
+                    resolveCompanyLogoDataUrl(),
+                  ]);
+                  downloadPayslipPdfV2(
+                    {
+                      ...slip,
+                      signature_url: resolvedSig ?? slip.signature_url,
+                      signer_signature_url: resolvedSig ?? slip.signer_signature_url,
+                    },
+                    { logoDataUrl },
                   );
-                  const resolvedSig = await resolvePayslipSignatureDataUrl(slip);
-                  downloadPayslipPdfV2({
-                    ...slip,
-                    signature_url: resolvedSig ?? slip.signature_url,
-                    signer_signature_url: resolvedSig ?? slip.signer_signature_url,
-                  });
                 } catch (err) {
                   toast.error(
                     'Gagal mengunduh PDF',

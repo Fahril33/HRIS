@@ -42,7 +42,7 @@ Dokumen ini membagi seluruh kebutuhan dari brief fitur ke dalam:
   - [ ] Ekspos field pada `GET /api/v1/auth/me`, `GET /api/v1/employees`, dan simpan sebagai snapshot pada `payslips` (`GET /api/v1/payslips`).
 - **Frontend:**
   - [x] Tambah input nomor rekening (validasi angka/format bersih) pada `RegisterPage.tsx`, `EmployeeFormModal.tsx`, `ProfilePage.tsx`, serta template & validator `BulkImportModal.tsx` / `employeeImportPreview.ts`.
-  - [x] Tampilkan **No. Rekening** pada detail slip gaji, dokumen PDF (`payrollReports.ts`, `payslipPdf.ts`), dan export Excel slip gaji.
+  - [x] Tampilkan **No. Rekening** pada detail slip gaji, dokumen PDF (`payrollReports.ts`), dan export Excel slip gaji.
 
 #### 1.2 Bug: Akun Nonaktif Tidak Tampil di Daftar Pegawai
 > **Temuan Audit FE:** `EmployeesShiftsPage.tsx` sudah memiliki default `statusFilter = 'all'` (mengirim `account_status: undefined`) dan opsi `{ value: 'INACTIVE', label: 'Nonaktif' }`.
@@ -116,7 +116,7 @@ Dokumen ini membagi seluruh kebutuhan dari brief fitur ke dalam:
   - [ ] Hapus baris alamat Satker dari template generator PDF `GET /api/v1/leave-requests/{id}/letter.pdf`.
   - [ ] Rapikan konsistensi margin, line-height, dan jarak antar paragraf/blok tanda tangan pada PDF surat cuti.
 - **Frontend:**
-  - [ ] Pastikan tampilan/preview terkait surat cuti di FE tidak menyertakan alamat Satker dan konsisten secara tipografi.
+  - [x] Pastikan tampilan/preview terkait surat cuti di FE tidak menyertakan alamat Satker dan konsisten secara tipografi.
 
 ---
 
@@ -141,7 +141,7 @@ Dokumen ini membagi seluruh kebutuhan dari brief fitur ke dalam:
   - [ ] Sertakan URL/presigned TTD & nama/jabatan penandatangan pada response slip gaji atau endpoint settings.
 - **Frontend:**
   - [x] Buat menu/panel **Tanda Tangan Digital** (canvas tanda tangan langsung + opsi upload PNG transparan + input nama & jabatan + preview).
-  - [x] Render gambar TTD digital otomatis pada blok pengesahan PDF Slip Gaji (`payrollReports.ts`, `payslipPdf.ts`).
+  - [x] Render gambar TTD digital otomatis pada blok pengesahan PDF Slip Gaji (`payrollReports.ts`).
 
 ---
 

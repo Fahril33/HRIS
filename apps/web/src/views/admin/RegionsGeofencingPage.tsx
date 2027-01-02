@@ -995,8 +995,18 @@ export function RegionsGeofencingPage() {
                           leftIcon={<Plus className="w-3.5 h-3.5" />}
                           onClick={() =>
                             setForm((p) => {
-                              const tiers = p.config.late_fine_tiers ?? [];
-                              const finiteMaxes = tiers
+                              const prevTiers = [...(p.config.late_fine_tiers ?? [])];
+                              if (
+                                prevTiers.length > 0 &&
+                                prevTiers[prevTiers.length - 1]!.max_minutes === null
+                              ) {
+                                const last = prevTiers[prevTiers.length - 1]!;
+                                prevTiers[prevTiers.length - 1] = {
+                                  ...last,
+                                  max_minutes: last.min_minutes + 14,
+                                };
+                              }
+                              const finiteMaxes = prevTiers
                                 .map((t) => t.max_minutes)
                                 .filter((v): v is number => typeof v === 'number' && v > 0);
                               const lastMax =
@@ -1008,7 +1018,7 @@ export function RegionsGeofencingPage() {
                                 config: {
                                   ...p.config,
                                   late_fine_tiers: [
-                                    ...tiers,
+                                    ...prevTiers,
                                     { min_minutes: nextMin, max_minutes: nextMax, amount_idr: 15000 },
                                   ],
                                 },
@@ -1184,7 +1194,7 @@ export function RegionsGeofencingPage() {
                               <span className="font-label text-on-surface-card tabular-nums">
                                 {(() => {
                                   const m = Math.max(0, Math.round(Number(simLateMinutes) || 0));
-                                  const tol = form.config.default_late_tolerance_minutes ?? 0;
+                                  const tol = Math.max(0, form.config.default_late_tolerance_minutes ?? 0);
                                   if (m <= tol) return 'Estimasi: Rp 0 (dalam toleransi)';
                                   const matched = tiers.find(
                                     (t) =>

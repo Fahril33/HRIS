@@ -31,9 +31,9 @@ function readOptionalNumber(detail: Record<string, unknown> | undefined, keys: s
 }
 
 /**
- * Generates an Excel (.xlsx) template matching `hris-attendance-api/internal/modules/compensation/import.go`.
- * Sheet name MUST be `COMPENSATION` and column positions 1..10 are fixed.
- * NIK & Kode columns are explicitly typed as text (`@`) so Excel preserves 16-digit NIKs.
+ * Generates an Excel (.xlsx) template matching Wave 7A 8-column compensation import
+ * (BPJS employee portions removed; server still accepts legacy 10-column files).
+ * Sheet name MUST be `COMPENSATION`. NIK & Kode columns are explicitly typed as text (`@`).
  */
 export async function downloadCompensationTemplateXlsx(): Promise<void> {
   const wb = createStyledWorkbook();
@@ -89,6 +89,7 @@ export async function createEmployeeImportTemplateBlob(): Promise<Blob> {
       { header: 'Tanggal Masuk', width: 16, format: 'text' },
       { header: 'Nama Bank', width: 16, format: 'text' },
       { header: 'Nomor Rekening', width: 22, format: 'text' },
+      { header: 'Nama Pemilik Rekening', width: 24, format: 'text' },
       { header: 'Password', width: 18, format: 'text' },
     ],
     rows: [
@@ -105,6 +106,7 @@ export async function createEmployeeImportTemplateBlob(): Promise<Blob> {
         new Date().toISOString().slice(0, 10),
         'BRI',
         '123456789012',
+        'Contoh Karyawan',
         '',
       ],
     ],
@@ -148,8 +150,6 @@ export async function exportPayslipsToExcel(
     gross: 0,
     lateDed: 0,
     absentDed: 0,
-    bpjsKes: 0,
-    bpjsTk: 0,
     otherDed: 0,
     totalDed: 0,
     netSalary: 0,
@@ -174,8 +174,6 @@ export async function exportPayslipsToExcel(
     totals.gross += gross;
     totals.lateDed += s.late_deduction_idr;
     totals.absentDed += s.absent_deduction_idr;
-    totals.bpjsKes += s.bpjs_kesehatan_employee_idr;
-    totals.bpjsTk += s.bpjs_tk_employee_idr;
     totals.otherDed += s.other_deductions_idr;
     totals.totalDed += totalDed;
     totals.netSalary += s.net_salary_idr;
@@ -187,6 +185,7 @@ export async function exportPayslipsToExcel(
       s.satker_name || '-',
       s.bank_name || '-',
       s.bank_account_number || '-',
+      s.bank_account_name || '-',
       s.total_present_days,
       s.total_late_count,
       s.total_leave_days,
@@ -225,6 +224,7 @@ export async function exportPayslipsToExcel(
       { header: 'Satker', width: 22 },
       { header: 'Bank', width: 14, format: 'text' },
       { header: 'No. Rekening', width: 22, format: 'text' },
+      { header: 'Nama Pemilik Rekening', width: 24, format: 'text' },
       { header: 'Hadir', width: 9, format: 'integer' },
       { header: 'Telat', width: 9, format: 'integer' },
       { header: 'Cuti', width: 9, format: 'integer' },
@@ -245,6 +245,7 @@ export async function exportPayslipsToExcel(
     totalRow: [
       'TOTAL',
       `${slips.length} Karyawan`,
+      '',
       '',
       '',
       '',
@@ -276,27 +277,44 @@ export async function exportPayslipsToExcel(
  * Renders a symmetrical, executive-grade A4 Payslip PDF entirely client-side
  * using jsPDF + Unicode-safe `documentTable` + `savePdfViaBlob` (iOS/Android/Desktop safe).
  */
+const SAFE_RASTER_DATA_URI_RE = /^data:image\/(png|jpeg|jpg|webp);base64,/i;
+const SAFE_RASTER_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_SIGNATURE_FETCH_BYTES = 2 * 1024 * 1024;
+
 /**
- * Resolves a payslip signature URL (data URI, relative BFF/API URL, or HTTPS URL)
+ * Resolves a payslip signature URL (raster data URI, relative BFF/API URL, or HTTPS URL)
  * into a `data:image/...` string safe for `jsPDF.addImage(...)`.
- * Returns `null` gracefully if unreachable or non-image.
+ * Rejects protocol-relative (`//`), SVG, oversized payloads, and times out after 8s.
  */
 export async function resolvePayslipSignatureDataUrl(
   slip: Pick<Payslip, 'signature_url' | 'signer_signature_url'>,
 ): Promise<string | null> {
-  const raw = slip.signature_url ?? slip.signer_signature_url;
+  const raw = slip.signature_url?.trim() || slip.signer_signature_url?.trim() || '';
   if (!raw) return null;
-  if (raw.startsWith('data:image/')) return raw;
+  if (SAFE_RASTER_DATA_URI_RE.test(raw)) return raw;
+  if (raw.startsWith('//')) return null;
 
+  const isRelativePath = raw.startsWith('/') && !raw.startsWith('//');
+  const isHttpUrl = /^https?:\/\//i.test(raw);
+  if (!isRelativePath && !isHttpUrl) return null;
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 8000);
   try {
-    const isSameOriginOrRelative = raw.startsWith('/');
     const res = await fetch(raw, {
-      credentials: isSameOriginOrRelative ? 'include' : 'omit',
+      credentials: isRelativePath ? 'include' : 'omit',
       cache: 'no-store',
+      signal: controller.signal,
     });
     if (!res.ok) return null;
     const blob = await res.blob();
-    if (!blob.type.startsWith('image/')) return null;
+    if (
+      blob.size === 0 ||
+      blob.size > MAX_SIGNATURE_FETCH_BYTES ||
+      !SAFE_RASTER_MIME_TYPES.has(blob.type.toLowerCase())
+    ) {
+      return null;
+    }
 
     if (typeof FileReader !== 'undefined') {
       return await new Promise<string | null>((resolve) => {
@@ -310,10 +328,49 @@ export async function resolvePayslipSignatureDataUrl(
     return `data:${blob.type};base64,${buf.toString('base64')}`;
   } catch {
     return null;
+  } finally {
+    globalThis.clearTimeout(timer);
   }
 }
 
-export function downloadPayslipPdfV2(slip: Payslip): string {
+let cachedCompanyLogoDataUrl: string | null = null;
+
+/**
+ * Fetches and caches the full company logo PNG (`/assets/LOGO%20HRIS%20FULL.png`)
+ * as a `data:image/...` string for crisp rendering inside `jsPDF` payslip headers.
+ */
+export async function resolveCompanyLogoDataUrl(): Promise<string | null> {
+  if (cachedCompanyLogoDataUrl) return cachedCompanyLogoDataUrl;
+  try {
+    const res = await fetch('/assets/LOGO%20HRIS%20FULL.png', { cache: 'force-cache' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+
+    let dataUrl: string | null = null;
+    if (typeof FileReader !== 'undefined') {
+      dataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    } else {
+      const buf = Buffer.from(await blob.arrayBuffer());
+      dataUrl = `data:${blob.type};base64,${buf.toString('base64')}`;
+    }
+    if (dataUrl) cachedCompanyLogoDataUrl = dataUrl;
+    return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
+export interface PayslipPdfOptions {
+  logoDataUrl?: string | null;
+}
+
+export function downloadPayslipPdfV2(slip: Payslip, options?: PayslipPdfOptions): string {
   const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth(); // 595.28 pt
   const pageHeight = doc.internal.pageSize.getHeight(); // 841.89 pt
@@ -327,26 +384,52 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
     creator: 'Yudha Nusantara HRIS',
   });
 
-  // 1. Top Brand Header Banner
-  doc.setFillColor(...PDF_BRAND.navy);
+  // 1. Top Official White Letterhead Banner (keeps full dark-blue/red YN logo crisp)
+  doc.setFillColor(255, 255, 255);
   doc.rect(0, 0, pageWidth, 94, 'F');
   doc.setFillColor(...PDF_BRAND.cobalt);
-  doc.rect(0, 0, pageWidth, 4, 'F');
-  doc.rect(0, 90, pageWidth, 4, 'F');
+  doc.rect(0, 0, pageWidth, 5, 'F');
+  doc.setFillColor(...PDF_BRAND.slate200);
+  doc.rect(0, 93, pageWidth, 1.5, 'F');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.setTextColor(255, 255, 255);
-  doc.text('YUDHA NUSANTARA HRIS', marginX, 38);
+  const logoUrl =
+    options?.logoDataUrl && options.logoDataUrl.startsWith('data:image/')
+      ? options.logoDataUrl
+      : null;
+  if (logoUrl) {
+    try {
+      // LOGO HRIS FULL.png is 600x200 (3:1 ratio)
+      doc.addImage(logoUrl, 'PNG', marginX, 16, 150, 50, undefined, 'FAST');
+    } catch {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(16);
+      doc.setTextColor(...PDF_BRAND.navy);
+      doc.text('YUDHA NUSANTARA HRIS', marginX, 42);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...PDF_BRAND.cobalt);
+    doc.text('SLIP GAJI KARYAWAN', marginX, 74);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(...PDF_BRAND.blue300);
-  doc.text('SLIP GAJI KARYAWAN', marginX, 56);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...PDF_BRAND.slate500);
+    doc.text('Dokumen Resmi Rincian Penghasilan & Potongan', marginX, 85);
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.setTextColor(...PDF_BRAND.navy);
+    doc.text('YUDHA NUSANTARA HRIS', marginX, 38);
 
-  doc.setFontSize(8.5);
-  doc.setTextColor(...PDF_BRAND.slate300);
-  doc.text('Dokumen Resmi Rincian Penghasilan & Potongan', marginX, 72);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...PDF_BRAND.cobalt);
+    doc.text('SLIP GAJI KARYAWAN', marginX, 56);
+
+    doc.setFontSize(8.5);
+    doc.setTextColor(...PDF_BRAND.slate500);
+    doc.text('Dokumen Resmi Rincian Penghasilan & Potongan', marginX, 72);
+  }
 
   // Right side: Status badge + Period info
   const badgeW = 68;
@@ -366,19 +449,20 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.setTextColor(255, 255, 255);
-  doc.text(`Periode: ${periodLabel}`, pageWidth - marginX, 58, { align: 'right' });
+  doc.setTextColor(...PDF_BRAND.navy);
+  doc.text(`Periode: ${periodLabel}`, pageWidth - marginX, 60, { align: 'right' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.setTextColor(...PDF_BRAND.slate300);
-  doc.text(`${slip.period_start_date} s.d. ${slip.period_end_date}`, pageWidth - marginX, 72, {
+  doc.setTextColor(...PDF_BRAND.slate500);
+  doc.text(`${slip.period_start_date} s.d. ${slip.period_end_date}`, pageWidth - marginX, 74, {
     align: 'right',
   });
 
-  // 2. Employee Identity Card (2-column symmetrical grid)
+  // 2. Employee Identity Card (2-column symmetrical grid; expands cleanly when bank details exist)
   const infoY = 112;
-  const infoH = 82;
+  const hasBankInfo = Boolean(slip.bank_account_number || slip.bank_name || slip.bank_account_name);
+  const infoH = hasBankInfo ? 114 : 82;
   const midX = marginX + contentWidth / 2;
 
   doc.setFillColor(...PDF_BRAND.slate50);
@@ -404,10 +488,16 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
   drawInfoField(marginX + 14, infoY + 20, 'Nama Karyawan', slip.employee_name, colMaxW);
   drawInfoField(marginX + 14, infoY + 54, 'Kode / NIK', slip.employee_code ?? '-', colMaxW);
   drawInfoField(midX + 14, infoY + 20, 'Jabatan', slip.position_name ?? '-', colMaxW);
-  const bankLabel = slip.bank_account_number
-    ? `${slip.satker_name} · Rek: ${slip.bank_name ? `${slip.bank_name} ` : ''}${slip.bank_account_number}`
-    : slip.satker_name;
-  drawInfoField(midX + 14, infoY + 54, slip.bank_account_number ? 'Satker & No. Rekening' : 'Satker / Unit Kerja', bankLabel, colMaxW);
+  drawInfoField(midX + 14, infoY + 54, 'Satker / Unit Kerja', slip.satker_name, colMaxW);
+  if (hasBankInfo) {
+    const rekeningDisplay = [slip.bank_account_number, slip.bank_name]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .join(' · ');
+    drawInfoField(marginX + 14, infoY + 86, 'Rekening & Bank', rekeningDisplay || '-', colMaxW);
+    if (slip.bank_account_name) {
+      drawInfoField(midX + 14, infoY + 86, 'Atas Nama', slip.bank_account_name, colMaxW);
+    }
+  }
 
   // 3. Attendance KPI Strip (5 symmetrical equal-width cards)
   const kpiY = infoY + infoH + 16;
@@ -472,19 +562,34 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
     slip.bpjs_tk_employee_idr +
     slip.other_deductions_idr;
 
+  const deductionRows: string[][] = [
+    ['Denda Terlambat', safePdfText(formatRupiah(slip.late_deduction_idr))],
+    ['Potongan Alpha', safePdfText(formatRupiah(slip.absent_deduction_idr))],
+    ...(slip.bpjs_kesehatan_employee_idr > 0
+      ? [['BPJS Kesehatan', safePdfText(formatRupiah(slip.bpjs_kesehatan_employee_idr))]]
+      : []),
+    ...(slip.bpjs_tk_employee_idr > 0
+      ? [['BPJS Ketenagakerjaan', safePdfText(formatRupiah(slip.bpjs_tk_employee_idr))]]
+      : []),
+    ['Potongan Lainnya', safePdfText(formatRupiah(slip.other_deductions_idr))],
+    ['Total Potongan', safePdfText(formatRupiah(totalDeduction))],
+  ];
+  const deductionTotalRowIdx = deductionRows.length - 1;
+  const incomeSpacerCount = Math.max(0, deductionRows.length - 3);
+  const incomeRows: string[][] = [
+    ['Gaji Pokok', safePdfText(formatRupiah(slip.base_salary_idr))],
+    ['Tunjangan Tetap', safePdfText(formatRupiah(slip.allowance_idr))],
+    ...Array.from({ length: incomeSpacerCount }, () => ['', '']),
+    ['Total Pendapatan', safePdfText(formatRupiah(gross))],
+  ];
+  const incomeTotalRowIdx = incomeRows.length - 1;
+
   autoTable(doc, {
     startY: tablesStartY,
     margin: { left: marginX, right: pageWidth - (marginX + halfWidth) },
     tableWidth: halfWidth,
     head: [['PENDAPATAN', 'NOMINAL (IDR)']],
-    body: [
-      ['Gaji Pokok', safePdfText(formatRupiah(slip.base_salary_idr))],
-      ['Tunjangan Tetap', safePdfText(formatRupiah(slip.allowance_idr))],
-      ['', ''],
-      ['', ''],
-      ['', ''],
-      ['Total Pendapatan', safePdfText(formatRupiah(gross))],
-    ],
+    body: incomeRows,
     theme: 'grid',
     headStyles: {
       fillColor: [...PDF_BRAND.emerald],
@@ -505,7 +610,7 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
       1: { cellWidth: halfWidth * 0.44, halign: 'right' },
     },
     didParseCell(data) {
-      if (data.section === 'body' && data.row.index === 5) {
+      if (data.section === 'body' && data.row.index === incomeTotalRowIdx) {
         data.cell.styles.fillColor = [...PDF_BRAND.emeraldBg];
         data.cell.styles.textColor = [...PDF_BRAND.emeraldText];
         data.cell.styles.fontStyle = 'bold';
@@ -514,20 +619,6 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
   });
   const leftEndY =
     (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? tablesStartY + 170;
-
-  const deductionRows: string[][] = [
-    ['Denda Terlambat', safePdfText(formatRupiah(slip.late_deduction_idr))],
-    ['Potongan Alpha', safePdfText(formatRupiah(slip.absent_deduction_idr))],
-    ...(slip.bpjs_kesehatan_employee_idr > 0
-      ? [['BPJS Kesehatan', safePdfText(formatRupiah(slip.bpjs_kesehatan_employee_idr))]]
-      : []),
-    ...(slip.bpjs_tk_employee_idr > 0
-      ? [['BPJS Ketenagakerjaan', safePdfText(formatRupiah(slip.bpjs_tk_employee_idr))]]
-      : []),
-    ['Potongan Lainnya', safePdfText(formatRupiah(slip.other_deductions_idr))],
-    ['Total Potongan', safePdfText(formatRupiah(totalDeduction))],
-  ];
-  const deductionTotalRowIdx = deductionRows.length - 1;
 
   autoTable(doc, {
     startY: tablesStartY,
@@ -619,15 +710,13 @@ export function downloadPayslipPdfV2(slip: Payslip): string {
   doc.setTextColor(...PDF_BRAND.slate700);
   doc.text('Disetujui oleh,', rightSigCenter, sigY, { align: 'center' });
 
-  // Render global digital signature PNG if provided on slip or local global cache
-  const rawSigUrl = slip.signature_url ?? slip.signer_signature_url;
-  const sigImage =
-    rawSigUrl && rawSigUrl.startsWith('data:image/')
-      ? rawSigUrl
-      : null;
+  // Render global digital signature PNG/JPEG if provided on slip or local global cache
+  const rawSigUrl = slip.signature_url?.trim() || slip.signer_signature_url?.trim() || '';
+  const sigImage = SAFE_RASTER_DATA_URI_RE.test(rawSigUrl) ? rawSigUrl : null;
   if (sigImage) {
     try {
-      doc.addImage(sigImage, 'PNG', rightSigCenter - 46, sigY + 6, 92, 40, undefined, 'FAST');
+      const imgFormat = /^data:image\/jpe?g;/i.test(sigImage) ? 'JPEG' : 'PNG';
+      doc.addImage(sigImage, imgFormat, rightSigCenter - 46, sigY + 6, 92, 40, undefined, 'FAST');
     } catch {
       // Fallback gracefully to blank signature line if image decoding fails
     }

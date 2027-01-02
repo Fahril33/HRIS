@@ -14,6 +14,9 @@ export const TEMPLATE_OPTIONAL_HEADERS = [
   'Tanggal Masuk',
   'Nama Bank',
   'Nomor Rekening',
+  'Nama Pemilik Rekening',
+  'Pemilik Rekening',
+  'Atas Nama',
   'Password',
 ] as const;
 
@@ -34,6 +37,9 @@ export interface ImportPreviewRow {
   position: string;
   shift: string;
   joinDate: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
   hasPassword: boolean;
   issues: string[];
   isValid: boolean;
@@ -169,6 +175,12 @@ export async function parseEmployeeImportBuffer(
     const position = getVal(row, 'Jabatan');
     const shift = getVal(row, 'Shift');
     const joinDate = getVal(row, 'Tanggal Masuk');
+    const bankName = getVal(row, 'Nama Bank');
+    const bankAccountNumberRaw = getVal(row, 'Nomor Rekening').replace(/\s+/g, '');
+    const bankAccountName =
+      getVal(row, 'Nama Pemilik Rekening') ||
+      getVal(row, 'Pemilik Rekening') ||
+      getVal(row, 'Atas Nama');
     const password = getVal(row, 'Password');
 
     // Skip completely blank trailing rows.
@@ -183,6 +195,9 @@ export async function parseEmployeeImportBuffer(
       !position &&
       !shift &&
       !joinDate &&
+      !bankName &&
+      !bankAccountNumberRaw &&
+      !bankAccountName &&
       !password
     ) {
       continue;
@@ -207,6 +222,19 @@ export async function parseEmployeeImportBuffer(
     if (joinDate && !ISO_DATE_RE.test(joinDate)) {
       issues.push('Tanggal Masuk harus format YYYY-MM-DD.');
     }
+    if (bankAccountNumberRaw) {
+      if (/[eE][+-]?\d+/.test(bankAccountNumberRaw)) {
+        issues.push('Nomor Rekening terbaca notasi ilmiah Excel (format sel sebagai Teks).');
+      } else if (!/^\d{6,32}$/.test(bankAccountNumberRaw)) {
+        issues.push('Nomor Rekening harus 6–32 digit angka.');
+      }
+    }
+    if (bankName.length > 100) {
+      issues.push('Nama Bank maksimal 100 karakter.');
+    }
+    if (bankAccountName.length > 120) {
+      issues.push('Nama Pemilik Rekening maksimal 120 karakter.');
+    }
     if (password && (password.length < 8 || utf8ByteLength(password) > 72)) {
       issues.push('Password harus 8 karakter s.d. 72 byte.');
     }
@@ -223,6 +251,9 @@ export async function parseEmployeeImportBuffer(
       position,
       shift,
       joinDate,
+      bankName,
+      bankAccountNumber: bankAccountNumberRaw,
+      bankAccountName,
       hasPassword: Boolean(password),
       issues,
       isValid: issues.length === 0,

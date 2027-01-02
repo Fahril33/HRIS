@@ -113,7 +113,8 @@ export const RegisterRequestSchema = z.object({
   satker_id: UuidSchema,
   position_id: UuidSchema,
   bank_account_number: z.string().trim().max(40).nullable().optional(),
-  bank_name: z.string().trim().max(60).nullable().optional(),
+  bank_name: z.string().trim().max(100).nullable().optional(),
+  bank_account_name: z.string().trim().max(120).nullable().optional(),
 });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 
@@ -335,6 +336,7 @@ export const PayslipSchema = z.object({
   employee_code: z.string().nullable().optional(),
   bank_account_number: z.string().nullable().optional(),
   bank_name: z.string().nullable().optional(),
+  bank_account_name: z.string().nullable().optional(),
   position_name: z.string().nullable().optional(),
   satker_id: UuidSchema,
   satker_name: z.string(),

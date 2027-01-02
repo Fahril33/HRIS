@@ -786,11 +786,14 @@ export function AttendanceHomePage() {
   const allowWfh = satkerAllowsWfh && !wfhBlockedByDay;
   const allowBusinessTrip = todayV2?.satker?.config?.allow_business_trip ?? true;
   const wfhAllowedDaysLabel = useMemo(() => {
-    const days = todayExtra?.wfh_allowed_days;
+    const days =
+      todayExtra?.wfh_allowed_days ??
+      (todayV2?.satker?.config as { wfh_allowed_days?: number[] | null } | undefined)
+        ?.wfh_allowed_days;
     if (!Array.isArray(days) || days.length === 0) return null;
     const names = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
     return days.map((d) => names[d] ?? String(d)).join(', ');
-  }, [todayExtra?.wfh_allowed_days]);
+  }, [todayExtra?.wfh_allowed_days, todayV2?.satker?.config]);
 
   useEffect(() => {
     if (workMode === 'WFH' && !allowWfh) {

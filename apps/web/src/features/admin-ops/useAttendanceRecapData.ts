@@ -234,6 +234,11 @@ export function useAttendanceRecapData({
         if (att.is_outside_radius) outsideRadius += 1;
         totalFineIdr += att.fine_amount_idr ?? 0;
 
+        if (att.is_paid_off) {
+          present += 1;
+          continue;
+        }
+
         switch (att.status) {
           case 'present':
           case 'early_leave':

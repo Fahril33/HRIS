@@ -93,13 +93,26 @@ export function LoansPayslipsPage() {
 
   useEffect(() => {
     if (!slipDraftKey || slipHydratedRef.current !== slipDraftKey) return;
-    const payload = { otherDeductions, manualNote };
+    const payload = {
+      otherDeductions,
+      overrideLateDeduction,
+      overrideAbsentDeduction,
+      overrideReason,
+      manualNote,
+    };
     if (JSON.stringify(payload) === slipBaselineRef.current) {
       clearFormDraft(slipDraftKey);
     } else {
       saveFormDraft(slipDraftKey, payload);
     }
-  }, [slipDraftKey, otherDeductions, manualNote]);
+  }, [
+    slipDraftKey,
+    otherDeductions,
+    overrideLateDeduction,
+    overrideAbsentDeduction,
+    overrideReason,
+    manualNote,
+  ]);
 
   // Publish confirmation modal (null = closed, 'batch' = whole period/satker, Payslip = single)
   const [publishTarget, setPublishTarget] = useState<'batch' | Payslip | null>(null);
@@ -324,9 +337,11 @@ export function LoansPayslipsPage() {
   const handleDownloadPayslipPdf = async (slip: Payslip) => {
     setDownloadingPdfId(slip.id);
     try {
-      const { downloadPayslipPdfV2, resolvePayslipSignatureDataUrl } = await import(
-        '@/features/payroll/payrollHelpers'
-      );
+      const {
+        downloadPayslipPdfV2,
+        resolveCompanyLogoDataUrl,
+        resolvePayslipSignatureDataUrl,
+      } = await import('@/features/payroll/payrollHelpers');
       const localSig = loadLocalPayslipSignature();
       const candidateSlip: Payslip = {
         ...slip,
@@ -334,12 +349,18 @@ export function LoansPayslipsPage() {
         signer_title: slip.signer_title ?? (localSig?.signer_title || undefined),
         signer_signature_url: slip.signer_signature_url ?? (localSig?.signature_url || undefined),
       };
-      const resolvedSig = await resolvePayslipSignatureDataUrl(candidateSlip);
-      downloadPayslipPdfV2({
-        ...candidateSlip,
-        signature_url: resolvedSig ?? candidateSlip.signature_url,
-        signer_signature_url: resolvedSig ?? candidateSlip.signer_signature_url,
-      });
+      const [resolvedSig, logoDataUrl] = await Promise.all([
+        resolvePayslipSignatureDataUrl(candidateSlip),
+        resolveCompanyLogoDataUrl(),
+      ]);
+      downloadPayslipPdfV2(
+        {
+          ...candidateSlip,
+          signature_url: resolvedSig ?? candidateSlip.signature_url,
+          signer_signature_url: resolvedSig ?? candidateSlip.signer_signature_url,
+        },
+        { logoDataUrl },
+      );
     } catch (err) {
       toast.error('Gagal membuat PDF slip gaji', getErrorMessage(err));
     } finally {
@@ -351,15 +372,18 @@ export function LoansPayslipsPage() {
     const key = `modal:payslip-draft:${slip.id}`;
     const base = {
       otherDeductions: String(slip.other_deductions_idr),
+      overrideLateDeduction: String(slip.late_deduction_idr),
+      overrideAbsentDeduction: String(slip.absent_deduction_idr),
+      overrideReason: '',
       manualNote: extractManualNote(slip.breakdown_detail),
     };
     const restored = hasFormDraft(key) ? loadFormDraft(key, base) : base;
     slipBaselineRef.current = JSON.stringify(base);
     setEditSlip(slip);
     setOtherDeductions(restored.otherDeductions);
-    setOverrideLateDeduction(String(slip.late_deduction_idr));
-    setOverrideAbsentDeduction(String(slip.absent_deduction_idr));
-    setOverrideReason('');
+    setOverrideLateDeduction(restored.overrideLateDeduction ?? base.overrideLateDeduction);
+    setOverrideAbsentDeduction(restored.overrideAbsentDeduction ?? base.overrideAbsentDeduction);
+    setOverrideReason(restored.overrideReason ?? '');
     setManualNote(restored.manualNote);
     slipHydratedRef.current = key;
     setEditError(null);
@@ -369,12 +393,20 @@ export function LoansPayslipsPage() {
     e.preventDefault();
     if (!editSlip || patchDraftMutation.isPending) return;
 
+    if (otherDeductions.trim() === '') {
+      setEditError('Potongan manual wajib diisi (minimal 0).');
+      return;
+    }
     const amount = Number(otherDeductions);
     if (!Number.isInteger(amount) || amount < 0) {
       setEditError('Potongan manual harus berupa bilangan bulat ≥ 0.');
       return;
     }
 
+    if (overrideLateDeduction.trim() === '' || overrideAbsentDeduction.trim() === '') {
+      setEditError('Nominal potongan sistem tidak boleh kosong (isi 0 jika tidak ada).');
+      return;
+    }
     const lateVal = Number(overrideLateDeduction);
     const absentVal = Number(overrideAbsentDeduction);
     const hasSystemOverride =
@@ -716,7 +748,9 @@ export function LoansPayslipsPage() {
           detailSlip
             ? `${formatPeriodLabel(detailSlip.period_month, detailSlip.period_year)} (${detailSlip.period_start_date} s.d. ${detailSlip.period_end_date}) • ${detailSlip.satker_name}${
                 detailSlip.bank_account_number
-                  ? ` • Rek: ${detailSlip.bank_name ? `${detailSlip.bank_name} ` : ''}${detailSlip.bank_account_number}`
+                  ? ` • Rek: ${detailSlip.bank_name ? `${detailSlip.bank_name} ` : ''}${detailSlip.bank_account_number}${
+                      detailSlip.bank_account_name ? ` (a.n. ${detailSlip.bank_account_name})` : ''
+                    }`
                   : ''
               }`
             : undefined
@@ -927,11 +961,11 @@ export function LoansPayslipsPage() {
                       0,
                       editSlip.base_salary_idr +
                         editSlip.allowance_idr -
-                        (Number(overrideLateDeduction) || 0) -
-                        (Number(overrideAbsentDeduction) || 0) -
+                        Math.max(0, Number(overrideLateDeduction) || 0) -
+                        Math.max(0, Number(overrideAbsentDeduction) || 0) -
                         editSlip.bpjs_kesehatan_employee_idr -
                         editSlip.bpjs_tk_employee_idr -
-                        (Number(otherDeductions) || 0),
+                        Math.max(0, Number(otherDeductions) || 0),
                     ),
                   )}
                 </span>

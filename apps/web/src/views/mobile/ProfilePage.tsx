@@ -72,6 +72,7 @@ export function ProfilePage() {
   const [phoneValue, setPhoneValue] = useState('');
   const [bankNameValue, setBankNameValue] = useState('');
   const [bankAccountValue, setBankAccountValue] = useState('');
+  const [bankAccountNameValue, setBankAccountNameValue] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -104,30 +105,38 @@ export function ProfilePage() {
       phoneHydratedRef.current = false;
       return;
     }
-    const prof = profile as (BackendMeProfile & { bank_name?: string | null; bank_account_number?: string | null }) | undefined;
+    const prof = profile as
+      | (BackendMeProfile & {
+          bank_name?: string | null;
+          bank_account_number?: string | null;
+          bank_account_name?: string | null;
+        })
+      | undefined;
     const base = {
       phoneValue: prof?.phone ?? '',
       bankNameValue: prof?.bank_name ?? '',
       bankAccountValue: prof?.bank_account_number ?? '',
+      bankAccountNameValue: prof?.bank_account_name ?? '',
     };
     phoneBaselineRef.current = JSON.stringify(base);
     const restored = hasFormDraft(phoneDraftKey) ? loadFormDraft(phoneDraftKey, base) : base;
     setPhoneValue(restored.phoneValue);
     setBankNameValue(restored.bankNameValue ?? '');
     setBankAccountValue(restored.bankAccountValue ?? '');
+    setBankAccountNameValue(restored.bankAccountNameValue ?? '');
     setPhoneError(null);
     phoneHydratedRef.current = true;
   }, [phoneModalOpen, profile]);
 
   useEffect(() => {
     if (!phoneModalOpen || !phoneHydratedRef.current) return;
-    const draft = { phoneValue, bankNameValue, bankAccountValue };
+    const draft = { phoneValue, bankNameValue, bankAccountValue, bankAccountNameValue };
     if (JSON.stringify(draft) === phoneBaselineRef.current) {
       clearFormDraft(phoneDraftKey);
     } else {
       saveFormDraft(phoneDraftKey, draft);
     }
-  }, [phoneModalOpen, phoneValue, bankNameValue, bankAccountValue]);
+  }, [phoneModalOpen, phoneValue, bankNameValue, bankAccountValue, bankAccountNameValue]);
 
   useEffect(() => {
     if (passwordModalOpen) {
@@ -173,10 +182,15 @@ export function ProfilePage() {
 
     try {
       setSavingPhone(true);
+      const cleanBankName = bankNameValue.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E]/g, '').trim();
+      const cleanBankHolder = bankAccountNameValue
+        .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E]/g, '')
+        .trim();
       const patchBody: Record<string, unknown> = {
         ...parsed.data,
-        bank_name: bankNameValue.trim() || null,
+        bank_name: cleanBankName || null,
         bank_account_number: cleanBankAcc || null,
+        bank_account_name: cleanBankHolder || null,
       };
       await apiClient.patch('/auth/me', patchBody, {
         lockKey: 'auth:update-phone',
@@ -385,15 +399,34 @@ export function ProfilePage() {
             <div className="py-2 flex items-center justify-between gap-2">
               <span className="font-body text-body-sm text-outline">Rekening Bank</span>
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono text-mono-sm text-on-surface-card tabular-nums truncate">
+                <div className="flex flex-col items-end min-w-0">
+                  <span className="font-mono text-mono-sm text-on-surface-card tabular-nums truncate">
+                    {(() => {
+                      const p = profile as
+                        | (BackendMeProfile & {
+                            bank_name?: string | null;
+                            bank_account_number?: string | null;
+                            bank_account_name?: string | null;
+                          })
+                        | undefined;
+                      if (!p?.bank_account_number) return '-';
+                      return p.bank_name
+                        ? `${p.bank_name} · ${p.bank_account_number}`
+                        : p.bank_account_number;
+                    })()}
+                  </span>
                   {(() => {
-                    const p = profile as
-                      | (BackendMeProfile & { bank_name?: string | null; bank_account_number?: string | null })
-                      | undefined;
-                    if (!p?.bank_account_number) return '-';
-                    return p.bank_name ? `${p.bank_name} · ${p.bank_account_number}` : p.bank_account_number;
+                    const holder = (
+                      profile as (BackendMeProfile & { bank_account_name?: string | null }) | undefined
+                    )?.bank_account_name;
+                    if (!holder) return null;
+                    return (
+                      <span className="font-body text-[11px] text-outline truncate">
+                        a.n. {holder}
+                      </span>
+                    );
                   })()}
-                </span>
+                </div>
                 <button
                   type="button"
                   disabled={isOffline}
@@ -567,6 +600,13 @@ export function ProfilePage() {
             onChange={(e) => setBankAccountValue(e.target.value.replace(/[^0-9]/g, ''))}
             placeholder="Contoh: 123456789012 (6–32 digit)"
             hint="Digunakan untuk data transfer & dokumen slip gaji."
+          />
+          <Input
+            label="Nama Pemilik Rekening (Opsional)"
+            maxLength={120}
+            value={bankAccountNameValue}
+            onChange={(e) => setBankAccountNameValue(e.target.value)}
+            placeholder="Sesuai buku tabungan / rekening"
           />
         </form>
       </Modal>

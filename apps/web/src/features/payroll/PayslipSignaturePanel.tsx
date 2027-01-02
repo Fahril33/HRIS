@@ -3,9 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Eraser, PenTool, Trash2, Upload } from 'lucide-react';
 import type { PayslipSignatureSetting } from '@hris/shared';
 import { Badge, Button, Input, useToast } from '@/components/ui';
+import { stripInvisibleControlChars } from '@/core/auth/authSecurity';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 
 const LOCAL_SIGNATURE_KEY = 'hris:global-payslip-signature:v1';
+const SAFE_SIG_UPLOAD_MIMES = new Set(['image/png', 'image/webp']);
+const SAFE_SIG_RASTER_DATA_URI_RE = /^data:image\/(png|jpeg|jpg|webp);base64,/i;
+
+function isSafeSignatureSrc(src: string | null | undefined): src is string {
+  if (!src) return false;
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.startsWith('//')) return false;
+  return SAFE_SIG_RASTER_DATA_URI_RE.test(trimmed) || /^(https?:\/\/|\/)/i.test(trimmed);
+}
 
 export interface LocalPayslipSignature {
   signer_name: string;
@@ -22,7 +32,7 @@ export function loadLocalPayslipSignature(): LocalPayslipSignature | null {
     return {
       signer_name: typeof parsed.signer_name === 'string' ? parsed.signer_name : '',
       signer_title: typeof parsed.signer_title === 'string' ? parsed.signer_title : '',
-      signature_url: typeof parsed.signature_url === 'string' ? parsed.signature_url : null,
+      signature_url: isSafeSignatureSrc(parsed.signature_url) ? parsed.signature_url : null,
       updated_at: typeof parsed.updated_at === 'string' ? parsed.updated_at : null,
     };
   } catch {
@@ -57,6 +67,7 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
   const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
   const [hasCanvasStrokes, setHasCanvasStrokes] = useState(false);
   const [isBackendAvailable, setIsBackendAvailable] = useState(true);
+  const hydratedRef = useRef(false);
 
   const signatureQuery = useQuery({
     queryKey: ['settings', 'payslip-signature'],
@@ -78,11 +89,13 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
   });
 
   useEffect(() => {
+    if (hydratedRef.current) return;
     const data = signatureQuery.data ?? loadLocalPayslipSignature();
     if (!data) return;
+    hydratedRef.current = true;
     setSignerName(data.signer_name ?? '');
     setSignerTitle(data.signer_title || 'HRD / Bagian Keuangan');
-    setSignatureDataUrl(data.signature_url ?? null);
+    setSignatureDataUrl(isSafeSignatureSrc(data.signature_url) ? data.signature_url : null);
   }, [signatureQuery.data]);
 
   const getCanvasPoint = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -145,8 +158,8 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast.warning('Format tidak valid', 'Unggah file gambar PNG/WebP transparan.');
+    if (!SAFE_SIG_UPLOAD_MIMES.has(file.type.toLowerCase())) {
+      toast.warning('Format tidak valid', 'Unggah file gambar PNG atau WebP transparan (bukan SVG).');
       return;
     }
     if (file.size > 500 * 1024) {
@@ -165,19 +178,23 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const cleanName =
+        stripInvisibleControlChars(signerName).trim() || 'HRD / Bagian Keuangan';
+      const cleanTitle =
+        stripInvisibleControlChars(signerTitle).trim() || 'HRD / Bagian Keuangan';
+      const safeSigUrl = isSafeSignatureSrc(signatureDataUrl) ? signatureDataUrl : null;
       const payload: LocalPayslipSignature = {
-        signer_name: signerName.trim() || 'HRD / Bagian Keuangan',
-        signer_title: signerTitle.trim() || 'HRD / Bagian Keuangan',
-        signature_url: signatureDataUrl,
+        signer_name: cleanName,
+        signer_title: cleanTitle,
+        signature_url: safeSigUrl,
         updated_at: new Date().toISOString(),
       };
-      saveLocalPayslipSignature(payload);
 
       const formData = new FormData();
       formData.append('signer_name', payload.signer_name);
       formData.append('signer_title', payload.signer_title);
-      if (signatureDataUrl && signatureDataUrl.startsWith('data:image/')) {
-        const blobRes = await fetch(signatureDataUrl);
+      if (safeSigUrl && SAFE_SIG_RASTER_DATA_URI_RE.test(safeSigUrl)) {
+        const blobRes = await fetch(safeSigUrl);
         const pngBlob = await blobRes.blob();
         if (pngBlob.size > 500 * 1024) {
           throw new Error('Ukuran gambar tanda tangan melebihi batas maksimal 500 KB.');
@@ -195,7 +212,9 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
         const syncedPayload: LocalPayslipSignature = {
           signer_name: saved?.signer_name || payload.signer_name,
           signer_title: saved?.signer_title || payload.signer_title,
-          signature_url: saved?.signature_url || payload.signature_url,
+          signature_url: isSafeSignatureSrc(saved?.signature_url)
+            ? saved.signature_url
+            : payload.signature_url,
           updated_at: saved?.updated_at || payload.updated_at,
         };
         saveLocalPayslipSignature(syncedPayload);
@@ -203,6 +222,7 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
       } catch (err) {
         if (err instanceof ApiClientError && (err.status === 404 || err.status === 501)) {
           setIsBackendAvailable(false);
+          saveLocalPayslipSignature(payload);
           return { payload, syncedToServer: false };
         }
         throw err;
@@ -230,7 +250,6 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      saveLocalPayslipSignature(null);
       try {
         await apiClient.del('/settings/payslip-signature', { criticalOperation: 'mutation' });
       } catch (err) {
@@ -238,6 +257,7 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
           throw err;
         }
       }
+      saveLocalPayslipSignature(null);
     },
     onSuccess: () => {
       clearCanvas();
@@ -330,7 +350,7 @@ export function PayslipSignaturePanel({ onSaved }: PayslipSignaturePanelProps) {
           <div className="flex-1 min-h-36 rounded-md border border-border bg-white p-4 flex flex-col items-center justify-center text-center gap-1">
             <span className="text-[11px] text-outline">Disetujui oleh,</span>
             <div className="h-14 flex items-center justify-center">
-              {signatureDataUrl ? (
+              {isSafeSignatureSrc(signatureDataUrl) ? (
                 <img
                   src={signatureDataUrl}
                   alt="Pratinjau TTD Digital"

@@ -519,7 +519,8 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
     };
     if (employeeScheduleData?.weekly_schedules?.length) {
       for (const ws of employeeScheduleData.weekly_schedules) {
-        dayMap[ws.day_of_week] = ws.shift_id ?? '';
+        const isPaidOff = Boolean((ws as { is_paid_off?: boolean }).is_paid_off);
+        dayMap[ws.day_of_week] = isPaidOff ? '__PAID_OFF__' : (ws.shift_id ?? '');
       }
     }
     const empId = targetEmp?.id ?? '';
@@ -566,7 +567,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         work_minutes_target: Number(shiftForm.work_minutes_target),
         late_tolerance_minutes: Number(shiftForm.late_tolerance_minutes || 0),
         is_cross_day: shiftForm.is_cross_day,
-        ...(shiftForm.is_lepas_shift ? { is_lepas_shift: true } : {}),
+        is_lepas_shift: shiftForm.is_lepas_shift,
         is_active: shiftForm.is_active,
       };
       if (shiftForm.id) {
@@ -627,6 +628,7 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
         work_minutes_target: Number(shift.work_minutes_target ?? 480),
         late_tolerance_minutes: Number(shift.late_tolerance_minutes ?? 15),
         is_cross_day: Boolean(shift.is_cross_day ?? shift.is_overnight),
+        is_lepas_shift: Boolean((shift as { is_lepas_shift?: boolean }).is_lepas_shift),
         is_active: nextActive,
       };
       return apiClient.put(`/shifts/${shift.id}`, payload);
@@ -923,6 +925,11 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                           {isCrossDay && (
                             <Badge variant="accent" icon={<Moon className="w-3 h-3" />}>
                               Lintas Hari
+                            </Badge>
+                          )}
+                          {Boolean((s as { is_lepas_shift?: boolean }).is_lepas_shift) && (
+                            <Badge variant="success" size="sm">
+                              Lepas Shift
                             </Badge>
                           )}
                         </div>
@@ -1393,7 +1400,11 @@ export function ShiftsTabPanel({ regionId, regions, employees }: ShiftsTabPanelP
                                       setDeleteOverrideTarget({
                                         employeeId: selectedScheduleEmployeeId,
                                         scheduleDate: ov.schedule_date,
-                                        shiftLabel: ov.shift_id ? (sh?.name ?? 'Shift khusus') : 'OFF / Libur',
+                                        shiftLabel: ov.shift_id
+                                          ? (sh?.name ?? 'Shift khusus')
+                                          : (ov as { is_paid_off?: boolean }).is_paid_off
+                                            ? 'Lepas Shift (L)'
+                                            : 'OFF / Libur',
                                       })
                                     }
                                     className="p-1.5 rounded text-error hover:bg-error-bg disabled:opacity-40 shrink-0"

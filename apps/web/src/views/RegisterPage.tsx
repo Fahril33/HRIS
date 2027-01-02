@@ -44,6 +44,7 @@ export function RegisterPage() {
     phone: '',
     bankName: '',
     bankAccountNumber: '',
+    bankAccountName: '',
     satkerId: '',
     positionId: '',
   });
@@ -54,6 +55,7 @@ export function RegisterPage() {
   const [phone, setPhone] = useState(initialDraft.phone);
   const [bankName, setBankName] = useState(initialDraft.bankName ?? '');
   const [bankAccountNumber, setBankAccountNumber] = useState(initialDraft.bankAccountNumber ?? '');
+  const [bankAccountName, setBankAccountName] = useState(initialDraft.bankAccountName ?? '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -100,10 +102,22 @@ export function RegisterPage() {
       phone,
       bankName,
       bankAccountNumber,
+      bankAccountName,
       satkerId,
       positionId,
     });
-  }, [nik, fullName, email, phone, bankName, bankAccountNumber, satkerId, positionId, submitted]);
+  }, [
+    nik,
+    fullName,
+    email,
+    phone,
+    bankName,
+    bankAccountNumber,
+    bankAccountName,
+    satkerId,
+    positionId,
+    submitted,
+  ]);
 
   const validateSingleField = (field: string, value: string): string | undefined => {
     const sanitized = stripInvisibleControlChars(value);
@@ -251,7 +265,15 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       const cleanBankName = stripInvisibleControlChars(bankName).trim().replace(/\s+/g, ' ');
-      const cleanBankAccount = stripInvisibleControlChars(bankAccountNumber).replace(/\s+/g, '');
+      const cleanBankAccount = stripInvisibleControlChars(bankAccountNumber).replace(/\D/g, '');
+      const cleanBankAccountName = stripInvisibleControlChars(bankAccountName)
+        .trim()
+        .replace(/\s+/g, ' ');
+      if (cleanBankAccount && (cleanBankAccount.length < 6 || cleanBankAccount.length > 32)) {
+        setFieldErrors({ bank_account_number: 'Nomor rekening harus berisi 6–32 digit angka.' });
+        toast.warning('Nomor rekening tidak valid', 'Nomor rekening harus berisi 6–32 digit angka.');
+        return;
+      }
       await apiClient.post(
         '/auth/register',
         {
@@ -264,6 +286,7 @@ export function RegisterPage() {
           position_id: positionId,
           ...(cleanBankAccount ? { bank_account_number: cleanBankAccount } : {}),
           ...(cleanBankName ? { bank_name: cleanBankName } : {}),
+          ...(cleanBankAccountName ? { bank_account_name: cleanBankAccountName } : {}),
         },
         { skipAuth: true, lockKey: 'auth:register', criticalOperation: 'mutation' },
       );
@@ -454,18 +477,25 @@ export function RegisterPage() {
                   label="Nama Bank (Opsional)"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  maxLength={60}
+                  maxLength={100}
                   placeholder="Contoh: BRI / Mandiri"
                 />
                 <Input
                   label="Nomor Rekening (Opsional)"
                   inputMode="numeric"
                   value={bankAccountNumber}
-                  onChange={(e) => setBankAccountNumber(e.target.value.replace(/[^0-9-]/g, ''))}
-                  maxLength={40}
+                  onChange={(e) => setBankAccountNumber(e.target.value.replace(/[^0-9]/g, ''))}
+                  maxLength={32}
                   placeholder="Contoh: 123456789012"
                 />
               </div>
+              <Input
+                label="Nama Pemilik Rekening (Opsional)"
+                value={bankAccountName}
+                onChange={(e) => setBankAccountName(e.target.value)}
+                maxLength={120}
+                placeholder="Sesuai buku tabungan / rekening"
+              />
               <Select
                 label="Satker / Lokasi Penempatan"
                 value={satkerId}

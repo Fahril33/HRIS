@@ -13,7 +13,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, Input, Modal, QueryErrorState, Textarea, isSafeAvatarUrl, useToast } from '@/components/ui';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import {
   clearFormDraft,
@@ -141,6 +141,9 @@ export function DailyReportsPage() {
         err instanceof Error ? err.message : 'Pilih foto lain (JPG/PNG/WebP/HEIC).',
       );
     } finally {
+      if (photoInputRef.current) {
+        photoInputRef.current.value = '';
+      }
       if (photoSeqRef.current === seq) {
         setIsCompressingPhoto(false);
       }
@@ -209,8 +212,7 @@ export function DailyReportsPage() {
       }
       setCreateOpen(false);
       setSummaryInput('');
-      setSelectedId(created.id);
-      setEditSummary(created.summary ?? '');
+      openDetail(created);
       void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
     },
     onError: (err) => {
@@ -433,7 +435,10 @@ export function DailyReportsPage() {
       apiClient.del(`/daily-reports/${reportId}/items/${itemId}`, {
         criticalOperation: 'mutation',
       }),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
+      if (pendingUploadItemRef.current?.itemId === vars.itemId) {
+        pendingUploadItemRef.current = null;
+      }
       toast.success('Item kegiatan dihapus');
       setConfirmAction(null);
       void queryClient.invalidateQueries({ queryKey: ['daily-reports'] });
@@ -561,7 +566,7 @@ export function DailyReportsPage() {
                       {rep.status === 'SUBMITTED' ? 'Terkirim' : 'Draft'}
                     </Badge>
                     <span className="font-body text-body-sm text-outline">
-                      · {rep.item_count} foto
+                      · {rep.item_count} kegiatan
                     </span>
                   </div>
                   <p className="font-body text-body-sm text-outline truncate">
@@ -658,23 +663,28 @@ export function DailyReportsPage() {
         onClose={() => {
           if (
             confirmAction ||
+            zoomPhoto ||
             addItemMutation.isPending ||
             patchMutation.isPending ||
             deleteReportMutation.isPending ||
             deleteItemMutation.isPending ||
+            deletePhotoMutation.isPending ||
             isCompressingPhoto
           ) {
             return;
           }
+          setZoomPhoto(null);
           setSelectedId(null);
           resetItemForm();
         }}
         preventClose={
           Boolean(confirmAction) ||
+          Boolean(zoomPhoto) ||
           addItemMutation.isPending ||
           patchMutation.isPending ||
           deleteReportMutation.isPending ||
           deleteItemMutation.isPending ||
+          deletePhotoMutation.isPending ||
           isCompressingPhoto
         }
         title={
@@ -776,11 +786,11 @@ export function DailyReportsPage() {
                     };
                     const gallery =
                       Array.isArray(itemWithPhotos.photos) && itemWithPhotos.photos.length > 0
-                        ? itemWithPhotos.photos.filter((p) => Boolean(p.photo_url))
-                        : item.photo_url
+                        ? itemWithPhotos.photos.filter((p) => isSafeAvatarUrl(p.photo_url))
+                        : isSafeAvatarUrl(item.photo_url)
                           ? [{ id: null as string | null, photo_url: item.photo_url }]
                           : [];
-                    const primaryPhoto = gallery[0]?.photo_url ?? item.photo_url ?? null;
+                    const primaryPhoto = gallery[0]?.photo_url ?? (isSafeAvatarUrl(item.photo_url) ? item.photo_url : null);
 
                     return (
                     <div
@@ -943,6 +953,7 @@ export function DailyReportsPage() {
                       value={itemDesc}
                       onChange={(e) => {
                         setItemDesc(e.target.value);
+                        pendingUploadItemRef.current = null;
                         if (itemFormError) setItemFormError(null);
                       }}
                     />
@@ -996,7 +1007,11 @@ export function DailyReportsPage() {
                             type="button"
                             aria-label={`Hapus foto ${file.name}`}
                             onClick={() =>
-                              setItemPhotos((prev) => prev.filter((_, i) => i !== idx))
+                              setItemPhotos((prev) => {
+                                const next = prev.filter((_, i) => i !== idx);
+                                if (next.length === 0) pendingUploadItemRef.current = null;
+                                return next;
+                              })
                             }
                             className="text-outline hover:text-error"
                           >

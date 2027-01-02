@@ -51,7 +51,7 @@ export interface MonthlyMatrixRow {
 }
 
 const MATRIX_LEGEND =
-  'Keterangan Kode: H = Hadir | T = Terlambat | PC = Pulang Cepat | TP = Telat & Pulang Cepat | C = Cuti | S = Sakit | I = Izin | A = Alpha | NC = Tidak Absen Pulang | L = Libur | OFF = Hari Off';
+  'Keterangan Kode: H = Hadir | T = Terlambat | PC = Pulang Cepat | TP = Telat & Pulang Cepat | C = Cuti | S = Sakit | I = Izin | CB = Cuti Tidak Berbayar | A = Alpha | NA = Tidak Absen Pulang | L = Libur / Lepas Shift | O = Hari Off';
 
 export async function exportDailyAttendanceToExcel(
   rows: AttendanceWithRelations[],

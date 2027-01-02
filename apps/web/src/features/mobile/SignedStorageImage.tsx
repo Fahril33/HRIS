@@ -7,13 +7,18 @@ interface SignedUrlResponse {
 }
 
 export function useSignedStorageUrl(bucket: StorageBucket, path: string | null | undefined, enabled = true) {
-  const isDirectUrl = Boolean(path && (/^https?:\/\/|^data:image\/|^\//i.test(path)));
+  const trimmed = path?.trim() ?? '';
+  const isDirectUrl = Boolean(
+    trimmed &&
+      !trimmed.startsWith('//') &&
+      /^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif|avif);base64,|\/)/i.test(trimmed),
+  );
 
   return useQuery({
     queryKey: ['storage-signed-url', bucket, path],
     queryFn: async (): Promise<SignedUrlResponse | null> => {
-      if (isDirectUrl && path) {
-        return { signed_url: path, expires_in: 0 };
+      if (isDirectUrl && trimmed) {
+        return { signed_url: trimmed, expires_in: 0 };
       }
       // Backend returns presigned URLs directly on attendance/report payloads and does not expose /storage/signed-url.
       return null;

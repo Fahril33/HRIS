@@ -46,6 +46,7 @@ export interface EmployeeWithRelations extends Omit<UserProfile, 'position'> {
   nik?: string | null;
   bank_account_number?: string | null;
   bank_name?: string | null;
+  bank_account_name?: string | null;
   profile_completeness_pct?: number;
   missing_fields?: string[];
   position?: string | { id: string; code?: string; name: string } | null;

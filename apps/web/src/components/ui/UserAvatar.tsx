@@ -45,8 +45,8 @@ export function getAvatarInitials(name: string): string {
 export function isSafeAvatarUrl(src: string | null | undefined): src is string {
   if (!src) return false;
   const trimmed = src.trim();
-  if (!trimmed) return false;
-  return /^(https?:\/\/|data:image\/|blob:|\/)/i.test(trimmed);
+  if (!trimmed || trimmed.startsWith('//')) return false;
+  return /^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif|avif);base64,|blob:|\/)/i.test(trimmed);
 }
 
 const MAX_CACHED_AVATAR_URLS = 200;

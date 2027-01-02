@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Eye, FileDown, FileText, RefreshCw, Search } from 'lucide-react';
-import { Badge, Button, Card, CardContent, DataTable, InfoTooltip, Input, Modal, QueryErrorState, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardContent, DataTable, InfoTooltip, Input, Modal, QueryErrorState, isSafeAvatarUrl, useToast } from '@/components/ui';
 import { useAuth } from '@/core/auth/AuthContext';
 import { ApiClientError, apiClient } from '@/core/connection/apiClient';
 import { useRegionFilter } from '@/core/region/RegionFilterContext';
@@ -436,11 +436,11 @@ export function DailyReportsAdminPage() {
                     };
                     const gallery =
                       Array.isArray(itemWithPhotos.photos) && itemWithPhotos.photos.length > 0
-                        ? itemWithPhotos.photos.filter((p) => Boolean(p.photo_url))
-                        : item.photo_url
+                        ? itemWithPhotos.photos.filter((p) => isSafeAvatarUrl(p.photo_url))
+                        : isSafeAvatarUrl(item.photo_url)
                           ? [{ id: null as string | null, photo_url: item.photo_url }]
                           : [];
-                    const primaryPhoto = gallery[0]?.photo_url ?? item.photo_url ?? null;
+                    const primaryPhoto = gallery[0]?.photo_url ?? (isSafeAvatarUrl(item.photo_url) ? item.photo_url : null);
 
                     return (
                     <div

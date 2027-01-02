@@ -109,6 +109,7 @@ export interface NormalizedAttendance extends AttendanceWithRelations {
   work_mode?: string;
   work_duration_minutes?: number | null;
   fine_amount_idr?: number;
+  is_paid_off?: boolean;
   needs_review?: boolean;
   risk_flags?: string[];
   reviewed_at?: string | null;
@@ -257,6 +258,13 @@ export function normalizeAttendanceRecord(
   if (cleanCorrectionNote) noteParts.push(`Koreksi: ${cleanCorrectionNote}`);
   const combinedNotes = noteParts.length > 0 ? noteParts.join(' | ') : (raw.notes?.trim() || null);
 
+  const rawStatusUpper = String(raw.status ?? '').trim().toUpperCase();
+  const isPaidOff =
+    Boolean((raw as { is_paid_off?: boolean }).is_paid_off) ||
+    rawStatusUpper === 'PAID_OFF' ||
+    rawStatusUpper === 'LEPAS_SHIFT' ||
+    rawStatusUpper === 'L';
+
   return {
     id: raw.id,
     employee_id: employeeId,
@@ -265,6 +273,7 @@ export function normalizeAttendanceRecord(
     shift_id: raw.shift_id ?? null,
     attendance_date: raw.attendance_date,
     status: normalizeAttendanceStatus(raw.status),
+    is_paid_off: isPaidOff,
     clock_in_at: raw.clock_in_at ?? null,
     clock_in_lat: raw.clock_in_lat ?? null,
     clock_in_lng: raw.clock_in_lng ?? null,

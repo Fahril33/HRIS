@@ -462,6 +462,14 @@ export function EssRequestPage() {
               const canModify = item.status === 'PENDING_HRD';
               const canDownloadLetter =
                 item.category === 'LEAVE' && item.status === 'APPROVED' && Boolean(item.letter_number);
+              const canFollowUpSick =
+                typeof item.can_complete_attachment_today === 'boolean'
+                  ? item.can_complete_attachment_today
+                  : !item.attachment_url &&
+                    item.category === 'SICK' &&
+                    item.created_at.slice(0, 10) === todayIso &&
+                    item.status !== 'REJECTED' &&
+                    item.status !== 'CANCELLED';
 
               return (
                 <Card key={item.id} className="h-full">
@@ -526,7 +534,7 @@ export function EssRequestPage() {
                       )}
                     </div>
 
-                    {(item.attachment_url || canModify || canDownloadLetter) && (
+                    {(item.attachment_url || canModify || canDownloadLetter || canFollowUpSick) && (
                       <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-border">
                         <div className="flex items-center gap-3 min-w-0 flex-wrap">
                           {item.attachment_url ? (
@@ -543,7 +551,7 @@ export function EssRequestPage() {
                               <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span className="truncate max-w-[160px]">{attachmentLabel}</span>
                             </button>
-                          ) : item.category === 'SICK' && item.created_at.slice(0, 10) === todayIso ? (
+                          ) : canFollowUpSick ? (
                             <Badge variant="warning" size="sm">
                               Surat sakit menyusul — lengkapi hari ini
                             </Badge>
@@ -551,12 +559,7 @@ export function EssRequestPage() {
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0 ml-auto">
-                          {(item.can_complete_attachment_today ||
-                            (!item.attachment_url &&
-                              item.category === 'SICK' &&
-                              item.created_at.slice(0, 10) === todayIso &&
-                              item.status !== 'REJECTED' &&
-                              item.status !== 'CANCELLED')) && (
+                          {canFollowUpSick && (
                             <button
                               type="button"
                               data-testid={`mobile-ess-followup-${item.id}`}
@@ -880,16 +883,39 @@ export function EssRequestPage() {
               </span>
               <input
                 type="file"
-                accept=".pdf,image/jpeg,image/png"
+                accept=".pdf,image/*,.heic,.heif"
                 onChange={(e) => {
-                  const file = e.target.files?.[0] ?? null;
+                  const rawFile = e.target.files?.[0] ?? null;
                   e.target.value = '';
-                  if (file && file.size > ESS_ATTACHMENT_MAX_BYTES) {
-                    setFollowUpError('Ukuran file melebihi batas maksimal 2 MB.');
+                  if (!rawFile) return;
+                  if (rawFile.size === 0) {
+                    setFollowUpError('File kosong tidak dapat diunggah.');
                     return;
                   }
-                  setFollowUpError(null);
-                  setFollowUpFile(file);
+                  const lowerType = rawFile.type.toLowerCase();
+                  if (lowerType === 'image/svg+xml' || rawFile.name.toLowerCase().endsWith('.svg')) {
+                    setFollowUpError('Format SVG tidak diizinkan. Gunakan PDF, JPG, PNG, atau WebP.');
+                    return;
+                  }
+                  void (async () => {
+                    try {
+                      setFollowUpError(null);
+                      const compressed = await compressImageFile(rawFile, {
+                        allowPdf: true,
+                        maxBytes: Math.floor(1.5 * 1024 * 1024),
+                        maxPdfBytes: ESS_ATTACHMENT_MAX_BYTES,
+                        maxDimension: 1600,
+                      });
+                      setFollowUpFile(compressed.file);
+                    } catch (err) {
+                      setFollowUpFile(null);
+                      setFollowUpError(
+                        err instanceof Error
+                          ? err.message
+                          : 'File tidak didukung. Gunakan PDF/JPG/PNG maks. 2 MB.',
+                      );
+                    }
+                  })();
                 }}
                 className="sr-only"
               />

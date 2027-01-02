@@ -1,36 +1,26 @@
-# Cetak dan unduh dokumen HRIS
+# Cetak dan Unduh Dokumen — Yudha Nusantara HRIS
 
-Karyawan membuka dokumen dari menu Laporan Harian, ESS, atau Slip. HRD dan Super Admin menggunakan halaman administrasi sesuai wilayah aksesnya. Pilih **Unduh PDF** atau ikon unduh pada laporan, buka berkas, lalu pilih **Cetak** melalui penampil PDF perangkat. Pada iPhone dan iPad, pilihan cetak biasanya tersedia melalui menu Bagikan. Untuk tabel yang perlu disaring atau diolah kembali, pilih **Export Excel**.
+Karyawan membuka dokumen dari menu **Laporan**, **ESS**, atau **Slip**. HRD dan Admin menggunakan halaman administrasi sesuai wilayah aksesnya. Pilih **Unduh PDF** atau ikon unduh pada laporan, buka berkas, lalu pilih **Cetak** melalui penampil PDF perangkat. Pada iPhone dan iPad, pilihan cetak biasanya tersedia melalui menu **Bagikan**. Untuk tabel yang perlu disaring atau diolah kembali, pilih **Export Excel**.
 
 | Dokumen | Halaman | Isi hasil ekspor |
 |---|---|---|
-| Laporan harian | `/m/laporan`, `/admin/laporan` | Identitas karyawan, waktu WITA, ringkasan, uraian per kegiatan dan dokumentasi foto. Draf pribadi juga dapat diunduh. |
-| Surat persetujuan cuti | `/m/ess`, `/admin/ess` | Surat untuk cuti yang sudah disetujui dan memiliki nomor, periode, alasan serta penanda tangan dari profil perusahaan. |
-| Slip gaji | `/m/slip`, `/admin/kasbon-slip` | Periode, ringkasan kehadiran, pendapatan, potongan dan porsi BPJS. Karyawan mengakses slip terbit miliknya. |
-| Rekap gaji | `/admin/kasbon-slip` | Excel berisi slip yang sudah terbit sesuai periode dan satker. Baris total dan kolom rupiah dapat diperiksa di aplikasi spreadsheet. |
-| Kehadiran dan matriks bulanan | `/admin/dashboard`, `/admin/rekap` | PDF atau Excel. PDF matriks memuat ringkasan dan rincian tanggal per karyawan. |
-| Templat impor | `/admin/karyawan`, `/admin/potongan` | Workbook untuk mengisi data karyawan atau kompensasi. Pertahankan nama sheet dan urutan kolom saat mengimpor. |
+| Laporan harian | `/m/laporan`, `/admin/laporan` | Identitas karyawan, waktu sesuai zona waktu Satker (`WIB`/`WITA`/`WIT`), ringkasan, uraian per kegiatan, dan dokumentasi multi-foto (hingga 5 foto per kegiatan). Draft pribadi juga dapat diunduh. |
+| Surat persetujuan cuti | `/m/ess`, `/admin/ess` | Surat resmi untuk cuti yang sudah disetujui dan memiliki nomor surat, periode, alasan, serta penandatangan perusahaan (alamat Satker di kop surat ditiadakan dan spasi tanda tangan dirapikan). |
+| Slip gaji | `/m/slip`, `/admin/kasbon-slip` | Kop logo lengkap perusahaan, periode, identitas & rekening transfer (Bank, No. Rekening, Atas Nama), ringkasan kehadiran, pendapatan, potongan (baris BPJS karyawan disembunyikan bila Rp 0), Gaji Bersih, serta TTD digital pengesahan (tanpa blok TTD terima karyawan). |
+| Rekap gaji (Excel) | `/admin/kasbon-slip` | Workbook `.xlsx` berisi slip **Draft** dan/atau **Terbit** sesuai filter aktif (periode, Satker, status, pencarian), lengkap dengan kolom teks **Bank**, **No. Rekening**, **Nama Pemilik Rekening**, angka rupiah numerik, dan baris **TOTAL**. |
+| Kehadiran dan matriks bulanan | `/admin/dashboard`, `/admin/rekap` | PDF atau Excel. Matriks bulanan memuat ringkasan hadir, telat, izin/cuti, alpha, denda, Lepas Shift (kode `L`), serta rincian tanggal 1–31 per karyawan. |
+| Templat impor | `/admin/karyawan`, `/admin/potongan` | Workbook `.xlsx` untuk impor massal karyawan (termasuk Nama Bank, Nomor Rekening, Nama Pemilik Rekening) atau kompensasi (template baru 8 kolom tanpa BPJS karyawan; template 10 kolom lama tetap kompatibel). |
 
-## Pemilihan format dan engine
+## Pemilihan Format dan Engine
 
-Frontend menyusun PDF laporan harian dari detail laporan yang tersedia. Foto dimuat berurutan dan diperkecil di perangkat. Jika foto tersimpan tidak bisa diakses browser, frontend mengunduh PDF resmi laporan melalui endpoint yang sama seperti pada aplikasi sebelumnya. Rekap absensi menggunakan jsPDF, AutoTable, dan ExcelJS.
+- **PDF Laporan Harian:** Disusun di browser menggunakan `jsPDF` (foto dimuat dan dikompresi otomatis di perangkat), dengan fallback otomatis ke PDF resmi server bila foto tidak dapat diakses browser.
+- **PDF Slip Gaji & Rekap Excel Gaji:** Disusun langsung di sisi frontend menggunakan `jsPDF` + `AutoTable` (untuk PDF slip berlogo lengkap + TTD digital) dan `ExcelJS` (untuk Excel rekap gaji & template impor).
+- **PDF Surat Persetujuan Cuti:** Diunduh langsung dari berkas PDF resmi server (`/api/v1/leave-requests/{id}/letter.pdf`) dengan hak akses pengguna yang login.
+- **Rekap & Matriks Absensi:** Disusun menggunakan `jsPDF`, `AutoTable`, dan `ExcelJS`.
 
-Untuk slip gaji, surat cuti, dan rekap gaji, frontend mengunduh berkas resmi dari API dengan hak akses pengguna. Rilis frontend menggunakan kontrak API yang sudah ada.
+## Kelengkapan dan Pengunduhan
 
-## Prioritas peningkatan berikutnya
-
-| Prioritas | Peningkatan | Cara menilai hasil |
-|---|---|---|
-| 1 | Validasi cetak fisik di perangkat operasional | Dengan data uji, cetak laporan berfoto, slip, dan surat dari Android, iPhone, serta komputer ke printer yang digunakan satker. Periksa batas kertas A4, keterbacaan foto, dan ruang tanda tangan. |
-| 2 | Ukur ekspor pada ponsel dengan RAM terbatas | Ukur waktu selesai dan penggunaan memori untuk 10 foto serta rekap terbesar yang biasa diunduh. Gunakan hasil pengukuran untuk memutuskan kebutuhan Web Worker atau pemrosesan per kelompok. |
-| 3 | Tambahkan pratinjau sebelum cetak | Gunakan berkas PDF yang sama untuk pratinjau dan unduhan. Uji navigasi kembali, pembatalan, dan akses dengan pembaca layar pada browser sasaran. |
-| 4 | Pantau kegagalan ekspor sesudah rilis | Hitung kegagalan per jenis dokumen dan golongan perangkat. Gunakan durasi dan kategori kesalahan agar isi laporan, foto, identitas, dan nominal gaji tetap privat. |
-
-
-## Kelengkapan dan pengunduhan
-
-Ekspor memeriksa seluruh halaman dan mencocokkan jumlah baris dengan total API. Jika jumlah berubah selama pengambilan atau ada baris ganda, ulangi ekspor setelah data stabil. Matriks bulanan tersedia untuk diekspor setelah data karyawan dan kehadiran berhasil dimuat. Karyawan nonaktif yang masih tersedia pada daftar API tetap dapat masuk rekap historis. Filter status memilih karyawan yang mempunyai status tersebut, sedangkan angka kehadiran menggunakan seluruh catatan pada bulan itu.
-
-PDF dan Excel dari API diperiksa ukuran dan penanda awal berkasnya. Foto laporan dimuat dengan batas waktu keseluruhan sekitar 12 detik sebelum beralih ke PDF resmi apabila gagal. Setelah PDF siap, tautan **Buka dokumen** tersedia selama dua menit dan ditutup saat berpindah halaman. Gunakan tautan itu jika unduhan otomatis belum muncul.
-
-Karakter di luar font bawaan PDF digambar menggunakan font perangkat. Sel dengan karakter tersebut menjadi gambar sehingga teksnya tidak dapat disalin. Tampilan karakter bergantung pada cakupan font perangkat.
+- Ekspor memeriksa seluruh halaman dan mencocokkan jumlah baris dengan total server. Jika data berubah saat pengambilan, ulangi ekspor setelah data stabil.
+- Karyawan **Nonaktif** yang tercatat dalam periode tetap masuk pada rekap historis.
+- Sel teks pada ekspor Excel otomatis disanitasi terhadap *formula injection* (`=`, `+`, `-`, `@`), dan kolom NIK, Telepon, serta Nomor Rekening diformat sebagai teks (`@`) agar angka nol di depan tidak terpotong.
+- Setelah PDF siap, tautan **Buka dokumen** tersedia selama dua menit dan ditutup saat berpindah halaman. Gunakan tautan itu jika unduhan otomatis belum muncul.

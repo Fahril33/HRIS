@@ -59,6 +59,7 @@ interface FormState {
   contract_end: string;
   bank_name: string;
   bank_account_number: string;
+  bank_account_name: string;
 }
 
 function normalizeBackendRole(role?: string | null): BackendRole {
@@ -123,6 +124,7 @@ export function EmployeeFormModal({
     contract_end: '',
     bank_name: '',
     bank_account_number: '',
+    bank_account_name: '',
   });
 
   const draftKey = employee ? `modal:employee:edit:${employee.id}` : 'modal:employee:create';
@@ -156,6 +158,7 @@ export function EmployeeFormModal({
             contract_end: employee.contract_end ?? '',
             bank_name: employee.bank_name ?? '',
             bank_account_number: employee.bank_account_number ?? '',
+            bank_account_name: employee.bank_account_name ?? '',
           };
         })()
       : {
@@ -177,6 +180,7 @@ export function EmployeeFormModal({
           contract_end: '',
           bank_name: '',
           bank_account_number: '',
+          bank_account_name: '',
         };
     const { password: _pw, ...baseNoPw } = base;
     baselineRef.current = JSON.stringify(baseNoPw);
@@ -219,10 +223,9 @@ export function EmployeeFormModal({
           join_date: form.join_date || null,
           contract_start: form.contract_start || null,
           contract_end: form.contract_end || null,
-          ...(form.bank_name.trim() ? { bank_name: form.bank_name.trim() } : {}),
-          ...(form.bank_account_number.trim()
-            ? { bank_account_number: form.bank_account_number.trim() }
-            : {}),
+          bank_name: form.bank_name.trim() || null,
+          bank_account_number: form.bank_account_number.replace(/\D/g, '') || null,
+          bank_account_name: form.bank_account_name.trim() || null,
           ...(form.password.trim() ? { password: form.password.trim() } : {}),
         };
         return apiClient.put<EmployeeCreateResponse>(`/employees/${employee.id}`, updatePayload);
@@ -245,8 +248,11 @@ export function EmployeeFormModal({
         contract_start: form.contract_start || undefined,
         contract_end: form.contract_end || undefined,
         ...(form.bank_name.trim() ? { bank_name: form.bank_name.trim() } : {}),
-        ...(form.bank_account_number.trim()
-          ? { bank_account_number: form.bank_account_number.trim() }
+        ...(form.bank_account_number.replace(/\D/g, '')
+          ? { bank_account_number: form.bank_account_number.replace(/\D/g, '') }
+          : {}),
+        ...(form.bank_account_name.trim()
+          ? { bank_account_name: form.bank_account_name.trim() }
           : {}),
       };
       return apiClient.post<EmployeeCreateResponse>('/employees', createPayload, {
@@ -359,8 +365,13 @@ export function EmployeeFormModal({
                 data-testid="emp-autogen-code-btn"
                 title="Generate kode karyawan otomatis"
                 onClick={() => {
-                  const satker = regions.find((r) => r.id === form.satker_id);
-                  setForm((p) => ({ ...p, employee_code: generateEmployeeCode(satker?.code) }));
+                  const regionMatch = regions.find((r) => r.id === form.satker_id);
+                  const locMatch = workLocations.find((w) => w.id === form.satker_id);
+                  const satkerCode =
+                    regionMatch?.code ??
+                    (locMatch && 'code' in locMatch ? (locMatch as { code?: string }).code : undefined) ??
+                    locMatch?.region?.code;
+                  setForm((p) => ({ ...p, employee_code: generateEmployeeCode(satkerCode) }));
                 }}
                 className="inline-flex items-center gap-1 font-label text-[11px] text-accent hover:underline"
               >
@@ -423,23 +434,30 @@ export function EmployeeFormModal({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <Input
             label="Nama Bank (Opsional)"
-            maxLength={60}
-            placeholder="Contoh: BRI / Mandiri / BCA"
+            maxLength={100}
+            placeholder="Contoh: BRI / Mandiri"
             value={form.bank_name}
             onChange={(e) => setForm((p) => ({ ...p, bank_name: e.target.value }))}
           />
           <Input
             label="Nomor Rekening (Opsional)"
             inputMode="numeric"
-            maxLength={40}
+            maxLength={32}
             placeholder="Contoh: 123456789012"
             value={form.bank_account_number}
             onChange={(e) =>
-              setForm((p) => ({ ...p, bank_account_number: e.target.value.replace(/[^0-9-]/g, '') }))
+              setForm((p) => ({ ...p, bank_account_number: e.target.value.replace(/[^0-9]/g, '') }))
             }
+          />
+          <Input
+            label="Nama Pemilik Rekening"
+            maxLength={120}
+            placeholder="Sesuai buku tabungan"
+            value={form.bank_account_name}
+            onChange={(e) => setForm((p) => ({ ...p, bank_account_name: e.target.value }))}
           />
         </div>
 

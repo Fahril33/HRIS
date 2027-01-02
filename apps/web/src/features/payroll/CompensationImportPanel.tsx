@@ -233,7 +233,7 @@ export function CompensationImportPanel() {
                           <strong className="font-label text-on-surface">Wajib (header kolom):</strong> NIK, Kode Karyawan, Email, dan Gaji Pokok (IDR) harus tersedia di baris 1 (isi nilai minimal salah satu identitas).
                         </li>
                         <li>
-                          <strong className="font-label text-on-surface">Opsional:</strong> Tunjangan Tetap, BPJS Kes &amp; TK (Karyawan/Perusahaan), Berlaku Sejak (YYYY-MM-DD).
+                          <strong className="font-label text-on-surface">Opsional:</strong> Tunjangan Tetap, BPJS Kes &amp; TK Perusahaan, Berlaku Sejak (YYYY-MM-DD). *(Format 10 kolom lama tetap diterima; BPJS karyawan otomatis Rp 0).*
                         </li>
                       </ul>
                     </div>
@@ -393,7 +393,7 @@ export function CompensationImportPanel() {
                             Tunjangan
                           </th>
                           <th className="px-2.5 py-2 font-label text-label-sm text-on-surface-muted whitespace-nowrap text-right">
-                            BPJS (Kar / Per)
+                            BPJS Perusahaan
                           </th>
                           <th className="px-2.5 py-2 font-label text-label-sm text-on-surface-muted whitespace-nowrap">
                             Berlaku Sejak

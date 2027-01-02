@@ -471,7 +471,9 @@ test.describe('Wave 8 — Admin Master, Attendance Recap & Payslip Export', () =
       page.waitForEvent('download'),
       page.getByTestId('admin-payslip-export-btn').click(),
     ]);
-    expect(payslipDownload.suggestedFilename()).toBe('rekap-gaji-2026-12.xlsx');
+    const now = new Date();
+    const expectedFilename = `rekap-gaji-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}.xlsx`;
+    expect(payslipDownload.suggestedFilename()).toBe(expectedFilename);
     expect(payslipsFetchedForExport).toBe(true);
   });
 });

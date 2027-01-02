@@ -36,12 +36,16 @@ function checkBffAuthRateLimit(endpoint: string, clientKey: string): number {
   }
   active.push(now);
   authRateBuckets.set(bucketKey, active);
-  // Periodic pruning to prevent unbounded memory growth
-  if (authRateBuckets.size > 2000) {
+  // Periodic pruning & hard cap to prevent unbounded memory growth
+  if (authRateBuckets.size >= 2000) {
     for (const [k, stamps] of authRateBuckets) {
       if (stamps.every((ts) => now - ts >= 10 * 60 * 1000)) {
         authRateBuckets.delete(k);
       }
+    }
+    if (authRateBuckets.size >= 2000) {
+      const oldestKey = authRateBuckets.keys().next().value;
+      if (oldestKey) authRateBuckets.delete(oldestKey);
     }
   }
   return 0;
@@ -147,11 +151,8 @@ export async function proxyApi(request: NextRequest, path: string[]) {
     return error(405, 'Metode tidak diizinkan.', 'METHOD_NOT_ALLOWED');
   if (method === 'POST' && endpoint in AUTH_RATE_LIMITS && process.env.NODE_ENV !== 'test') {
     const trustedHeader = process.env.TRUSTED_CLIENT_IP_HEADER;
-    const rawIp =
-      (trustedHeader ? request.headers.get(trustedHeader) : null) ??
-      request.headers.get('x-real-ip') ??
-      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-      'local';
+    const candidateIp = trustedHeader ? request.headers.get(trustedHeader)?.trim() : null;
+    const rawIp = candidateIp && isIP(candidateIp) ? candidateIp : 'local';
     const retryAfterSec = checkBffAuthRateLimit(endpoint, rawIp);
     if (retryAfterSec > 0) {
       return NextResponse.json(

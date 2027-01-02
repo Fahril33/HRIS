@@ -146,13 +146,14 @@ describe('Document Exporters (Excel & PDF Audit)', () => {
       expect(sheet).toBeDefined();
 
       // Row 1: title, Row 2: subtitle, Row 3: spacer, Row 4: header, Row 5..6: data, Row 7: TOTAL
+      expect(sheet!.getRow(4).getCell(7).value).toBe('Nama Pemilik Rekening');
       expect(sheet!.getRow(5).getCell(1).value).toBe('7271010101950001');
-      expect(sheet!.getRow(5).getCell(20).value).toBe('Draft');
-      expect(sheet!.getRow(5).getCell(21).value).toBe(`'=Potongan seragam`);
-      expect(sheet!.getRow(6).getCell(20).value).toBe('Terbit');
-      // TOTAL net salary = 4405000 + 3795000 = 8200000
+      expect(sheet!.getRow(5).getCell(21).value).toBe('Draft');
+      expect(sheet!.getRow(5).getCell(22).value).toBe(`'=Potongan seragam`);
+      expect(sheet!.getRow(6).getCell(21).value).toBe('Terbit');
+      // TOTAL net salary = 4405000 + 3795000 = 8200000 (col 20 after adding Nama Pemilik Rekening)
       expect(sheet!.getRow(7).getCell(1).value).toBe('TOTAL');
-      expect(sheet!.getRow(7).getCell(19).value).toBe(8200000);
+      expect(sheet!.getRow(7).getCell(20).value).toBe(8200000);
     } finally {
       captured.cleanup();
     }

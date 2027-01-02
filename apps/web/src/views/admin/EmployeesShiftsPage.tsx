@@ -445,11 +445,12 @@ export function EmployeesShiftsPage() {
                   <UserX className="w-3.5 h-3.5" />
                 </Button>
               )}
-              {!isActiveAccount && emp.account_status === 'INACTIVE' && (
+              {!isActiveAccount && (emp.account_status ?? (emp.is_active ? 'ACTIVE' : 'INACTIVE')) === 'INACTIVE' && (
                 <Button
                   variant="secondary"
                   size="sm"
                   title="Aktifkan kembali akun ini"
+                  disabled={reactivateMutation.isPending}
                   loading={reactivateMutation.isPending && reactivateMutation.variables?.id === emp.id}
                   onClick={() => reactivateMutation.mutate(emp)}
                 >
@@ -461,7 +462,7 @@ export function EmployeesShiftsPage() {
         },
       },
     ],
-    [currentUser?.id],
+    [currentUser?.id, reactivateMutation.isPending, reactivateMutation.variables?.id],
   );
 
   return (
@@ -551,7 +552,7 @@ export function EmployeesShiftsPage() {
         <>
           {/* Filter Bar */}
           <Card className="p-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
               <Input
                 type="search"
                 placeholder="Cari nama, NIK, email, atau jabatan..."
